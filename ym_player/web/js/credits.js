@@ -15,7 +15,7 @@ export const CREDITS = {
         {
             "name": "tjeodjq/ym_player (YMPlayer 포크 - 샤이니 소스)",
             "url": "https://github.com/tjeodjq/ym_player",
-            "note": "샤이니(Shyni) 재생 방식(원본을 못 열면 보던 자리에서 서버 변환으로)을 Plex 재생에 적용했고, Plex 홈의 '최근 재생' 줄 빼기와 음악 최근 추가 줄을 이 포크에서 가져왔습니다."
+            "note": "Shyni 소스(Shyni 서버의 영화·TV·음악 - 로그인·2단계 인증·재생 티켓·원본/변환 재생·홈 섹션·보던 위치)를 이 포크에서 가져왔습니다. 샤이니 재생 방식(원본을 못 열면 보던 자리에서 서버 변환으로)을 Plex 재생에도 적용했고, Plex 홈의 '최근 재생' 줄 빼기와 음악 최근 추가 줄도 이 포크에서 왔습니다."
         },
         {
             "name": "radio.bsod.kr",
@@ -120,6 +120,12 @@ export const CREDITS = {
 export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
+    {
+        "pr": 206,
+        "version": "1.3.47",
+        "date": "2026-11-30",
+        "title": "Shyni 소스 추가 (tjeodjq/ym_player 포크에서): Shyni 서버의 영화·TV·음악을 보고 듣기 - 서버가 계정으로 로그인(2단계 인증 코드·TOTP 비밀 키), 원본 먼저·못 열면 Shyni 변환(HLS), 홈은 Shyni 홈 섹션 그대로(최근 추가는 '새로 올라온 것'에도), 보던 위치는 Shyni 계정에"
+    },
     {
         "pr": 205,
         "version": "1.3.46",

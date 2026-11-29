@@ -105,7 +105,8 @@ export async function renderHome(main, _params, _query, ctx) {
         if (!hubs.length) slot.appendChild(h('div', { class: 'home-note', text: `${p.name}: 보여줄 항목이 없습니다.` }));
         hubs.filter((hub) => hub.continue).forEach((hub) => addContinue(hub.items));
         hubs.filter((hub) => hub.recent && !hub.continue).forEach((hub) => addRecent(hub.items, p.kind, !!hub.music));
-        const rest = hubs.filter((hub) => !hub.continue && !hub.recent);
+        // (keepRow: 최근 추가지만 그 소스의 줄로도 그린다 - Shyni의 "최근 추가된 TV/영화" 섹션처럼)
+        const rest = hubs.filter((hub) => !hub.continue && (!hub.recent || hub.keepRow));
         if (!rest.length && hubs.length) slot.classList.add('home-slot-empty');
         rest.forEach((hub) => slot.appendChild(hubRow(hub)));
     };
@@ -150,7 +151,7 @@ function hiddenSet() { return new Set((registry.prefs && registry.prefs.home_hid
 
 // 소스가 아닌 홈의 줄 (home_hidden에 소스 id와 같이 적는다 - "@"로 시작해 소스 id와 겹치지 않음)
 const ROW_CONTINUE = '@continue', ROW_RECENT = '@recent', ROW_RECENT_PLEX = '@recent-plex', ROW_RECENT_TG = '@recent-tg';
-const HOME_ROWS = [[ROW_CONTINUE, '이어보기 (모든 소스를 합친 줄)'], [ROW_RECENT, '새로 올라온 것 (Plex 최근 추가 + 텔레그램 새 영상)'],
+const HOME_ROWS = [[ROW_CONTINUE, '이어보기 (모든 소스를 합친 줄)'], [ROW_RECENT, '새로 올라온 것 (Plex·Shyni 최근 추가 + 텔레그램 새 영상)'],
     [ROW_RECENT_PLEX, 'Plex 최근 추가 (Plex 소스들을 합친 줄)'], [ROW_RECENT_TG, '텔레그램 새 영상 (텔레그램 소스들을 합친 줄)']];
 
 /** 홈에 보일 소스 고르기 (사람마다 서버에 저장 - 다른 기기에서도 같게). 숨겨도 사이드바·검색에서는 그대로 */

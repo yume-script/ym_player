@@ -44,7 +44,7 @@ from urllib.parse import quote, urlencode
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from yarl import URL
 
-from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, config_store, discord_feed, folder_watch, iptv, kradio, mcp, media_cache, memtrim, mp4cache, plex_to_tg, podcast, prefs, radio, recipe, selfupdate, subtitles, telegram_src, tmdb, transcode, updates
+from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, config_store, discord_feed, folder_watch, iptv, kradio, mcp, media_cache, memtrim, mp4cache, plex_to_tg, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tmdb, transcode, updates
 
 log = logging.getLogger("ym_player")
 
@@ -1015,6 +1015,176 @@ async def bookoasis_proxy(request):
         return resp
     finally:
         upstream.release()
+
+
+# ---------------------------------------------------------------------------
+# Shyni (shyni.py) - Shyni 서버의 영화·TV·음악. 이 서버가 계정으로 로그인해 정해진 읽기 주소만 이어 준다
+# ---------------------------------------------------------------------------
+SHYNI = web.AppKey("shyni", shyni.Clients)
+
+
+def _shyni_persist(sid, token, cookies):
+    """Shyni에 새로 로그인하면 그 세션·신뢰 기기 쿠키를 소스 설정에 (다시 켜도 2단계 인증을 안 묻게)"""
+    cfg = config_store.load()
+    src = config_store.get_source(cfg, sid)
+    if not src or src.get("type") != "shyni":
+        return
+    if src.get("session_token") == token and (src.get("trust_cookies") or {}) == (cookies or {}):
+        return
+    src["session_token"] = token
+    src["trust_cookies"] = dict(cookies or {})
+    config_store.save(cfg)
+
+
+async def shyni_proxy(request):
+    """GET /api/shyni/{sid}/{tail} -> Shyni의 목록·상세·홈·검색 JSON, 원본 파일(Range 그대로)·HLS·자막·그림"""
+    src = _source_or_404(request.match_info["sid"], "shyni", request)
+    tail = request.match_info["tail"]
+    if not shyni.allowed(tail):
+        log.info("Shyni 중계: 이어 주지 않는 주소 /%s", tail)
+        raise web.HTTPNotFound(text="이어 줄 수 없는 주소입니다.")
+    client = request.app[SHYNI].of(src)
+    hidden = shyni.hidden_ids(src, client.views, client.feeds)
+    if shyni.library_of(tail) in hidden:
+        raise web.HTTPForbidden(text="이 소스에서 가져오지 않는 라이브러리입니다.")
+    if tail in shyni.FILTERED:                      # 목록은 가져오지 않는 라이브러리를 빼고 돌려준다
+        try:
+            data = await client.json("GET", tail, request.query_string)
+        except shyni.LoginError as e:
+            return _json_error(502, f"Shyni 로그인 실패: {e}")
+        except Exception as e:  # noqa: BLE001
+            return _json_error(502, str(e) or type(e).__name__)
+        if tail == "libraries" and isinstance(data, list):
+            client.views = {str(x.get("id")): x.get("library_view_id") for x in data if isinstance(x, dict)}
+            feeds = await client.home_feeds(data)
+            hidden = shyni.hidden_ids(src, client.views, feeds)
+            data = [{**x, "home_feed": True} if isinstance(x, dict) and str(x.get("id")) in feeds else x for x in data]
+        return web.json_response(shyni.filter_json(tail, data, hidden), headers={"Cache-Control": "no-store"})
+    headers = {k: request.headers[k] for k in ("Range", "If-None-Match", "If-Modified-Since", "Accept") if k in request.headers}
+    streaming = bool(shyni.STREAMING.match(tail))
+    try:
+        upstream = await client.request("GET", tail, request.query_string, headers=headers, stream_timeout=streaming)
+    except shyni.LoginError as e:
+        return _json_error(502, f"Shyni 로그인 실패: {e}")
+    except Exception as e:  # noqa: BLE001
+        return _json_error(502, f"Shyni 연결 실패: {type(e).__name__}: {e}")
+    try:
+        ctype = upstream.headers.get("Content-Type", "")
+        if upstream.status == 200 and ("mpegurl" in ctype.lower() or tail.endswith(".m3u8")):
+            text = shyni.rewrite_playlist(await upstream.text(), src["id"])
+            return web.Response(text=text, content_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
+        resp_headers = _resp_headers(upstream)
+        if shyni.IMAGES.match(tail):
+            resp_headers["Cache-Control"] = "private, max-age=86400"
+        elif not streaming:
+            resp_headers["Cache-Control"] = "no-store"
+        resp = web.StreamResponse(status=upstream.status, headers=resp_headers)
+        await resp.prepare(request)
+        try:
+            async for chunk in upstream.content.iter_chunked(64 * 1024):
+                await resp.write(chunk)
+        except (ConnectionError, asyncio.CancelledError):
+            pass
+        return resp
+    finally:
+        upstream.release()
+
+
+async def shyni_play(request):
+    """POST /api/shyni/{sid}/play {lib, item, mode: direct|hls, start_ms, part?} -> {kind, url, part_id, 문맥…, subtitles}"""
+    src = _source_or_404(request.match_info["sid"], "shyni", request)
+    try:
+        body = await request.json()
+        lib, item = int(body["lib"]), int(body["item"])
+        mode = "hls" if body.get("mode") == "hls" else "direct"
+        start_ms = max(0, int(float(body.get("start_ms") or 0)))
+        part = int(body["part"]) if body.get("part") not in (None, "") else None
+    except Exception:  # noqa: BLE001
+        return _json_error(400, "재생 요청 형식이 맞지 않습니다.")
+    c0 = request.app[SHYNI].of(src)
+    if str(lib) in shyni.hidden_ids(src, c0.views, c0.feeds):
+        raise web.HTTPForbidden(text="이 소스에서 가져오지 않는 라이브러리입니다.")
+    try:
+        out = await shyni.prepare_play(request.app[SHYNI].of(src), src["id"], lib, item, mode, start_ms, part)
+    except shyni.LoginError as e:
+        return _json_error(502, f"Shyni 로그인 실패: {e}")
+    except Exception as e:  # noqa: BLE001
+        log.warning("Shyni 재생 준비 실패 (%s, 라이브러리 %s 항목 %s, %s): %s", src["name"], lib, item, mode, e)
+        return _json_error(502, str(e) or type(e).__name__)
+    return web.json_response({"success": True, **out})
+
+
+async def shyni_progress(request):
+    """POST /api/shyni/{sid}/progress {part_id, position_ms, duration_ms, metadata_item_id, library_view_id, view_item_id, state}
+    -> 보던 위치를 Shyni에 그 계정으로 저장"""
+    src = _source_or_404(request.match_info["sid"], "shyni", request)
+    try:
+        payload = shyni.progress_body(await request.json())
+    except Exception:  # noqa: BLE001
+        return _json_error(400, "보던 위치 형식이 맞지 않습니다.")
+    try:
+        upstream = await request.app[SHYNI].of(src).request("POST", "playback/progress", json=payload)
+    except Exception as e:  # noqa: BLE001
+        return _json_error(502, f"Shyni 연결 실패: {e}")
+    try:
+        return web.json_response({"success": upstream.status < 400}, status=200 if upstream.status < 400 else 502)
+    finally:
+        upstream.release()
+
+
+@admin_only
+async def admin_shyni_test(request):
+    """POST /api/admin/shyni/test {url, username, password, id?, totp_code?} -> 로그인해 보고 라이브러리 수를 알려 준다 (비밀번호를 비우면 저장된 것).
+    저장된 소스와 설정이 같으면 그 연결(유지 중인 세션)을 그대로 쓰고, 2단계 인증 코드(totp_code)를 주면 그것으로 다시 로그인해
+    "이 기기 신뢰" 세션을 설정에 저장한다 (다음부터는 코드를 안 묻게)"""
+    body = await request.json()
+    old = config_store.get_source(config_store.load(), str(body.get("id") or "")) or {}
+    old = old if old.get("type") == "shyni" else {}
+    try:
+        src = shyni.clean_settings(body, old)
+    except ValueError as e:
+        return _json_error(400, str(e))
+    code = str(body.get("totp_code") or "").strip().replace(" ", "")
+    if code and not re.fullmatch(r"\d{6,8}", code):
+        return _json_error(400, "2단계 인증 코드는 인증 앱의 숫자 6자리입니다.")
+    shared = bool(old) and shyni.client_key(src) == shyni.client_key(old)
+    client = request.app[SHYNI].of(old) if shared else shyni.Client(src)
+    try:
+        if code:
+            await client.login(force=True, code=code)
+        else:
+            await client.login(force=not shared)
+        libs = await client.json("GET", "libraries")
+        info = {}
+        try:
+            info = await client.json("GET", "server/info")
+        except Exception:  # noqa: BLE001
+            pass
+        kinds = {}
+        for lib in libs if isinstance(libs, list) else []:
+            t = str((lib or {}).get("type") or "기타")
+            kinds[t] = kinds.get(t, 0) + 1
+        feeds = set()
+        try:
+            feeds = shyni.home_feed_ids(libs, await client.json("GET", "home/layout"))
+        except Exception:  # noqa: BLE001
+            pass
+        listing = [{"id": str(x.get("id")), "name": x.get("name") or "", "type": str(x.get("type") or ""), "sort_order": x.get("sort_order") or 0,
+                    "home_feed": str(x.get("id")) in feeds}
+                   for x in (libs if isinstance(libs, list) else []) if isinstance(x, dict)]
+        listing.sort(key=lambda x: (x["sort_order"], int(x["id"]) if x["id"].isdigit() else 0))
+        return web.json_response({"success": True, "libraries": len(listing), "kinds": kinds, "list": listing,
+                                  "session": bool(client.token) and shared, "two_factor": bool(client.totp_secret) or bool(code),
+                                  "version": (info or {}).get("version", "")})
+    except shyni.NeedCode as e:
+        return web.json_response({"success": False, "need_code": True, "error": str(e), "saved": bool(old)}, status=400)
+    except shyni.LoginError as e:
+        return _json_error(400, f"로그인 실패: {e}")
+    except Exception as e:  # noqa: BLE001
+        return _json_error(502, f"연결 실패: {type(e).__name__}: {e}")
+    finally:
+        if not shared:
+            await client.close()
 
 
 _BO_COVER_PICK = {}   # (소스, 이름, 보관함, 표지 값) -> (찾은 꼬리 또는 "", 찾은 때)
@@ -3577,6 +3747,14 @@ async def _check_bookoasis(request, src):
     return True, "로그인됨"
 
 
+async def _check_shyni(request, src):
+    try:
+        libs = await request.app[SHYNI].of(src).json("GET", "libraries")
+    except Exception as e:  # noqa: BLE001
+        return False, f"연결하지 못했습니다: {e}"
+    return True, f"로그인됨 · 라이브러리 {len(libs) if isinstance(libs, list) else 0}개"
+
+
 async def _check_iptv(request, src):
     try:
         channels, report = await _load_m3u(request, src, timeout=15)
@@ -3638,6 +3816,8 @@ async def admin_status(request):
             coro = _check_kradio(request, src)
         elif src["type"] == "bookoasis":
             coro = _check_bookoasis(request, src)
+        elif src["type"] == "shyni":
+            coro = _check_shyni(request, src)
         elif src["type"] == "telegram":
             coro = _check_telegram(request, src)
         else:   # 새 소스 종류에 점검이 아직 없을 때 (예전엔 모두 텔레그램으로 점검해 엉뚱한 오류가 났다)
@@ -4429,6 +4609,7 @@ async def _on_cleanup(app):
             proc.kill()
     await app[HTTP].close()
     await app[BOOKOASIS].close()
+    await app[SHYNI].close()
     for tg in list(app[TELEGRAM].values()):
         try:
             await tg.close()
@@ -4474,6 +4655,7 @@ def create_app(require_auth=True):
     app[RADIO_ART] = {}
     app[PODCAST] = podcast.FeedCache()
     app[BOOKOASIS] = bookoasis.Clients()
+    app[SHYNI] = shyni.Clients(persist=_shyni_persist)
     app[KRADIO] = kradio.Directory()
     app[PODCAST_LOCKS] = {}
     app[CCTV_CACHE] = {}
@@ -4568,6 +4750,10 @@ def create_app(require_auth=True):
     app.router.add_get("/api/bo/{sid}/series-cover", bookoasis_series_cover)
     app.router.add_get("/api/bo/{sid}/{tail:.+}", bookoasis_proxy)
     app.router.add_post("/api/admin/bookoasis/test", admin_bookoasis_test)
+    app.router.add_post("/api/shyni/{sid}/play", shyni_play)
+    app.router.add_post("/api/shyni/{sid}/progress", shyni_progress)
+    app.router.add_get("/api/shyni/{sid}/{tail:.+}", shyni_proxy)
+    app.router.add_post("/api/admin/shyni/test", admin_shyni_test)
     app.router.add_post("/api/podcast/{sid}/progress", podcast_progress)
     app.router.add_post("/api/podcast/{sid}/watched", podcast_watched)
     app.router.add_get("/api/admin/podcast/search", admin_podcast_search)

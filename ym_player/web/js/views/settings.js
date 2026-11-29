@@ -77,6 +77,12 @@ export async function renderSettings(main, _params, query, ctx) {
                 icon('book'), ' BookOasis 추가')],
         'BookOasis 서재의 책·오디오북·영상을 YMPlayer에서 봅니다. 이 서버가 아래 계정으로 BookOasis에 로그인해 이어 주고(비밀번호는 이 서버에만 저장), '
             + '보던 위치는 BookOasis의 그 계정에 남습니다. YMPlayer 전용 BookOasis 계정을 따로 만들어 쓰는 것을 권합니다.'],
+        ['shyni', 'star', 'Shyni', () => [
+            h('button', { class: 'btn', on: { click: () => add({ type: 'shyni', name: 'Shyni', url: '', username: '', password: '',
+                play_mode: 'auto', verify_ssl: true, enabled: true }) } },
+                icon('star'), ' Shyni 추가')],
+        'Shyni 서버의 영화·TV·음악을 YMPlayer에서 봅니다. 이 서버가 아래 계정으로 Shyni에 로그인해 이어 주고(비밀번호는 이 서버에만 저장), '
+            + '보던 위치는 Shyni의 그 계정에 남습니다. Shyni에서 친구로 초대한 YMPlayer 전용 계정(2단계 인증 없이)을 권합니다 - 그 계정이 볼 수 있는 라이브러리만 나옵니다.'],
     ];
     let srcType = storeGet('yp_settings_srctype', '');
     if (!SRC_TYPES.some(([t]) => t === srcType)) srcType = (drafts[0] && drafts[0].type) || 'plex';
@@ -708,7 +714,7 @@ export async function renderSettings(main, _params, query, ctx) {
             const isReading = src.type === 'brunch' || src.type === 'recipe';
             const isKr = src.type === 'kradio';
             const isBo = src.type === 'bookoasis';
-            const fields = isBo ? bookoasisFields(src) : isKr ? [kradioLogos(src)] : isReading ? [h('p', { class: 'field-hint', text: src.type === 'brunch'
+            const fields = src.type === 'shyni' ? shyniFields(src) : isBo ? bookoasisFields(src) : isKr ? [kradioLogos(src)] : isReading ? [h('p', { class: 'field-hint', text: src.type === 'brunch'
                 ? '설정할 것이 없습니다. 브런치 연재 목록과 글은 서버가 brunch.co.kr에서 받아 보여 줍니다 (서버에서 인터넷 연결 필요).'
                 : '설정할 것이 없습니다. 레시피는 서버가 www.10000recipe.com에서 받아 보여 줍니다 (서버에서 인터넷 연결 필요).' })]
                 : isCctv ? [cctvEditor(src)] : isPod ? [feedEditor(src)] : isRadio ? [stationEditor(src)] : isTg ? [
@@ -874,6 +880,128 @@ export async function renderSettings(main, _params, query, ctx) {
         ];
     }
 
+    /** Shyni 소스: 주소·계정·재생 방식 + 연결 확인 */
+    function shyniFields(src) {
+        const result = h('span', { class: 'field-hint' });
+        const KIND = { movie: '영화', tv: 'TV', music: '음악', book: '책' };
+        const saved = () => registry.config.sources.some((s) => s.id === src.id);
+        // 2단계 인증: 인증 앱 코드를 한 번 넣으면 "이 기기 신뢰"로 로그인해 서버가 세션을 저장 (다음부터 안 물음)
+        const code = h('input', { class: 'input shyni-code', inputmode: 'numeric', maxlength: 8, autocomplete: 'one-time-code', placeholder: '인증 코드 6자리' });
+        const codeBox = h('span', { class: 'shyni-code-box', hidden: true }, code);   // (2단계 인증을 물으면 나타남)
+        let pickerReload = null;
+        const testBtn = h('button', { class: 'btn', type: 'button', on: { click: async () => {
+            testBtn.disabled = true;
+            result.textContent = '확인 중...';
+            try {
+                const r = await api('/api/admin/shyni/test', { method: 'POST', json: { id: src.id, url: src.url, username: src.username, password: src.password,
+                    play_mode: src.play_mode, verify_ssl: src.verify_ssl !== false, totp_secret: src.totp_secret || '', totp_code: code.value.trim() } });
+                result.textContent = `연결됨${r.version ? ` (Shyni ${r.version})` : ''} - 라이브러리 ${r.libraries}개`
+                    + (Object.keys(r.kinds || {}).length ? ` (${Object.entries(r.kinds).map(([k, n]) => `${KIND[k] || k} ${n}`).join(', ')})` : '')
+                    + (code.value.trim() && saved() ? ' · 2단계 인증 완료, 이 서버가 로그인을 유지합니다' : '');
+                code.value = '';
+                if (pickerReload) pickerReload();
+            } catch (e) {
+                const need = /2단계 인증 코드가 필요/.test(e.message);
+                if (need) {
+                    codeBox.hidden = false;
+                    code.focus();
+                    result.textContent = saved() ? '2단계 인증을 쓰는 계정입니다 - 인증 앱의 6자리 코드를 넣고 [연결 확인]을 다시 누르세요.'
+                        : '2단계 인증을 쓰는 계정입니다 - 먼저 [저장]한 뒤 인증 앱의 코드를 넣고 [연결 확인]을 누르세요.';
+                } else {
+                    result.textContent = `실패: ${e.message}`;
+                }
+            } finally {
+                testBtn.disabled = false;
+            }
+        } } }, icon('plug'), ' 연결 확인');
+        code.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); testBtn.click(); } });
+        const mode = h('select', { class: 'select', on: { change: (e) => { src.play_mode = e.target.value; touch(); } } },
+            [['auto', '원본 먼저 (브라우저가 못 열면 Shyni 변환)'], ['hls', '항상 Shyni 변환 (HLS)']]
+                .map(([v, label]) => h('option', { value: v, selected: (src.play_mode || 'auto') === v }, label)));
+        return [
+            field('Shyni 주소', bindInput(src, 'url', h('input', { class: 'input', value: src.url || '', placeholder: 'https://shyni.example.com', spellcheck: false })),
+                '이 서버(YMPlayer)에서 닿는 주소. 같은 기기면 http://127.0.0.1:8000 처럼'),
+            h('div', { class: 'row-2' },
+                field('아이디', bindInput(src, 'username', h('input', { class: 'input', value: src.username || '', autocomplete: 'off', spellcheck: false }))),
+                field('비밀번호', bindInput(src, 'password', h('input', {
+                    class: 'input', type: 'password', value: src.password || '', autocomplete: 'new-password',
+                    placeholder: src.has_password ? '저장된 비밀번호 사용 중 (바꿀 때만 입력)' : 'Shyni 비밀번호',
+                })))),
+            field('재생 방식', mode, '원본은 서버 부담이 없고 화질 그대로, 변환은 Shyni가 소리를 바꿔(영상은 그대로) 브라우저가 못 여는 파일도 재생합니다.'),
+            h('label', { class: 'check' }, bindInput(src, 'verify_ssl', h('input', { type: 'checkbox', checked: src.verify_ssl !== false }), 'checked'),
+                ' HTTPS 인증서 확인 (자체 서명 인증서면 끄기)'),
+            h('details', { class: 'shyni-2fa', open: src.has_totp_secret ? true : null },
+                h('summary', {}, '2단계 인증 (선택)'),
+                h('p', { class: 'field-hint', text: '2단계 인증을 쓰는 계정이면 [연결 확인] 때 인증 앱의 6자리 코드를 한 번 넣으세요 - "이 기기 신뢰"로 로그인하고 '
+                    + '이 서버가 로그인을 유지합니다(서버를 다시 켜도). Shyni에서 이 세션을 로그아웃시키면 그때 한 번 더 넣으면 됩니다.' }),
+                field('TOTP 비밀 키 (선택)', bindInput(src, 'totp_secret', h('input', {
+                    class: 'input', type: 'password', value: '', autocomplete: 'off', spellcheck: false,
+                    placeholder: src.has_totp_secret ? '저장된 비밀 키 사용 중 (바꿀 때만 입력)' : '예: JBSWY3DPEHPK3PXP 또는 otpauth://… 주소',
+                })), '2단계 인증을 켤 때 받은 비밀 키(QR의 secret)를 넣어 두면 코드를 이 서버가 스스로 만들어 언제든 다시 로그인합니다. '
+                    + '비밀 키는 이 서버에만 저장되고 브라우저로는 안 나옵니다.'),
+                src.has_totp_secret ? h('label', { class: 'check' }, bindInput(src, 'totp_secret_clear', h('input', { type: 'checkbox' }), 'checked'),
+                    ' 저장된 비밀 키 지우기') : null,
+                src.has_session ? h('p', { class: 'field-hint' }, icon('circle-check'), ' 이 서버가 Shyni 로그인을 유지하고 있습니다.') : null),
+            h('div', { class: 'toolbar' }, testBtn, codeBox, result),
+            shyniLibraryPicker(src, (fn) => { pickerReload = fn; }),
+        ];
+    }
+
+    /** Shyni 가져올 라이브러리 (Plex와 같게: 체크를 끈 것만 hidden_libraries에 - 나중에 생긴 라이브러리는 기본으로 보인다) */
+    function shyniLibraryPicker(src, onReload) {
+        const ICON = { movie: 'film', tv: 'tv', show: 'tv', music: 'music', artist: 'music' };
+        const box = h('div', { class: 'lib-picker' });
+        const wrap = h('div', { class: 'field' },
+            h('span', { class: 'field-label', text: '가져올 라이브러리' }), box,
+            h('span', { class: 'field-hint', text: '체크를 끈 라이브러리는 사이드바·홈·검색에 나오지 않고 서버도 이어 주지 않습니다. 순서는 Shyni에서 정한 순서(영화·TV·음악만).' }));
+        if (!registry.config.sources.some((s) => s.id === src.id)) {
+            box.appendChild(h('span', { class: 'muted', text: '먼저 [저장]하면 이 Shyni의 라이브러리 목록이 나옵니다.' }));
+            return wrap;
+        }
+        const load = () => {
+        clear(box).appendChild(h('span', { class: 'muted' }, icon('circle-notch', 'fa-spin'), ' 라이브러리 목록을 불러오는 중...'));
+        api('/api/admin/shyni/test', { method: 'POST', json: { id: src.id, url: src.url, username: src.username, password: src.password || '',
+            verify_ssl: src.verify_ssl !== false } }).then((r) => {
+            clear(box);
+            const all0 = (r.list || []).filter((l) => ICON[String(l.type).toLowerCase()]);
+            const feeds = all0.filter((l) => l.home_feed);
+            const libs = all0.filter((l) => !l.home_feed);
+            if (!libs.length) { box.appendChild(h('span', { class: 'muted', text: '볼 수 있는 라이브러리(영화/TV/음악)가 없습니다.' })); return; }
+            const hidden = new Set((src.hidden_libraries || []).map(String));
+            const all = h('label', { class: 'check lib-check lib-check-all' });
+            const checks = libs.map((lib) => {
+                const chk = h('input', { type: 'checkbox', checked: !hidden.has(lib.id) });
+                chk.addEventListener('change', () => {
+                    if (chk.checked) hidden.delete(lib.id); else hidden.add(lib.id);
+                    src.hidden_libraries = [...hidden];
+                    touch();
+                });
+                box.appendChild(h('label', { class: 'check lib-check' }, chk, icon(ICON[String(lib.type).toLowerCase()]), ` ${lib.name}`));
+                return [lib.id, chk];
+            });
+            // 한 번에 모두 켜기·끄기
+            const allChk = h('input', { type: 'checkbox', checked: checks.every(([, c]) => c.checked), on: { change: (e) => {
+                checks.forEach(([id, c]) => { c.checked = e.target.checked; if (c.checked) hidden.delete(id); else hidden.add(id); });
+                src.hidden_libraries = [...hidden];
+                touch();
+            } } });
+            all.append(allChk, ' 모두');
+            box.prepend(all);
+            if (feeds.length) {
+                box.appendChild(h('div', { class: 'muted lib-feed-note' }, icon('house'),
+                    ` 홈 화면 전용 (Shyni 홈 섹션이 쓰는 보기 - 라이브러리에는 안 보이고 홈 줄로만): ${feeds.map((l) => l.name).join(', ')}`));
+            }
+        }).catch((e) => {
+            clear(box).appendChild(h('span', { class: 'muted error', text: /2단계 인증 코드가 필요/.test(e.message)
+                ? '2단계 인증을 쓰는 계정입니다 - 위에서 인증 앱의 코드를 넣고 [연결 확인]을 누르면 목록이 나옵니다.'
+                : `라이브러리 목록을 못 불러왔습니다: ${e.message}` }));
+        });
+        };
+        load();
+        if (onReload) onReload(load);
+        return wrap;
+    }
+
     async function save() {
         saveBtn.disabled = true;
         try {
@@ -952,7 +1080,7 @@ function chatIdTag(id) {
     return el;
 }
 
-const TYPE_ICON = { plex: 'server', iptv: 'tower-broadcast', telegram: 'paper-plane', radio: 'radio', podcast: 'podcast', cctv: 'video', brunch: 'mug-hot', recipe: 'utensils', bookoasis: 'book', kradio: 'tower-cell' };
+const TYPE_ICON = { plex: 'server', iptv: 'tower-broadcast', telegram: 'paper-plane', radio: 'radio', podcast: 'podcast', cctv: 'video', brunch: 'mug-hot', recipe: 'utensils', bookoasis: 'book', kradio: 'tower-cell', shyni: 'star' };
 
 function fmtUptime(sec) {
     const d = Math.floor(sec / 86400), hh = Math.floor((sec % 86400) / 3600), mm = Math.floor((sec % 3600) / 60);
