@@ -13,6 +13,11 @@ export const CREDITS = {
     ],
     "sources": [
         {
+            "name": "tjeodjq/ym_player (YMPlayer 포크 - 샤이니 소스)",
+            "url": "https://github.com/tjeodjq/ym_player",
+            "note": "샤이니(Shyni) 재생 방식(원본을 못 열면 보던 자리에서 서버 변환으로)을 Plex 재생에 적용했고, Plex 홈의 '최근 재생' 줄 빼기와 음악 최근 추가 줄을 이 포크에서 가져왔습니다."
+        },
+        {
             "name": "radio.bsod.kr",
             "url": "https://radio.bsod.kr/",
             "note": "한국 라디오 방송국(KBS·MBC·SBS 지역국, EBS, CBS, TBN, 공동체 라디오 등)을 지역별로 정리한 곳. 공중파 라디오 소스가 이 프로젝트의 공개 저장소(github.com/BSofDeath/radio.bsod.kr)에서 채널 목록과 방송 주소 표를 받아 읽고, 방송사별 주소 받는 방법도 그 README를 따랐습니다."
@@ -115,6 +120,12 @@ export const CREDITS = {
 export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
+    {
+        "pr": 205,
+        "version": "1.3.46",
+        "date": "2026-11-29",
+        "title": "Plex: 원본(·MP4)을 브라우저가 못 열면 보던 자리에서 Plex 변환으로 자동 전환, 홈의 '새로 올라온 것'·'Plex 최근 추가'에서 '최근 재생' 줄 빼기, 음악 라이브러리의 최근 추가 앨범을 'Plex 최근 추가' 줄에 (tjeodjq/ym_player 포크·샤이니 방식에서)"
+    },
     {
         "pr": 204,
         "version": "1.3.45",
