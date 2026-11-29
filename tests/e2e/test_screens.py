@@ -761,3 +761,114 @@ def test_plex_direct_fails_then_plex_transcode(page, server, upstream):
     hls = next(u for u in seen if "start.m3u8" in u)
     assert "directStream=1" in hls and "path=%2Flibrary%2Fmetadata%2F600" in hls          # 그다음 Plex 변환으로
     page.evaluate("window._pl.stop()")
+
+
+def test_shyni_source(page, server):
+    """Shyni 소스: 라이브러리(영화·TV만, 순서대로), 목록 정렬, 홈 줄(Shyni 홈 구성 그대로 + 이어보기), 영화·작품 상세, 검색, 재생 준비
+    (응답 모양은 실제 Shyni 0.3.0-beta.14에서 받은 것을 줄인 것)"""
+    set_sources(page, server, [{"id": "sh", "type": "shyni", "name": "Shyni", "url": "https://shyni.example", "username": "me",
+                                "password": "pw", "enabled": True}])
+    MOVIE = {"id": 3019, "library_view_id": 1, "view_item_id": 64, "title": "28년 후: 뼈의 사원", "sort_title": "28년후뼈의사원", "year": 2026,
+             "thumb_url": "https://image.tmdb.org/t/p/w500/a.jpg", "added_at": "2026-09-26T05:14:51+00:00", "card_title": "28년 후: 뼈의 사원", "card_subtitle": "2026"}
+    MOVIE2 = {**MOVIE, "id": 3030, "title": "가나다 영화", "sort_title": "가나다영화", "year": 2024, "added_at": "2026-10-10T18:01:45+00:00",
+              "card_title": "가나다 영화", "card_subtitle": "2024"}
+    EP = lambda n: {"id": 6149520 + n, "title": f"{n}화", "episode_number": n, "season_number": 1, "season_id": 6149522, "thumb_url": "https://x/e.jpg",
+                    "summary": f"{n}화 줄거리", "part_id": 5497630 + n, "library_view_id": 2, "view_item_id": 66, "show_title": "푸른길",
+                    "display_title": f"{n}화", "card_title": "푸른길", "card_subtitle": f"에피소드 {n}"}
+    calls = []
+
+    def shyni(r):
+        u = r.request.url.split("/api/shyni/sh/", 1)[1]
+        path = u.split("?")[0]
+        calls.append((r.request.method, u))
+        J = lambda d: r.fulfill(json=d)   # noqa: E731
+        if path == "libraries":
+            return J([{"id": 2, "name": "방영 한국드라마", "type": "tv", "library_view_id": 2, "sort_order": 7},
+                      {"id": 1, "name": "영화 최신", "type": "movie", "library_view_id": 1, "sort_order": 2},
+                      {"id": 9, "name": "책장", "type": "book", "library_view_id": 9, "sort_order": 1}])
+        if path == "libraries/1/movies":
+            return J([MOVIE, MOVIE2])
+        if path == "libraries/2/shows":
+            return J([{"id": 6149521, "library_view_id": 2, "title": "푸른길", "year": 2026, "thumb_url": "https://x/s.jpg", "added_at": "2026-11-20T08:20:02+00:00",
+                       "card_title": "푸른길", "card_subtitle": "2026"}])
+        if path == "libraries/1/movies/3019":
+            return J({**MOVIE, "summary": "줄거리", "tagline": "공포를 숭배하라", "art_url": "https://x/art.jpg", "duration_sec": 6560.0,
+                      "parts": [{"part_id": 1533, "resolution": "1920x1080"}], "content_rating_label": "19", "studio": "Columbia Pictures", "genres": ["공포", "SF"],
+                      "metadata_sections": [{"key": "credits", "groups": [
+                          {"id": "cast", "items": [{"title": "랄프 파인즈", "subtitle": "켈슨 박사", "image_url": "/media-assets/image?src=x"}]},
+                          {"id": "crew", "items": [{"title": "니아 다코스타", "subtitle": "Director"}]}]}]})
+        if path == "libraries/2/shows/6149521":
+            return J({"id": 6149521, "title": "푸른길", "year": 2026, "summary": "공조 수사", "thumb_url": "https://x/s.jpg", "episode_count": 3, "season_count": 1,
+                      "library_view_id": 2, "studio": "Netflix", "genres": ["드라마"], "metadata_sections": [],
+                      "playback_target": {"has_watch_history": True, "episode_id": 6149522}})
+        if path == "libraries/2/shows/6149521/episodes":
+            return J([EP(3), EP(1), EP(2)])          # (Shyni는 최신 화가 먼저 - 화면은 1화부터)
+        if path == "playback/progress":
+            return J({"items": [{"metadata_item_id": 3019, "position_ms": 600000}]})
+        if path == "home/sections":
+            return J({"sections": [
+                {"id": 4, "title": "빠른 선곡", "preset_key": "quick_picks", "items": [{"id": 77, "track_id": 77, "title": "체포하겠어", "artist": "아일릿", "album_id": 70,
+                                                                                   "library_view_id": 29, "part_id": 7700, "type": "track", "item_type": "track"}]},
+                {"id": 1, "title": "최근 추가된 영화", "preset_key": "recent_movies", "items": [{**MOVIE, "metadata_item_id": 3019, "type": "movie", "item_type": "movie"}]},
+                {"id": 2, "title": "최근 추가된 TV", "preset_key": "recent_episodes", "items": [
+                    {"metadata_item_id": 6149523, "type": "episode", "item_type": "episode", "title": "3화", "show_title": "푸른길", "show_id": 6149521,
+                     "library_view_id": 2, "part_id": 5497633, "episode_number": 3, "season_number": 1, "thumb_url": "https://x/e.jpg"}]}]})
+        if path == "continue-watching":
+            return J({"items": []})
+        if path == "search":
+            return J([{"id": 3019, "title": "28년 후: 뼈의 사원", "metadata_type": 1, "library_id": 1, "library_view_id": 1, "library_name": "영화 최신",
+                       "library_type": "movie", "thumb_url": "https://x/a.jpg", "card_title": "28년 후: 뼈의 사원", "card_subtitle": "영화 · 영화 최신"}])
+        if path == "play":
+            body = r.request.post_data_json
+            return J({"success": True, "kind": "hls" if body["mode"] == "hls" else "direct", "url": f"/api/shyni/sh/stream/1533?ticket=T&m={body['mode']}",
+                      "part_id": 1533, "metadata_item_id": body["item"], "library_view_id": 1, "view_item_id": 64,
+                      "subtitles": [{"id": "7", "label": "한국어", "lang": "ko", "url": "/api/shyni/sh/subtitles/track/7.vtt?ticket=T"}]})
+        if path.startswith("media-assets/"):
+            return r.fulfill(status=404, body="")
+        return r.fulfill(status=404, json={"detail": "없음"})
+    page.route("**/api/shyni/sh/**", shyni)
+    page.goto(server + "/#/home")
+    # 홈: Shyni 홈처럼 섹션마다 한 줄, Shyni가 정한 순서 그대로 ("최근 추가" 섹션도 자기 줄로)
+    page.wait_for_selector(".home-slot[data-pid='sh'] .row-head h3:has-text('최근 추가된 TV')", timeout=20000)
+    page.wait_for_timeout(500)
+    heads = page.locator(".home-slot[data-pid='sh'] .row-head h3").all_inner_texts()
+    assert [x.split("\n")[0].strip() for x in heads] == ["빠른 선곡", "최근 추가된 영화", "최근 추가된 TV"], heads
+    assert page.locator(".home-slot[data-recent-pid='sh']").count() == 0                  # (Plex 같은 계정별 합친 줄은 없음)
+    tv = page.locator(".home-slot[data-pid='sh'] section.row:has(h3:has-text('최근 추가된 TV'))").inner_text()
+    assert "푸른길" in tv                                                                  # 회차는 작품 카드로 (Shyni 홈처럼)
+    merged = page.locator(".home-slot:has(.row-head h3:text-is('새로 올라온 것'))").inner_text()
+    assert "푸른길" in merged or "3화" in merged                                         # Shyni 최근 추가는 합친 줄에도
+    # 라이브러리: 영화·TV만 (책은 아직), Shyni의 순서대로
+    page.goto(server + "/#/library/sh/1")
+    page.wait_for_selector(".lib-chip:has-text('영화 최신')", timeout=20000)
+    assert page.locator(".lib-chip").all_inner_texts() == ["영화 최신", "방영 한국드라마"]
+    page.wait_for_selector(".card:has-text('가나다 영화')")
+    titles = page.locator(".page.library .card .card-title").all_inner_texts()
+    assert titles.index("가나다 영화") < titles.index("28년 후: 뼈의 사원")            # 최근 추가순
+    # 영화 상세: 배우·감독·이어 보기 위치
+    page.goto(server + "/#/item/sh/" + "m%3A1%3A3019")
+    page.wait_for_selector(".detail h1:has-text('28년 후')", timeout=20000)
+    txt = page.inner_text(".detail")
+    assert "공포를 숭배하라" in txt and "랄프 파인즈" in txt and "Columbia Pictures" in txt
+    page.screenshot(path="/tmp/shyni_movie.png")
+    # 작품 상세: 회차는 1화부터, 다음 볼 것 = Shyni가 알려 준 2화
+    page.goto(server + "/#/item/sh/" + "s%3A2%3A6149521")
+    page.wait_for_selector(".detail h1:has-text('푸른길')", timeout=20000)
+    page.wait_for_selector(".detail :text('3화')")
+    eps = page.inner_text(".detail")
+    assert eps.index("1화 줄거리") < eps.index("2화 줄거리") < eps.index("3화 줄거리")
+    page.screenshot(path="/tmp/shyni_show.png")
+    # 검색
+    page.goto(server + "/#/search?q=" + "28")
+    page.wait_for_selector(".row-head h3:has-text('영화 최신 · Shyni')", timeout=20000)
+    # 재생 준비: 원본 먼저(안 되면 Shyni 변환), 이어 보기 위치, 한국어 자막
+    js_modules(page)
+    pb = page.evaluate("""(async () => { const p = window._reg.byId('sh'); const pb = await p.getPlayback('m:1:3019');
+        const fb = await pb.fallback(30); return {kind: pb.kind, url: pb.url, start: pb.startTime, sub: pb.activeSubtitle, track: pb.textTrack && pb.textTrack.src,
+        fbKind: fb.kind, fbOff: fb.timeOffset, fbTrack: fb.textTrack && fb.textTrack.src, title: pb.title}; })()""")
+    assert pb["kind"] == "direct" and "m=direct" in pb["url"] and pb["start"] == 600 and pb["sub"] == "7" and pb["title"] == "28년 후: 뼈의 사원"
+    assert pb["fbKind"] == "hls" and pb["fbOff"] == 30 and pb["fbTrack"].endswith("&start_ms=30000")
+    assert len([c for c in calls if c[1] == "play"]) == 2
+    ep = page.evaluate("""(async () => { const p = window._reg.byId('sh'); const pb = await p.getPlayback('e:2:6149521:6149521:5497631', {fromStart: true});
+        const n = pb.getNext && await pb.getNext(); return {start: pb.startTime, next: n && n.id}; })()""")
+    assert ep["start"] == 0 and ep["next"] == "e:2:6149521:6149522:5497632"

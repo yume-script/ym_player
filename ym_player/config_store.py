@@ -25,8 +25,8 @@ import uuid
 DATA_DIR = os.environ.get("MP_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
 
-SOURCE_TYPES = ("plex", "iptv", "telegram", "radio", "podcast", "cctv", "brunch", "recipe", "bookoasis", "kradio")
-_SECRET_FIELDS = ("token", "api_hash", "tmdb_key", "api_key", "password")
+SOURCE_TYPES = ("plex", "iptv", "telegram", "radio", "podcast", "cctv", "brunch", "recipe", "bookoasis", "kradio", "shyni")
+_SECRET_FIELDS = ("token", "api_hash", "tmdb_key", "api_key", "password", "totp_secret", "session_token", "trust_cookies")
 _lock = threading.Lock()
 
 
@@ -83,6 +83,9 @@ def public_config(cfg):
         pub["has_tmdb_key"] = bool(s.get("tmdb_key"))
         pub["has_api_key"] = bool(s.get("api_key"))
         pub["has_password"] = bool(s.get("password"))
+        if s.get("type") == "shyni":
+            pub["has_totp_secret"] = bool(s.get("totp_secret"))
+            pub["has_session"] = bool(s.get("session_token"))
         out.append(pub)
     return {"client_id": cfg.get("client_id"), "sources": out}
 
@@ -121,7 +124,7 @@ def _clean_source(raw, old):
         "id": str(raw.get("id") or secrets.token_hex(4)),
         "type": stype,
         "name": str(raw.get("name") or {"plex": "Plex", "iptv": "IPTV", "telegram": "Telegram", "radio": "라디오", "podcast": "팟캐스트", "cctv": "도로 CCTV",
-                                   "brunch": "브런치 연재", "recipe": "만개의레시피", "bookoasis": "BookOasis", "kradio": "공중파 라디오"}[stype]).strip(),
+                                   "brunch": "브런치 연재", "recipe": "만개의레시피", "bookoasis": "BookOasis", "kradio": "공중파 라디오", "shyni": "Shyni"}[stype]).strip(),
         "enabled": bool(raw.get("enabled", True)),
     }
     # 사이드바·화면 제목에 쓸 아이콘(Font Awesome 이름)과 색 (비우면 소스 종류의 기본 아이콘·글자색)
@@ -176,6 +179,12 @@ def _clean_source(raw, old):
         from .bookoasis import clean_settings as clean_bookoasis
         try:
             src.update(clean_bookoasis(raw, old))
+        except ValueError as e:
+            raise ValueError(f"[{src['name']}] {e}")
+    elif stype == "shyni":
+        from .shyni import clean_settings as clean_shyni
+        try:
+            src.update(clean_shyni(raw, old))
         except ValueError as e:
             raise ValueError(f"[{src['name']}] {e}")
     elif stype == "kradio":

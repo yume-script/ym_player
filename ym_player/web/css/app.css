@@ -1495,3 +1495,8 @@ body.nav-editing .nav-group.nav-single .nav-items { display: block; }
     border-radius: var(--radius); font-size: 0.8rem; white-space: pre-wrap; word-break: break-all; }
 .tg-chat-id { font-size: 0.78rem; color: var(--muted); background: var(--bg-elev2); padding: 0.05rem 0.4rem; border-radius: 4px; cursor: copy; white-space: nowrap; }
 .tg-chat-id:hover { color: var(--text); }
+
+/* Shyni 소스 설정 (2단계 인증) */
+.shyni-code { width: 9.5rem; letter-spacing: 0.15em; text-align: center; }
+.shyni-2fa > summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; padding: 0.2rem 0; }
+.shyni-2fa[open] > summary { margin-bottom: 0.4rem; }
