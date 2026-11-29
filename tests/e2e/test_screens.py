@@ -692,10 +692,19 @@ def test_home_recent_split_by_source_kind(page, server, upstream):
     page.route("**/api/tg/tg/home", lambda r: r.fulfill(json={"continue": [], "recent": [tg], "channels": []}))
 
     def plex(r):
-        if "/hubs" in r.request.url:
-            return r.fulfill(json={"MediaContainer": {"Hub": [{"hubIdentifier": "movie.recentlyadded", "title": "최근 추가된 영화", "type": "movie",
-                                                              "Metadata": [{"ratingKey": "500", "key": "/library/metadata/500", "title": "플렉스 영화",
-                                                                            "type": "movie", "addedAt": 1764200000}]}]}})
+        u = r.request.url
+        if "/hubs" in u:
+            return r.fulfill(json={"MediaContainer": {"Hub": [
+                {"hubIdentifier": "movie.recentlyadded", "title": "최근 추가된 영화", "type": "movie",
+                 "Metadata": [{"ratingKey": "500", "key": "/library/metadata/500", "title": "플렉스 영화", "type": "movie", "addedAt": 1764200000}]},
+                {"hubIdentifier": "home.music.recent.played", "title": "최근 재생한 음악", "type": "album",   # 새로 들어온 것이 아님
+                 "Metadata": [{"ratingKey": "700", "key": "/library/metadata/700", "title": "들었던 앨범", "type": "album", "addedAt": 1764300000}]}]}})
+        if "/library/sections/3/all" in u:                                                       # 음악 라이브러리의 최근 추가 앨범
+            return r.fulfill(json={"MediaContainer": {"Metadata": [{"ratingKey": "800", "key": "/library/metadata/800", "title": "새 앨범",
+                                                                    "type": "album", "addedAt": 1764250000, "librarySectionID": 3}]}})
+        if "/library/sections" in u:
+            return r.fulfill(json={"MediaContainer": {"Directory": [{"key": "1", "title": "영화", "type": "movie"},
+                                                                    {"key": "3", "title": "음악", "type": "artist"}]}})
         return r.fulfill(json={"MediaContainer": {}})
     page.route("**/api/plex/px/**", plex)
     page.goto(server + "/#/home")
@@ -708,6 +717,9 @@ def test_home_recent_split_by_source_kind(page, server, upstream):
     assert "플렉스 영화" in merged and "텔레 새 것" in merged                     # 합친 줄은 그대로
     assert "플렉스 영화" in row("Plex 최근 추가").inner_text() and "텔레 새 것" not in row("Plex 최근 추가").inner_text()
     assert "텔레 새 것" in row("텔레그램 새 영상").inner_text() and "플렉스 영화" not in row("텔레그램 새 영상").inner_text()
+    page.wait_for_function("() => document.body.innerText.includes('새 앨범')", timeout=10000)
+    assert "새 앨범" in row("Plex 최근 추가").inner_text() and "새 앨범" not in row("새로 올라온 것").inner_text()   # 음악 최근 추가는 Plex 줄에만
+    assert "들었던 앨범" not in row("Plex 최근 추가").inner_text() and "들었던 앨범" not in row("새로 올라온 것").inner_text()
     page.click(".home-foot button")
     page.locator(".home-src-row:has-text('텔레그램 새 영상 (텔레그램') input").uncheck()
     page.click(".modal button:has-text('저장')")
@@ -717,3 +729,35 @@ def test_home_recent_split_by_source_kind(page, server, upstream):
     assert page.locator(".row-head h3:text-is('텔레그램 새 영상')").count() == 0
     assert page.locator(".row-head h3:text-is('새로 올라온 것')").count() == 1
     page.evaluate("fetch('/api/me/prefs', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({home_hidden: []})})")
+
+
+def test_plex_direct_fails_then_plex_transcode(page, server, upstream):
+    """정보는 H.264/AAC MP4인데 브라우저가 못 여는 원본 -> 보던 자리에서 Plex 변환(HLS)으로 자동으로 (샤이니 방식)"""
+    set_sources(page, server, [{"id": "px", "type": "plex", "name": "우리집 Plex", "url": "http://127.0.0.1:9", "token": "t", "enabled": True}])
+    meta = {"MediaContainer": {"Metadata": [{"ratingKey": "600", "type": "movie", "title": "깨진 원본", "duration": 6000,
+                                             "Media": [{"container": "mp4", "videoCodec": "h264", "audioCodec": "aac",
+                                                        "Part": [{"id": 2, "key": "/library/parts/2/1/file.mp4", "container": "mp4", "Stream": []}]}]}]}}
+    seen = []
+
+    def route(r):
+        u = r.request.url
+        seen.append(u)
+        if "/api/plex/px/library/metadata/600" in u:
+            return r.fulfill(json=meta)
+        if "/api/plex/px/library/parts/2/" in u:
+            return r.fulfill(body=b"this is not a video" * 100, content_type="video/mp4")   # 브라우저가 못 연다
+        if "start.m3u8" in u:
+            return r.fulfill(status=500, body="")   # (변환 요청이 갔는지만 본다)
+        if "/api/plex/px/:/" in u or "/api/plex-tg/" in u:
+            return r.fulfill(json={"success": True, "found": False})
+        return r.continue_()
+    page.route("**/api/**", route)
+    page.goto(server + "/#/home")
+    page.wait_for_timeout(800)
+    js_modules(page)
+    page.evaluate("void window._pl.playItem(window._reg.byId('px'), '600')")
+    page.wait_for_function("() => performance.getEntriesByType('resource').some((e) => e.name.includes('start.m3u8'))", timeout=20000)
+    assert any("/library/parts/2/" in u for u in seen)                                    # 원본을 먼저 열어 보고
+    hls = next(u for u in seen if "start.m3u8" in u)
+    assert "directStream=1" in hls and "path=%2Flibrary%2Fmetadata%2F600" in hls          # 그다음 Plex 변환으로
+    page.evaluate("window._pl.stop()")

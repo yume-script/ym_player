@@ -74,13 +74,13 @@ export async function renderHome(main, _params, _query, ctx) {
         items.forEach((it) => { if (!seen.has(`${it.pid}/${it.id}`)) { seen.add(`${it.pid}/${it.id}`); list.push(it); } });
         list.sort((a, b) => addedAt(b) - addedAt(a));
     };
-    const addRecent = (items, kind) => {
+    const addRecent = (items, kind, music = false) => {
         const k = byKind[kind];
         if (k && k.on) {
             mergeInto(k.items, items);
             clear(k.slot).appendChild(hubRow({ title: k.title, items: k.items.slice(0, 40) }));
         }
-        if (!showRecent) return;
+        if (!showRecent || music) return;   // (음악 최근 추가는 종류별 줄에만 - 영상 위주인 합친 줄에는 안 섞음)
         mergeInto(recentItems, items);
         clear(recentSlot).appendChild(hubRow({ title: '새로 올라온 것', items: recentItems.slice(0, 40) }));
         drawHero();
@@ -104,7 +104,7 @@ export async function renderHome(main, _params, _query, ctx) {
         clear(slot);
         if (!hubs.length) slot.appendChild(h('div', { class: 'home-note', text: `${p.name}: 보여줄 항목이 없습니다.` }));
         hubs.filter((hub) => hub.continue).forEach((hub) => addContinue(hub.items));
-        hubs.filter((hub) => hub.recent && !hub.continue).forEach((hub) => addRecent(hub.items, p.kind));
+        hubs.filter((hub) => hub.recent && !hub.continue).forEach((hub) => addRecent(hub.items, p.kind, !!hub.music));
         const rest = hubs.filter((hub) => !hub.continue && !hub.recent);
         if (!rest.length && hubs.length) slot.classList.add('home-slot-empty');
         rest.forEach((hub) => slot.appendChild(hubRow(hub)));

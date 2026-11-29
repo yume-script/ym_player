@@ -179,13 +179,42 @@ export class PlexProvider {
                 // 이어보기/다음 볼 에피소드는 홈 맨 위의 통합 "이어보기" 줄로 모은다
                 continue: !suffix && CONTINUE_HUBS.has(hub.hubIdentifier),
                 // 최근 추가된 영화·TV는 홈의 "새로 올라온 것" 한 줄로 (텔레그램 새 영상과 합쳐 날짜순)
-                recent: !suffix && !CONTINUE_HUBS.has(hub.hubIdentifier) && /\.recent/i.test(hub.hubIdentifier || ''),
+                // ("최근 재생"(…recent.played 등)은 새로 들어온 것이 아니므로 뺀다)
+                recent: !suffix && !CONTINUE_HUBS.has(hub.hubIdentifier) && /\.recent/i.test(hub.hubIdentifier || '')
+                    && !/played/i.test(hub.hubIdentifier || ''),
             }));
     }
 
     async getHomeHubs() {
         const mc = await this.req('/hubs', { count: 18 });
-        return this.hubsToRows(mc.Hub);
+        const rows = this.hubsToRows(mc.Hub);
+        // 홈 허브(/hubs)에는 음악의 "최근 추가"가 없어서(최근 재생 목록 정도만) 음악 라이브러리는 따로 받아 붙인다
+        let music = [];
+        try { music = await this.musicRecentRows(rows); } catch (e) { console.warn(`[홈] ${this.name} 음악 최근 추가:`, e.message); }
+        return [...rows, ...music];
+    }
+
+    /**
+     * 음악 라이브러리의 최근 추가 앨범 (추가된 날짜순). 홈 허브에 이미 음악 최근 추가가 있으면 그대로 두고 안 받는다.
+     * 홈에서는 "Plex 최근 추가" 줄로 들어간다 (영상 위주인 "새로 올라온 것" 합친 줄에는 안 섞음 - music).
+     * (tjeodjq/ym_player 포크에서 가져옴)
+     */
+    async musicRecentRows(rows) {
+        const MUSIC = new Set(['artist', 'album', 'track']);
+        if (rows.some((r) => r.recent && r.items.some((it) => MUSIC.has(it.type)))) return [];
+        const libs = (await this.getLibraries()).filter((l) => l.type === 'artist');
+        if (!libs.length) return [];
+        const got = await Promise.all(libs.map(async (lib) => {
+            try {
+                const mc = await this.req(`/library/sections/${lib.id}/all`,
+                    { type: 9, sort: 'addedAt:desc', 'X-Plex-Container-Start': 0, 'X-Plex-Container-Size': 18 });
+                return (mc.Metadata || []).filter((m) => this.visible(m)).map((m) => this.toItem(m));
+            } catch (e) {
+                return [];
+            }
+        }));
+        const items = got.flat().sort((a, b) => (b.raw.addedAt || 0) - (a.raw.addedAt || 0)).slice(0, 18);
+        return items.length ? [{ title: '최근 추가된 음악', source: this.name, items, recent: true, music: true }] : [];
     }
 
     async getLibraryHubs(libId) {
@@ -364,7 +393,7 @@ export class PlexProvider {
      * opts.audioId    이 음성 트랙으로. 없으면 Plex에 저장된 선택
      * opts.quality    QUALITIES의 id. 없으면 지난번 고른 것
      */
-    async getPlayback(id, { fromStart = false, startAt = null, subtitleId, audioId, quality, plexOnly = false } = {}) {
+    async getPlayback(id, { fromStart = false, startAt = null, subtitleId, audioId, quality, plexOnly = false, forceHls = false } = {}) {
         const mc = await this.req(`/library/metadata/${id}`, { includeGuids: 1 });
         const m = (mc.Metadata || [])[0];
         const media = m && (m.Media || [])[0];
@@ -412,7 +441,8 @@ export class PlexProvider {
         const resumable = vo > 30000 && (!m.duration || vo < m.duration * 0.95);
         const startTime = startAt != null ? startAt : (!fromStart && resumable ? vo / 1000 : 0);
         let url, kind, mp4 = null, mp4Job = null;
-        const original = !burn && !otherAudio && q.id === 'original';
+        // forceHls: 원본(또는 MP4)을 브라우저가 못 열어 다시 부를 때 - 처음부터 Plex 변환(HLS)으로
+        const original = !burn && !otherAudio && q.id === 'original' && !forceHls;
         // 브라우저가 그대로 못 여는 원본(MKV 안의 H.264 등)은 HLS 변환보다 서버가 MP4로 바꿔 둔 파일로
         // (다시 압축하지 않아 빠르고, 원본처럼 탐색돼 아이패드 Safari에서도 끊기지 않는다). 못 바꾸는 형식이면 예전처럼 HLS.
         // 이미 바꿔 둔 파일이 있으면 바로 그것으로, 아직이면 기다리지 않고 지금은 Plex(HLS)로 틀고 뒤에서 바꾸다가
@@ -490,6 +520,8 @@ export class PlexProvider {
             qualities: audioOnly ? [] : QUALITIES,
             activeQuality: q.id,
             transcoding: kind === 'hls',
+            // 원본·MP4를 브라우저가 못 열면(정보는 H.264/AAC인데 10비트·프로필 등으로 실제로는 못 여는 파일) 보던 자리에서 Plex 변환으로
+            fallback: kind === 'direct' && !audioOnly ? async (at) => this.getPlayback(id, { startAt: at, plexOnly: true, forceHls: true }) : null,
             ...(mp4 ? { engineNote: `MP4로 바꿔 재생 (${{ remux: '포장만', audio: '음성 AAC', hevc: 'HEVC 그대로' }[mp4.mode] || '다시 압축 안 함'})` } : {}),
             ...(mp4Job ? {
                 altNote: 'MP4 준비 중 - 다 되면 바꿔 재생',
