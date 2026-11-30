@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 218,
+        "version": "1.3.59",
+        "date": "2026-11-30",
+        "title": "휴대폰 재생기: 아래 단추 줄이 넘쳐 맨 끝 재생 종료(X)가 화면 밖으로 밀리던 문제 - 좁은 화면은 X를 위쪽 오른쪽에, 아래 단추는 조금 작게·넘치면 다음 줄로, 노치·홈 막대 여백"
+    },
+    {
         "pr": 217,
         "version": "1.3.58",
         "date": "2026-11-30",

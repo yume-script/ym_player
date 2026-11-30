@@ -165,7 +165,9 @@ class Player {
             btn('chevron-down', '작게 보기 (Esc)', () => this.minimize()),
             h('div', { class: 'player-titles' }, h('div', { class: 'player-title-row' }, this.titleEl, this.liveBadge), this.subEl),
             this.favBtn,
-            btn('list', '채널 목록', () => this.toggleDrawer(), 'live-only'));
+            btn('list', '채널 목록', () => this.toggleDrawer(), 'live-only'),
+            // (휴대폰처럼 좁은 화면: 아래 단추 줄 끝의 [재생 종료]가 화면 밖으로 밀려 위쪽에 둔다 - CSS가 좁을 때만 보임)
+            btn('xmark', '재생 종료', () => this.stop(), 'top-close'));
 
         this.curEl = h('span', { class: 'seek-time', text: '0:00' });
         this.durEl = h('span', { class: 'seek-time', text: '0:00' });
@@ -207,7 +209,7 @@ class Player {
                     this.lpBtn = btn('record-vinyl', 'LP 잡음', () => this.toggleLp(), 'radio-only'),
                     btn('clone', '화면 속 화면', () => this.togglePip()),
                     this.fsBtn,
-                    btn('xmark', '재생 종료', () => this.stop()))));
+                    btn('xmark', '재생 종료', () => this.stop(), 'bottom-close'))));
 
         this.drawerSearch = h('input', { class: 'input', type: 'search', placeholder: '채널 찾기' });
         this.drawerList = h('div', { class: 'drawer-list' });
