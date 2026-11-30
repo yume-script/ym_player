@@ -948,7 +948,7 @@ def test_cross_source_pick_plex_shyni(page, server, upstream):
 
 
 def test_cloud_direct_play(page, server, upstream):
-    """Plex MP4(H.264/AAC) + 클라우드 직접 재생 켬 -> 고르기 창에 [드라이브에서 바로 재생], 고르면 /api/cloud-play/go/로.
+    """Plex MP4(H.264/AAC) + 클라우드 직접 재생 켬 -> 고르기 창에 [드라이브에서 바로 재생], 고르면 prepare가 준 주소로 (실제로는 서비스 워커가 가로채는 /api/cloud-play/sw/ - 시험에선 가짜 주소).
     드라이브가 안 열리면 보던 자리에서 Plex로. 설정 > 캐시에 클라우드 직접 재생 칸"""
     set_sources(page, server, [{"id": "px", "type": "plex", "name": "우리집 Plex", "url": "http://127.0.0.1:9", "token": "t", "enabled": True}])
     wav = open(upstream.wav, "rb").read()
@@ -966,11 +966,11 @@ def test_cloud_direct_play(page, server, upstream):
             return r.fulfill(body=wav, content_type="audio/wav")
         if u.endswith("/api/cloud-play"):
             return r.fulfill(json={"success": True, "enabled": True})
-        if "/api/cloud-play/go/" in u:
+        if "/api/cloud-play/mock/" in u:
             played.append("cloud")
             return r.fulfill(body=wav, content_type="audio/wav") if go_ok[0] else r.fulfill(status=502, json={"success": False, "error": "x"})
         if "/api/cloud-play/px" in u:
-            return r.fulfill(json={"success": True, "url": "/api/cloud-play/go/0123456789abcdef0123"})
+            return r.fulfill(json={"success": True, "url": "/api/cloud-play/mock/0123456789abcdef0123"})
         if "/transcode/universal/start.m3u8" in u:
             played.append("plex-hls")
             return r.fulfill(status=404, body="")
@@ -991,7 +991,7 @@ def test_cloud_direct_play(page, server, upstream):
     assert "구글 드라이브에도 있습니다" in page.inner_text(".source-ask")
     page.click(".source-pick:has-text('드라이브에서 바로 재생')")
     st = wait_playing(page)
-    assert "/api/cloud-play/go/0123456789abcdef0123" in st["src"] and st["engine"].startswith("구글 드라이브"), st
+    assert "/api/cloud-play/mock/0123456789abcdef0123" in st["src"] and st["engine"].startswith("구글 드라이브"), st
     page.evaluate("window._pl.stop()")
     # 드라이브가 안 열림 -> Plex 원본으로
     go_ok[0] = False
@@ -1008,7 +1008,7 @@ def test_cloud_direct_play(page, server, upstream):
     page.wait_for_selector(".source-pick:has-text('MKV 원본')")
     page.click(".source-pick:has-text('드라이브에서 바로 재생')")
     st = wait_playing(page)
-    assert "/api/cloud-play/go/" in st["src"], st
+    assert "/api/cloud-play/mock/" in st["src"], st
     page.evaluate("window._pl.stop()")
     meta["MediaContainer"]["Metadata"][0]["Media"][0].update(audioCodec="ac3")
     page.evaluate("void window._pl.playItem(window._reg.byId('px'), '700')")

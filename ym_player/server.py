@@ -2086,27 +2086,34 @@ async def cloud_play_prepare(request):
     cloudplay.CLOUD.warm_local(s, path, part.get("size") or 0)
     try:
         key = await cloudplay.CLOUD.prepare(s, remote, part.get("size") or 0, path)
-        await cloudplay.CLOUD.url_for(s, key)   # 토큰을 미리 받아 둔다 (못 받으면 여기서 알림)
+        await cloudplay.CLOUD.auth_for(s, key)   # 토큰을 미리 받아 둔다 (못 받으면 여기서 알림)
     except cloudplay.CloudPending as e:   # 이 서버를 거쳐 올리는 중 - 이번엔 Plex로
         return web.json_response({"success": False, "pending": True, "error": str(e)}, status=409)
     except cloudplay.CloudError as e:
         return _json_error(502, str(e))
     cloudplay.CLOUD.copies[key]["sid"] = src["id"]
-    return web.json_response({"success": True, "url": f"/api/cloud-play/go/{key}"})
+    # 재생기는 이 주소를 연다 -> 브라우저의 서비스 워커(sw.js)가 가로채 토큰을 헤더로 붙여 구글에서 바로 받는다
+    # (토큰을 주소에 붙이면 구글이 "automated queries"로 403 - 2026-11 zeeps에서 확인)
+    return web.json_response({"success": True, "url": f"/api/cloud-play/sw/{key}"})
 
 
-async def cloud_play_go(request):
-    """GET /api/cloud-play/go/{key} -> 302 구글 드라이브 (새 토큰). 재생기가 끊겨서 다시 열 때마다 새 토큰"""
+async def cloud_play_sw(request):
+    """GET /api/cloud-play/sw/{key} - 서비스 워커가 가로채는 주소. 여기까지 왔으면 서비스 워커가 없는 것 -> 재생기가 Plex로"""
+    return _json_error(409, "이 브라우저에서 서비스 워커가 동작하지 않아 드라이브에서 바로 재생할 수 없습니다 (새로고침 후 다시).")
+
+
+async def cloud_play_auth(request):
+    """GET /api/cloud-play/auth/{key} -> {url, token, size, type, expires_in} (서비스 워커가 헤더로 붙여 구글에서 받는다)"""
     key = request.match_info["key"]
     c = cloudplay.CLOUD.copies.get(key)
     if not c:
         return _json_error(404, "복사본이 없습니다 (정리됐거나 서버가 다시 시작됨). 다시 재생해 주세요.")
     require_source(request, c.get("sid") or "")
     try:
-        url = await cloudplay.CLOUD.url_for(cloudplay.load_settings(), key)
+        info = await cloudplay.CLOUD.auth_for(cloudplay.load_settings(), key)
     except cloudplay.CloudError as e:
         return _json_error(502, str(e))
-    raise web.HTTPFound(url, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    return web.json_response({"success": True, **info}, headers={"Cache-Control": "no-store"})
 
 
 @admin_only
@@ -4617,15 +4624,51 @@ async def pwa_manifest(request):
 
 # 화면 파일 저장(서비스 워커): 지문이 붙은 화면 파일(/s/{지문}/…)만 기기에 저장해 두고 다음부터 바로 꺼내 쓴다.
 # 화면(HTML)·API·영상·그림은 저장하지 않는다 (로그인·새 내용이 늘 서버에서 오게). 업데이트하면 지문이 바뀌어 옛 것은 지운다.
-_SW_JS = """// YMPlayer 서비스 워커 (server.py가 만듦)
+_SW_JS = r"""// YMPlayer 서비스 워커 (server.py가 만듦)
 const CACHE = 'ymp-__TOKEN__';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys()
     .then((keys) => Promise.all(keys.filter((k) => k.startsWith('ymp-') && k !== CACHE).map((k) => caches.delete(k))))
     .then(() => self.clients.claim())));
+// 클라우드 직접 재생 (cloudplay.py): /api/cloud-play/sw/<키> -> 구글 드라이브에서 바로 (토큰은 Authorization 헤더로,
+// 범위 요청 그대로). 영상은 YMPlayer 서버를 거치지 않는다. 안 되면 502 -> 재생기가 보던 자리에서 Plex로
+const CLOUD = new Map();
+async function cloudAuth(key, fresh) {
+    const c = CLOUD.get(key);
+    if (c && !fresh && c.exp - Date.now() > 120000) return c;
+    const r = await fetch('/api/cloud-play/auth/' + key, { credentials: 'same-origin', cache: 'no-store' });
+    if (!r.ok) throw new Error('auth ' + r.status);
+    const d = await r.json();
+    d.exp = Date.now() + d.expires_in * 1000;
+    CLOUD.set(key, d);
+    return d;
+}
+async function cloudFetch(req, key) {
+    let a;
+    try { a = await cloudAuth(key, false); } catch (err) { return new Response('', { status: 502 }); }
+    const size = a.size;
+    if (!size) return new Response('', { status: 502 });
+    const m = /bytes=(\d+)-(\d*)/.exec(req.headers.get('Range') || '');
+    const start = m ? Number(m[1]) : 0;
+    const end = Math.min(m && m[2] ? Number(m[2]) : size - 1, size - 1);
+    if (start > end) return new Response('', { status: 416, headers: { 'Content-Range': 'bytes */' + size } });
+    const get = (tok) => fetch(a.url, { headers: { Authorization: 'Bearer ' + tok, Range: 'bytes=' + start + '-' + end },
+                                        mode: 'cors', credentials: 'omit', cache: 'no-store' });
+    let res;
+    try {
+        res = await get(a.token);
+        if (res.status === 401) { a = await cloudAuth(key, true); res = await get(a.token); }
+    } catch (err) { return new Response('', { status: 502 }); }
+    if (res.status !== 200 && res.status !== 206) return new Response('', { status: 502 });
+    const headers = { 'Content-Type': a.type, 'Accept-Ranges': 'bytes', 'Content-Length': String(end - start + 1) };
+    if (m) headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + size;
+    return new Response(res.body, { status: m ? 206 : 200, headers });
+}
 self.addEventListener('fetch', (e) => {
     const req = e.request;
     const url = new URL(req.url);
+    const cloud = /^\/api\/cloud-play\/sw\/([0-9a-f]{20})$/.exec(url.pathname);
+    if (cloud && req.method === 'GET' && url.origin === self.location.origin) { e.respondWith(cloudFetch(req, cloud[1])); return; }
     if (req.method !== 'GET' || url.origin !== self.location.origin || !url.pathname.startsWith('/s/__TOKEN__/')) return;
     e.respondWith(caches.open(CACHE).then(async (cache) => {
         const hit = await cache.match(req);
@@ -4835,7 +4878,8 @@ def create_app(require_auth=True):
     app.router.add_post("/api/admin/cloud-play/test", admin_cloud_play_test)
     app.router.add_get("/api/cloud-play", cloud_play_info)
     app.router.add_post(r"/api/cloud-play/{sid}", cloud_play_prepare)
-    app.router.add_get(r"/api/cloud-play/go/{key:[0-9a-f]{20}}", cloud_play_go)
+    app.router.add_get(r"/api/cloud-play/sw/{key:[0-9a-f]{20}}", cloud_play_sw)
+    app.router.add_get(r"/api/cloud-play/auth/{key:[0-9a-f]{20}}", cloud_play_auth)
     app.router.add_get("/api/ticker", ticker_get)
     app.router.add_get("/api/admin/general", admin_general_get)
     app.router.add_get("/api/activity", activity_get)

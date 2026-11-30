@@ -4,8 +4,10 @@
    (설정의 경로 대응 > 이 서버의 rclone mount 목록).
 2. 원본을 설정의 임시 폴더(예: gds2:YMP_tmp)로 rclone copyto - 같은 드라이브(계정) 안이면 구글 서버 안에서 복사되어
    크기와 상관없이 빠르고, 이 서버로 받지 않는다. 복사본마다 다운로드 한도가 따로라 원본의 한도도 아낀다.
-3. 브라우저는 /api/cloud-play/go/{키}를 연다 -> 여기서 재생용 계정의 접근 토큰(1시간)을 붙인 구글 주소로 넘긴다(302).
-   토큰이 만료되어 끊기면 재생기가 같은 주소를 다시 열어 새 토큰을 받는다.
+3. 재생기는 /api/cloud-play/sw/{키}를 연다 -> 브라우저의 서비스 워커(server.py _SW_JS)가 가로채 /api/cloud-play/auth/{키}에서
+   재생용 계정의 접근 토큰(1시간)을 받아 Authorization 헤더로 붙여 구글에서 범위대로 받는다 (영상은 이 서버를 안 거침).
+   토큰을 주소(access_token=)에 붙이면 구글이 "automated queries" 403을 준다 (2026-11 확인) - 그래서 헤더로.
+   토큰이 만료되어 401이면 서비스 워커가 새 토큰을 받아 한 번 더.
 4. 보관 시간이 지난 복사본은 지운다 (휴지통에 넣지 않음 - 용량을 바로 돌려받게).
 
 재생용 계정(viewer_remote)을 따로 두면(임시 폴더만 공유받은 계정) 브라우저에 가는 토큰으로는 그 폴더만 볼 수 있다.
@@ -334,7 +336,12 @@ class CloudPlay:
         async with lock:
             c = self.copies.get(key)
             if c and time.time() - c["at"] < keep - 3600 and c["temp"] == settings["temp_dir"]:
-                return key
+                try:   # (드라이브에서 지워졌으면 - 직접 지움·예전 정리 - 다시 복사)
+                    if await self._stat_id(c["path"]) == c["id"]:
+                        return key
+                except CloudError:
+                    pass
+                self.copies.pop(key, None)
             up = self.uploads.get(key)
             if up and up["state"] == "올리는 중":
                 raise CloudPending(f"내 드라이브로 올리는 중입니다 ({up['name']}) - 이번에는 Plex로 재생하고, 다 올리면 다음부터 드라이브에서 바로 재생합니다.")
@@ -356,9 +363,11 @@ class CloudPlay:
             if err is None:
                 fid = await self._stat_id(dst)
                 log.info("클라우드 재생 복사본 준비(드라이브 안 복사): %s (%.1f초)", os.path.basename(remote_src), time.time() - t0)
-                self.copies[key] = {"id": fid, "path": dst, "temp": settings["temp_dir"], "at": time.time(), "src": remote_src}
+                self.copies[key] = {"id": fid, "path": dst, "temp": settings["temp_dir"], "at": time.time(), "src": remote_src,
+                                    "size": int(size or 0)}
             elif local_path and os.path.isfile(local_path):
-                self.uploads[key] = {"state": "올리는 중", "name": os.path.basename(local_path), "at": time.time(), "note": ""}
+                self.uploads[key] = {"state": "올리는 중", "name": os.path.basename(local_path), "at": time.time(), "note": "",
+                                     "size": int(size or 0)}
                 asyncio.ensure_future(self._upload(settings, key, local_path, dst, remote_src))
                 raise CloudPending(f"드라이브 안에서 복사할 수 없어({str(err)[-120:]}) 이 서버를 거쳐 내 드라이브로 올리기 시작했습니다 - "
                                    "이번에는 Plex로 재생하고, 다 올리면 다음부터 드라이브에서 바로 재생합니다.")
@@ -372,7 +381,8 @@ class CloudPlay:
         try:
             await self._rclone("copyto", "--no-traverse", local_path, dst, timeout=UPLOAD_TIMEOUT)
             fid = await self._stat_id(dst)
-            self.copies[key] = {"id": fid, "path": dst, "temp": settings["temp_dir"], "at": time.time(), "src": remote_src}
+            self.copies[key] = {"id": fid, "path": dst, "temp": settings["temp_dir"], "at": time.time(), "src": remote_src,
+                                "size": up.get("size", 0)}
             self.uploads.pop(key, None)
             log.info("클라우드 재생 복사본 준비(이 서버를 거쳐 올림): %s (%.0f초)", up["name"], time.time() - t0)
         except CloudError as e:
@@ -381,6 +391,22 @@ class CloudPlay:
 
     def upload_status(self):
         return sorted(({"key": k, **v} for k, v in self.uploads.items()), key=lambda x: -x["at"])[:10]
+
+    async def token_exp(self, name):
+        tok = await self.token(name)
+        return tok, self._token.get(name, ("", 0))[1]
+
+    async def auth_for(self, settings, key):
+        """서비스 워커용: 구글 주소(토큰 없이)와 토큰(헤더로 붙임)·크기·형식·남은 시간"""
+        self.use(settings)
+        c = self.copies.get(key)
+        if not c:
+            raise CloudError("복사본이 없습니다 (정리됐거나 서버가 다시 시작됨). 다시 재생해 주세요.")
+        tok, exp = await self.token_exp(settings["viewer_remote"] or _remote_name(c["temp"]))
+        ext = os.path.splitext(c["path"])[1].lower()
+        return {"url": f"{DRIVE_FILE}{quote(c['id'], safe='')}?alt=media&supportsAllDrives=true", "token": tok,
+                "size": c.get("size") or 0, "type": "video/webm" if ext == ".mkv" else "video/mp4",
+                "expires_in": max(60, int(exp - time.time()))}
 
     async def url_for(self, settings, key):
         self.use(settings)
@@ -398,7 +424,9 @@ class CloudPlay:
         self.use(settings)
         keep = settings["keep_hours"]
         try:
-            await self._rclone("delete", "--drive-use-trash=false", "--min-age", f"{keep}h", settings["temp_dir"], timeout=300)
+            # (--drive-use-created-date: 복사본은 원본의 수정 시각을 물려받아 며칠 전으로 보인다 - 만든 시각으로 재야 방금 만든 것을 안 지운다)
+            await self._rclone("delete", "--drive-use-trash=false", "--drive-use-created-date", "--min-age", f"{keep}h",
+                               settings["temp_dir"], timeout=300)
         except CloudError as e:
             log.warning("클라우드 재생 임시 폴더 정리 실패: %s", e)
         cut = time.time() - keep * 3600
@@ -436,56 +464,41 @@ class CloudPlay:
             steps.append(("재생용 계정 토큰", True, viewer + ("" if settings["viewer_remote"] else " (임시 폴더와 같은 계정 - 브라우저에 그 계정의 토큰이 감)")))
         except CloudError as e:
             return steps + [("재생용 계정 토큰", False, str(e))]
-        url = f"{DRIVE_FILE}{quote(fid, safe='')}?fields=id,name&supportsAllDrives=true&access_token={quote(tok, safe='')}"
+        url = f"{DRIVE_FILE}{quote(fid, safe='')}?fields=id,name&supportsAllDrives=true"
         try:
-            async with http.get(url, timeout=20) as r:
+            async with http.get(url, headers={"Authorization": f"Bearer {tok}"}, timeout=20) as r:
                 body = (await r.text())[:300]
                 if r.status == 200:
-                    steps.append(("브라우저 주소로 접근", True, "재생용 계정이 임시 폴더를 볼 수 있습니다."))
+                    steps.append(("임시 폴더 보기", True, "재생용 계정이 임시 폴더를 볼 수 있습니다."))
                 elif r.status == 404:
-                    steps.append(("브라우저 주소로 접근", False, f"재생용 계정({viewer})이 임시 폴더를 못 봅니다 - 드라이브에서 그 폴더를 이 계정에 공유(뷰어)해 주세요."))
+                    steps.append(("임시 폴더 보기", False, f"재생용 계정({viewer})이 임시 폴더를 못 봅니다 - 드라이브에서 그 폴더를 이 계정에 공유(뷰어)해 주세요."))
                 elif r.status in (401, 403):
-                    steps.append(("브라우저 주소로 접근", False, f"구글이 주소에 붙인 토큰을 거절했습니다 (HTTP {r.status}): {body}"))
+                    steps.append(("임시 폴더 보기", False, f"구글이 토큰을 거절했습니다 (HTTP {r.status}): {google_error(body)}"))
                 else:
-                    steps.append(("브라우저 주소로 접근", False, f"HTTP {r.status}: {body}"))
+                    steps.append(("임시 폴더 보기", False, f"HTTP {r.status}: {google_error(body)}"))
         except Exception as e:  # noqa: BLE001
-            steps.append(("브라우저 주소로 접근", False, f"구글에 연결하지 못했습니다: {e}"))
+            steps.append(("임시 폴더 보기", False, f"구글에 연결하지 못했습니다: {e}"))
         steps += await self._test_media(settings, http, tok)
         return steps
 
     async def _test_media(self, settings, http, tok):
-        """마지막 복사본의 앞부분(1KB)을 브라우저와 같은 주소(토큰을 주소에)로, 그리고 비교로 헤더(Authorization)로 받아 본다.
-        403 등이면 구글이 보낸 이유(reason·message)를 그대로"""
+        """마지막 복사본의 앞부분(1KB)을 재생과 같은 방식(토큰을 Authorization 헤더로 - 브라우저의 서비스 워커가 이렇게 받는다)으로
+        받아 본다. 안 되면 구글이 보낸 이유(reason·message)를 그대로"""
         name = "영상 받기 (마지막 복사본 앞 1KB)"
         latest = max((c for c in self.copies.values() if c.get("temp") == settings["temp_dir"]), key=lambda c: c["at"], default=None)
         if not latest:
             return [(name, True, "아직 복사본이 없어 건너뜀 - 드라이브에서 바로 재생을 한 번 고른 뒤 다시 시험하세요.")]
-
-        async def get(url, headers):
-            try:
-                async with http.get(url, headers={"Range": "bytes=0-1023", **headers}, timeout=20) as r:
-                    body = await r.read()
-                    return r.status, r.headers.get("Content-Type", ""), body[:1500]
-            except Exception as e:  # noqa: BLE001
-                return 0, "", str(e).encode()
-        st, ctype, body = await get(drive_url(latest["id"], tok), {})
+        url = f"{DRIVE_FILE}{quote(latest['id'], safe='')}?alt=media&supportsAllDrives=true"
+        try:
+            async with http.get(url, headers={"Range": "bytes=0-1023", "Authorization": f"Bearer {tok}"}, timeout=20) as r:
+                st, ctype, body = r.status, r.headers.get("Content-Type", ""), (await r.read())[:1500]
+        except Exception as e:  # noqa: BLE001
+            return [(name, False, f"구글에 연결하지 못했습니다: {e}")]
         if st in (200, 206) and "json" not in ctype:
-            return [(name, True, f"HTTP {st} · {ctype or '형식 모름'} - 브라우저 주소로 영상을 받을 수 있습니다.")]
-        why = google_error(body)
-        out = [(name, False, f"HTTP {st}: {why}")]
-        hst, _, hbody = await get(f"{DRIVE_FILE}{quote(latest['id'], safe='')}?alt=media&supportsAllDrives=true",
-                                  {"Authorization": f"Bearer {tok}"})
-        if hst in (200, 206):
-            out.append(("비교: 토큰을 헤더로", True, "헤더로는 받아집니다 - 구글이 주소에 붙인 토큰을 받지 않는 것입니다."))
-        else:
-            out.append(("비교: 토큰을 헤더로", False, f"HTTP {hst}: {google_error(hbody)} - 토큰 위치가 아니라 권한·한도 문제입니다."))
-        return out
+            return [(name, True, f"HTTP {st} · {ctype or '형식 모름'} - 받을 수 있습니다.")]
+        hint = " - 복사본이 지워졌습니다. 다시 재생하면 새로 복사합니다." if st == 404 else ""
+        return [(name, False, f"HTTP {st}: {google_error(body)}{hint}")]
 
-
-    # -- 로컬 rclone 캐시도 채우기 --
-    # 드라이브 안의 복사(임시 폴더)는 이 서버에 아무것도 남기지 않는다. 켜 두면 같은 원본을 rclone mount 경로로 끝까지 읽어
-    # rclone VFS 캐시(--vfs-cache-mode full)에 남긴다 -> 나중에 Plex 재생(드라이브가 안 될 때·다른 기기)과 텔레그램 인코딩이
-    # 캐시에서 바로 읽는다. 받기(다운로드)만 쓰고 집 회선 올리기는 쓰지 않는다. 한 번에 하나씩, 뒤에서.
     def warm_local(self, settings, local_path, size=0):
         """원본(mount 경로)을 로컬 캐시 채우기 줄에 넣는다. 넣었으면 True"""
         if not settings.get("warm_cache"):

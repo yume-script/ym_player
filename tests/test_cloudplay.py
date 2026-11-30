@@ -121,6 +121,7 @@ def test_prepare_token_sweep(monkeypatch):
         await cp.sweep(s, force=True)
         delete = [c for c in fake.calls if c[0] == "delete"][-1]
         assert delete[-1] == "gds2:YMP_tmp" and "6h" in delete and "--drive-use-trash=false" in delete
+        assert "--drive-use-created-date" in delete                      # (복사본은 원본의 수정 시각을 물려받음 - 만든 시각으로)
         assert key not in cp.copies
         s2 = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp", "viewer_remote": "viewer:"})
         k2 = await cp.prepare(s2, "gds2:a.mp4", 1)
@@ -187,15 +188,19 @@ def test_cloud_play_api(data, monkeypatch):
             assert (await (await c.get("/api/cloud-play")).json())["enabled"] is True
             r = await c.post("/api/cloud-play/px", json={"id": "1"})
             d = await r.json()
-            assert r.status == 200 and d["url"].startswith("/api/cloud-play/go/")
-            r = await c.get(d["url"], allow_redirects=False)
-            assert r.status == 302 and r.headers["Location"].startswith(cloudplay.DRIVE_FILE) and "access_token=NEW" in r.headers["Location"]
-            assert r.headers["Cache-Control"] == "no-store"
+            assert r.status == 200 and d["url"].startswith("/api/cloud-play/sw/")
+            key = d["url"].rsplit("/", 1)[1]
+            assert (await c.get(d["url"])).status == 409                                    # 서비스 워커가 안 가로챘으면
+            r = await c.get(f"/api/cloud-play/auth/{key}")                                  # 서비스 워커가 받는 것
+            a = await r.json()
+            assert r.status == 200 and r.headers["Cache-Control"] == "no-store"
+            assert a["url"].startswith(cloudplay.DRIVE_FILE) and "access_token" not in a["url"] and a["token"] == "NEW"
+            assert a["size"] == 10 and a["type"] == "video/mp4" and a["expires_in"] > 3000
             assert (await c.post("/api/cloud-play/px", json={"id": "2"})).status == 400       # HEVC MKV
             assert (await c.post("/api/cloud-play/px", json={"id": "4"})).status == 200       # H.264 MKV (크롬 계열)
             r = await c.post("/api/cloud-play/px", json={"id": "3"})
             assert r.status == 400 and "경로 대응" in (await r.json())["error"]
-            assert (await c.get("/api/cloud-play/go/" + "0" * 20)).status == 404
+            assert (await c.get("/api/cloud-play/auth/" + "0" * 20)).status == 404
             assert (await c.post("/api/cloud-play/nope", json={"id": "1"})).status == 404
         finally:
             await c.close()
@@ -223,14 +228,15 @@ def test_connection_test_reports(monkeypatch):
         def __init__(self, status):
             self.status, self.urls = status, []
         def get(self, url, timeout=0, headers=None):
-            self.urls.append(url)
+            self.urls.append((url, headers or {}))
             return Resp(self.status)
 
     async def main():
         s = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp"})
         http = Http(200)
         steps = await cp.test(s, http)
-        assert [x[1] for x in steps] == [True, True, True, True, True] and "access_token=" in http.urls[0]
+        assert [x[1] for x in steps] == [True, True, True, True, True]
+        assert "access_token" not in http.urls[0][0] and http.urls[0][1]["Authorization"].startswith("Bearer ")
         assert "복사본이 없어" in steps[-1][2]
         assert "같은 계정" in steps[2][2]
         cp._token.clear()
@@ -354,7 +360,7 @@ def test_upload_fallback_when_server_copy_fails(monkeypatch, tmp_path):
 
 
 def test_connection_test_media_403(monkeypatch):
-    """마지막 복사본 앞 1KB를 받아 보고, 403이면 구글이 보낸 이유 + 헤더로는 되는지 비교"""
+    """마지막 복사본 앞 1KB를 재생과 같은 방식(Authorization 헤더)으로 받아 보고, 안 되면 구글이 보낸 이유"""
     monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
     monkeypatch.setattr(folder_watch, "rclone_config", lambda: "")
     cp = cloudplay.CloudPlay(run=FakeRclone())
@@ -390,12 +396,13 @@ def test_connection_test_media_403(monkeypatch):
         s = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp"})
         http = Http(header_ok=False)
         steps = await cp.test(s, http)
-        assert steps[-2] == ("영상 받기 (마지막 복사본 앞 1KB)", False,
+        assert steps[-1] == ("영상 받기 (마지막 복사본 앞 1KB)", False,
                              "HTTP 403: downloadQuotaExceeded: The download quota for this file has been exceeded.")
-        assert steps[-1][1] is False and "권한·한도" in steps[-1][2]
-        assert any(h.get("Range") == "bytes=0-1023" for _, h in http.seen)
+        media = [h for u, h in http.seen if "alt=media" in u]
+        assert media and media[0]["Range"] == "bytes=0-1023" and media[0]["Authorization"].startswith("Bearer ")   # 재생과 같은 방식(헤더)
+        assert all("access_token" not in u for u, _ in http.seen)
         steps = await cp.test(s, Http(header_ok=True))
-        assert steps[-1][1] is True and "주소에 붙인 토큰" in steps[-1][2]
+        assert steps[-1][1] is True and "HTTP 206" in steps[-1][2]
     asyncio.run(main())
     assert cloudplay.google_error(b"<html><b>Forbidden</b> nope</html>") == "Forbidden nope"
 
@@ -413,4 +420,26 @@ def test_folder_id_from_parent(monkeypatch):
         assert (await cp._stat_id("gds2:YMP_tmp/abc.mp4")).startswith("FILEID_")
         with pytest.raises(cloudplay.CloudError, match="드라이브 ID를 알 수 없습니다"):
             await cp._stat_id("gds2:nothere")
+    asyncio.run(main())
+
+
+def test_reuse_checks_copy_still_there(monkeypatch):
+    """기억한 복사본이 드라이브에서 사라졌으면(지움·예전 정리) 다시 복사한다"""
+    monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
+    monkeypatch.setattr(folder_watch, "rclone_config", lambda: "")
+    fake = FakeRclone()
+    cp = cloudplay.CloudPlay(run=fake)
+    s = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp"})
+
+    async def main():
+        key = await cp.prepare(s, "gds2:a.mp4", 5)
+        assert cp.copies[key]["size"] == 5
+        n = len([c for c in fake.calls if c[0] == "copyto"])
+        await cp.prepare(s, "gds2:a.mp4", 5)
+        assert len([c for c in fake.calls if c[0] == "copyto"]) == n          # 그대로 있음 -> 복사 안 함
+        cp.copies[key]["id"] = "GONE"                                        # 드라이브의 것과 다름(지워지고 없음)
+        await cp.prepare(s, "gds2:a.mp4", 5)
+        assert len([c for c in fake.calls if c[0] == "copyto"]) == n + 1
+        a = await cp.auth_for(s, key)
+        assert a["size"] == 5 and a["type"] == "video/mp4" and "access_token" not in a["url"] and a["token"] == "NEW"
     asyncio.run(main())

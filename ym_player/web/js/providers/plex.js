@@ -625,7 +625,9 @@ export class PlexProvider {
             return tg && tg.kind === 'telegram' ? { kind: 'telegram', pid: tg.id, id: `${x.channel}:${x.msg}`, hit: x,
                 label: tg.channelTitle ? tg.channelTitle(x.channel) : tg.name, sub: [tg.name, x.how].filter(Boolean).join(' · ') || x.title || '' } : null;
         }).filter(Boolean);
-        const cloudPlaces = cloudCandidate(m) && await cloudEnabled()
+        // (드라이브에서 바로 재생은 서비스 워커가 받아 준다 - 이 페이지를 서비스 워커가 맡고 있을 때만)
+        const swReady = typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.controller;
+        const cloudPlaces = cloudCandidate(m) && swReady && await cloudEnabled()
             ? [{ kind: 'cloud', pid: this.id, id: String(id), label: '구글 드라이브', sub: `${(m.Media[0].container || '').toUpperCase()} 원본 · 집 서버·회선을 거치지 않음 (처음엔 복사하느라 몇 초)` }] : [];
         const places = [...cloudPlaces, ...tgPlaces, ...others];
         if (!places.length) return id;

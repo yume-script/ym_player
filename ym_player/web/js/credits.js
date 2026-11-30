@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 216,
+        "version": "1.3.57",
+        "date": "2026-11-30",
+        "title": "클라우드 직접 재생 고침: 토큰을 주소에 붙이면 구글이 403(automated queries)이라 브라우저의 서비스 워커가 토큰을 헤더로 붙여 구글에서 범위대로 받음 · 복사본이 원본의 수정 시각을 물려받아 정리에서 바로 지워지던 문제(만든 시각으로) · 사라진 복사본은 다시 복사"
+    },
+    {
         "pr": 215,
         "version": "1.3.56",
         "date": "2026-11-30",
