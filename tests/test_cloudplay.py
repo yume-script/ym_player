@@ -59,9 +59,12 @@ class FakeRclone:
 
     async def __call__(self, *args, timeout=0):
         args = [a for a in args if a not in ("--config",)]
-        i = next(i for i, a in enumerate(args) if a in ("copyto", "lsjson", "config", "delete", "mkdir"))
+        self.argv = list(args)
+        i = next(i for i, a in enumerate(args) if a in ("copyto", "lsjson", "config", "delete", "mkdir", "listremotes"))
         cmd = args[i:]
         self.calls.append(cmd)
+        if cmd[0] == "listremotes":
+            return 0, b"gds2:\nviewer:\n", ""
         if cmd[0] == "config":
             n = 1 if self.refreshed else 0
             tok = json.dumps({"access_token": self.tokens[n], "expiry": datetime.fromtimestamp(self.expiry[n]).astimezone().isoformat()})
@@ -135,7 +138,7 @@ def test_cloud_play_api(data, monkeypatch):
     from ym_player import server
     monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
     monkeypatch.setattr(folder_watch, "rclone_config", lambda: "")
-    monkeypatch.setattr(folder_watch, "rclone_mounts", lambda: [{"remote": "gds2:", "path": "/mnt/gds2"}])
+    monkeypatch.setattr(folder_watch, "rclone_mounts", lambda: [{"remote": "gds2{YRXYK}:", "path": "/mnt/gds2"}])
     fake = FakeRclone()
     monkeypatch.setattr(cloudplay, "CLOUD", cloudplay.CloudPlay(run=fake))
     cfg = config_store.load()
@@ -165,6 +168,9 @@ def test_cloud_play_api(data, monkeypatch):
             r = await c.put("/api/admin/cloud-play", json={"enabled": True, "temp_dir": "gds2:YMP_tmp", "keep_hours": 4})
             d = await r.json()
             assert d["settings"]["temp_dir"] == "gds2:YMP_tmp" and d["mounts"][0]["remote"] == "gds2:"
+            assert d["remotes"] == ["gds2:", "viewer:"] and isinstance(d["config_candidates"], list)
+            r = await c.put("/api/admin/cloud-play", json={"temp_dir": "gds2:YMP_tmp", "rclone_config": "/nope/rclone.conf"})
+            assert r.status == 400 and "rclone.conf가 없습니다" in (await r.json())["error"]
             assert (await (await c.get("/api/cloud-play")).json())["enabled"] is True
             r = await c.post("/api/cloud-play/px", json={"id": "1"})
             d = await r.json()
@@ -208,12 +214,53 @@ def test_connection_test_reports(monkeypatch):
         s = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp"})
         http = Http(200)
         steps = await cp.test(s, http)
-        assert [x[1] for x in steps] == [True, True, True] and "access_token=" in http.urls[0]
-        assert "같은 계정" in steps[1][2]
+        assert [x[1] for x in steps] == [True, True, True, True] and "access_token=" in http.urls[0]
+        assert "같은 계정" in steps[2][2]
         cp._token.clear()
         steps = await cp.test(cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp", "viewer_remote": "viewer:"}), Http(404))
         assert steps[-1][1] is False and "공유" in steps[-1][2]
         steps = await cp.test(s, Http(401))
         assert steps[-1][1] is False and "거절" in steps[-1][2]
-        assert (await cp.test(cloudplay.clean_settings({}), Http(200)))[0][1] is False
+        assert (await cp.test(cloudplay.clean_settings({}), Http(200)))[-1][1] is False
+        steps = await cp.test(cloudplay.clean_settings({"temp_dir": "g:t", "rclone_config": "/nope/rclone.conf"}), Http(200))
+        assert steps == [("rclone.conf", False, "파일이 없습니다: /nope/rclone.conf")]
+    asyncio.run(main())
+
+
+def test_remote_braces_and_config(monkeypatch, tmp_path):
+    """rclone mount를 옵션과 함께 띄우면 /proc/mounts에 gds2{YRXYK}: -> gds2:로. rclone.conf는 설정 > 돌고 있는 rclone의 --config"""
+    assert cloudplay.clean_remote("gds2{YRXYK}:") == "gds2:" and cloudplay.clean_remote("gds2{a}:x/y") == "gds2:x/y"
+    s = cloudplay.clean_settings({"temp_dir": "g:t", "path_map": "/m = gds2{AB}:Movies"})
+    assert cloudplay.parse_path_map(s["path_map"]) == [("/m", "gds2:Movies")]
+    mounts = [{"remote": "gds2{YRXYK}:", "path": "/mnt/gds2/GDRIVE"}]
+    assert cloudplay.to_remote("/mnt/gds2/GDRIVE/영화/a.mp4", cloudplay.clean_settings({}), mounts) == "gds2:영화/a.mp4"
+    with pytest.raises(ValueError):
+        cloudplay.clean_settings({"rclone_config": "relative/rclone.conf"})
+    conf = tmp_path / "rclone.conf"
+    conf.write_text("[gds2]\ntype = drive\n")
+    proc = tmp_path / "proc"
+    (proc / "123").mkdir(parents=True)
+    (proc / "123" / "cmdline").write_bytes(b"/usr/bin/rclone\0mount\0gds2:\0/mnt/gds2\0--config\0" + str(conf).encode() + b"\0")
+    (proc / "124").mkdir()
+    (proc / "124" / "cmdline").write_bytes(b"/usr/bin/python3\0--config\0/etc/passwd\0")   # rclone이 아닌 것은 안 봄
+    (proc / "self").mkdir()
+    monkeypatch.delenv("MP_RCLONE_CONFIG", raising=False)
+    monkeypatch.delenv("RCLONE_CONFIG", raising=False)
+    cands = cloudplay.config_candidates(str(proc))
+    assert cands[0] == str(conf) and "/etc/passwd" not in cands
+    monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
+    fake = FakeRclone()
+    cp = cloudplay.CloudPlay(run=fake)
+
+    async def main():
+        remotes, note = await cp.list_remotes(cloudplay.clean_settings({"rclone_config": str(conf)}))
+        assert remotes == ["gds2:", "viewer:"] and note == ""
+        assert fake.argv[:3] == ["/usr/bin/rclone", str(conf), "listremotes"]          # (가짜는 --config를 뺌)
+        cp._token["gds2:"] = ("T", time.time() + 9999)
+        cp.use(cloudplay.clean_settings({"rclone_config": str(conf)}))
+        assert cp._token                                                                 # 같은 파일이면 토큰 그대로
+        cp.use(cloudplay.clean_settings({}))
+        assert not cp._token                                                             # 설정 파일이 바뀌면 버림
+        remotes, note = await cp.list_remotes(cloudplay.clean_settings({"rclone_config": "/nope.conf"}))
+        assert remotes == [] and "rclone.conf가 없습니다" in note
     asyncio.run(main())

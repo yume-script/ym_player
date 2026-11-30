@@ -25,7 +25,7 @@ from . import config_store, folder_watch
 
 log = logging.getLogger("ym_player.cloudplay")
 
-DEFAULTS = {"enabled": False, "temp_dir": "", "viewer_remote": "", "path_map": "", "keep_hours": 6}
+DEFAULTS = {"enabled": False, "rclone_config": "", "temp_dir": "", "viewer_remote": "", "path_map": "", "keep_hours": 6}
 MP4_EXT = (".mp4", ".m4v", ".mov")
 DRIVE_FILE = "https://www.googleapis.com/drive/v3/files/"
 TOKEN_MARGIN = 300          # 만료 5분 전이면 새로 받는다
@@ -37,6 +37,42 @@ _REMOTE_RE = re.compile(r"^[\w.\- ]+:")
 
 class CloudError(Exception):
     pass
+
+
+def clean_remote(remote):
+    """rclone mount가 /proc/mounts에 적는 이름의 {…}(실행 옵션으로 바꾼 원격 표시, 예: gds2{YRXYK}:)를 뺀다 -> gds2:"""
+    return re.sub(r"\{[^}]*\}(?=:)", "", str(remote or ""))
+
+
+def config_candidates(proc="/proc"):
+    """rclone.conf 후보: 돌고 있는 rclone(mount 등)의 --config 값 + 흔한 위치. 읽을 수 있는 것만, 중복 없이"""
+    found = []
+    try:
+        pids = [d for d in os.listdir(proc) if d.isdigit()]
+    except OSError:
+        pids = []
+    for pid in pids:
+        try:
+            with open(os.path.join(proc, pid, "cmdline"), "rb") as f:
+                args = [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
+        except OSError:
+            continue
+        if not args or "rclone" not in os.path.basename(args[0]):
+            continue
+        for i, a in enumerate(args):
+            if a == "--config" and i + 1 < len(args):
+                found.append(args[i + 1])
+            elif a.startswith("--config="):
+                found.append(a.split("=", 1)[1])
+    import glob
+    found += [os.environ.get("MP_RCLONE_CONFIG"), os.environ.get("RCLONE_CONFIG"),
+              os.path.expanduser("~/.config/rclone/rclone.conf"), "/root/.config/rclone/rclone.conf",
+              *sorted(glob.glob("/home/*/.config/rclone/rclone.conf")), "/etc/rclone/rclone.conf", "/etc/rclone.conf"]
+    out = []
+    for c in found:
+        if c and c.startswith("/") and c not in out and os.path.isfile(c) and os.access(c, os.R_OK):
+            out.append(c)
+    return out
 
 
 def _remote_name(path):
@@ -56,6 +92,7 @@ def parse_path_map(text):
         local, remote = (x.strip() for x in line.split("=", 1))
         if not local.startswith("/"):
             raise ValueError(f"경로 대응 {n}번째 줄: 로컬 경로는 /로 시작해야 합니다 ({local}).")
+        remote = clean_remote(remote)
         if not _remote_name(remote):
             raise ValueError(f"경로 대응 {n}번째 줄: 원격은 gds2: 처럼 '이름:'으로 시작해야 합니다 ({remote}).")
         out.append((local.rstrip("/") or "/", remote.rstrip("/")))
@@ -66,6 +103,10 @@ def clean_settings(raw):
     raw = raw if isinstance(raw, dict) else {}
     out = dict(DEFAULTS)
     out["enabled"] = bool(raw.get("enabled"))
+    conf = str(raw.get("rclone_config") or "").strip()
+    if conf and not conf.startswith("/"):
+        raise ValueError("rclone.conf 위치는 /로 시작하는 경로로 적어 주세요 (예: /mnt/ff/db/rclone.conf).")
+    out["rclone_config"] = conf
     temp = str(raw.get("temp_dir") or "").strip().rstrip("/")
     if temp:
         name = _remote_name(temp)
@@ -106,6 +147,7 @@ def to_remote(local_path, settings, mounts=None):
     pairs = parse_path_map(settings.get("path_map"))
     if mounts is None:
         mounts = folder_watch.rclone_mounts()
+    mounts = [{**m, "remote": clean_remote(m.get("remote"))} for m in mounts]
     pairs += sorted(((m["path"].rstrip("/") or "/", m["remote"]) for m in mounts if _remote_name(m.get("remote"))),
                     key=lambda x: -len(x[0]))
     for local, remote in pairs:
@@ -151,13 +193,37 @@ class CloudPlay:
         self._locks = {}
         self._token_lock = asyncio.Lock()
         self._last_sweep = 0.0
+        self.conf = ""             # rclone.conf (설정 > 비우면 folder_watch가 찾은 것)
+
+    def use(self, settings):
+        """이번 작업에 쓸 rclone.conf. 바뀌면 기억한 토큰을 버린다 (다른 설정 파일의 같은 이름일 수 있음)"""
+        conf = (settings or {}).get("rclone_config") or ""
+        if conf != self.conf:
+            self.conf = conf
+            self._token.clear()
+        return self
+
+    def _cmd(self, *args):
+        cfg = self.conf or folder_watch.rclone_config()
+        return [folder_watch.rclone_path(), *(["--config", cfg] if cfg else []), *args]
+
+    async def list_remotes(self, settings):
+        """설정 화면용: 이 rclone.conf의 원격 이름들, 못 읽으면 ([], 이유)"""
+        self.use(settings)
+        try:
+            out = await self._rclone("listremotes", timeout=20)
+        except CloudError as e:
+            return [], str(e)
+        return [x.strip() for x in out.decode("utf-8", "replace").splitlines() if x.strip().endswith(":")][:100], ""
 
     # -- rclone --
     async def _rclone(self, *args, timeout=120):
         if not folder_watch.rclone_path():
             raise CloudError("서버에서 rclone을 찾지 못했습니다 (PATH에 없음 - MP_RCLONE에 경로를 적을 수 있습니다).")
+        if self.conf and not os.path.isfile(self.conf):
+            raise CloudError(f"rclone.conf가 없습니다: {self.conf}")
         try:
-            code, out, err = await self._run(*folder_watch.rclone_cmd(*args), timeout=timeout)
+            code, out, err = await self._run(*self._cmd(*args), timeout=timeout)
         except folder_watch.FolderError as e:
             raise CloudError(str(e)) from e
         if code != 0:
@@ -208,6 +274,7 @@ class CloudPlay:
 
     async def prepare(self, settings, remote_src, size=0):
         """원본을 임시 폴더로 복사(이미 있으면 그대로) -> 키"""
+        self.use(settings)
         key = self.key_of(remote_src, size)
         keep = settings["keep_hours"] * 3600
         lock = self._locks.setdefault(key, asyncio.Lock())
@@ -227,6 +294,7 @@ class CloudPlay:
         return key
 
     async def url_for(self, settings, key):
+        self.use(settings)
         c = self.copies.get(key)
         if not c:
             raise CloudError("복사본이 없습니다 (정리됐거나 서버가 다시 시작됨). 다시 재생해 주세요.")
@@ -238,6 +306,7 @@ class CloudPlay:
         if not settings.get("temp_dir") or (not force and time.time() - self._last_sweep < SWEEP_EVERY):
             return
         self._last_sweep = time.time()
+        self.use(settings)
         keep = settings["keep_hours"]
         try:
             await self._rclone("delete", "--drive-use-trash=false", "--min-age", f"{keep}h", settings["temp_dir"], timeout=300)
@@ -259,6 +328,11 @@ class CloudPlay:
     async def test(self, settings, http):
         """임시 폴더 만들기 -> 그 폴더의 ID -> 재생용 계정의 토큰을 주소에 붙여 구글에 물어봄. [(단계, 성공, 내용)]"""
         steps = []
+        self.use(settings)
+        conf = self.conf or folder_watch.rclone_config()
+        if self.conf and not os.path.isfile(self.conf):
+            return [("rclone.conf", False, f"파일이 없습니다: {self.conf}")]
+        steps.append(("rclone.conf", True, conf or "rclone 기본 위치"))
         if not settings.get("temp_dir"):
             return [("설정", False, "임시 폴더가 비어 있습니다.")]
         try:
