@@ -971,6 +971,9 @@ def test_cloud_direct_play(page, server, upstream):
             return r.fulfill(body=wav, content_type="audio/wav") if go_ok[0] else r.fulfill(status=502, json={"success": False, "error": "x"})
         if "/api/cloud-play/px" in u:
             return r.fulfill(json={"success": True, "url": "/api/cloud-play/go/0123456789abcdef0123"})
+        if "/transcode/universal/start.m3u8" in u:
+            played.append("plex-hls")
+            return r.fulfill(status=404, body="")
         if "/api/mp4/" in u:
             return r.fulfill(json={"success": True, "mode": None})
         if "/api/plex/px/" in u or "/api/plex-tg/" in u:
@@ -1009,8 +1012,11 @@ def test_cloud_direct_play(page, server, upstream):
     page.evaluate("window._pl.stop()")
     meta["MediaContainer"]["Metadata"][0]["Media"][0].update(audioCodec="ac3")
     page.evaluate("void window._pl.playItem(window._reg.byId('px'), '700')")
-    page.wait_for_function("() => (document.querySelector('.player video').currentSrc || '').includes('/api/plex/px/')", timeout=10000)
-    assert page.locator(".source-ask").count() == 0                                      # (Plex 변환으로 - 이 시험에선 재생까지는 안 봄)
+    for _ in range(50):                                                                  # (Plex 변환을 부름 - 브라우저에 따라 hls.js면 src가 blob:)
+        if "plex-hls" in played:
+            break
+        page.wait_for_timeout(200)
+    assert "plex-hls" in played and page.locator(".source-ask").count() == 0                                      # (Plex 변환으로 - 이 시험에선 재생까지는 안 봄)
     page.evaluate("window._pl.stop()")
     page.unroute("**/api/**")
     # 설정 > 캐시: 클라우드 직접 재생 칸 (저장하면 서버에 반영)
