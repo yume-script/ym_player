@@ -299,9 +299,23 @@ class CloudPlay:
         rows = json.loads((await self._rclone("lsjson", "--stat", "--no-modtime", "--no-mimetype", path, timeout=60))
                           .decode("utf-8", "replace") or "{}")
         fid = (rows or {}).get("ID") if isinstance(rows, dict) else ""
+        if not fid and isinstance(rows, dict) and rows.get("IsDir"):
+            fid = await self._dir_id(path)   # (폴더를 바로 가리키면 rclone이 ID를 안 준다 - 위 폴더 목록에서)
         if not fid:
-            raise CloudError(f"복사본의 드라이브 ID를 알 수 없습니다: {path}")
+            raise CloudError(f"드라이브 ID를 알 수 없습니다: {path}")
         return fid
+
+    async def _dir_id(self, path):
+        """폴더의 드라이브 ID - 위 폴더를 나열해서 이름으로 찾는다 (gds2:a/b -> gds2:a 에서 b)"""
+        name = _remote_name(path)
+        rest = path[len(name):].strip("/")
+        if not rest:
+            return ""
+        parent, _, leaf = rest.rpartition("/")
+        rows = json.loads((await self._rclone("lsjson", "--dirs-only", "--no-modtime", "--no-mimetype", name + parent, timeout=60))
+                          .decode("utf-8", "replace") or "[]")
+        hit = next((r for r in rows if isinstance(r, dict) and r.get("Name") == leaf and r.get("IsDir")), None)
+        return (hit or {}).get("ID") or ""
 
     # -- 복사 --
     @staticmethod

@@ -74,7 +74,15 @@ class FakeRclone:
             return 0, json.dumps({"gds2": {"type": "drive", "token": tok}, "viewer": {"type": "drive", "token": tok},
                                   "crypt": {"type": "crypt"}}).encode(), ""
         if cmd[0] == "lsjson" and "--stat" in cmd:
-            return 0, json.dumps({"ID": "FILEID_" + cmd[-1].rsplit("/", 1)[-1][:6], "Name": "x"}).encode(), ""
+            leaf = cmd[-1].rsplit("/", 1)[-1].split(":")[-1]
+            if "." not in leaf:                              # 폴더를 바로 가리키면 진짜 rclone처럼 ID 없이
+                return 0, json.dumps({"Name": leaf, "IsDir": True}).encode(), ""
+            return 0, json.dumps({"ID": "FILEID_" + leaf[:6], "Name": "x"}).encode(), ""
+        if cmd[0] == "lsjson" and "--dirs-only" in cmd and "--max-depth" not in cmd:   # 위 폴더 목록
+            self.listed = cmd[-1]
+            return 0, json.dumps([{"Name": "other", "IsDir": True, "ID": "X"},
+                                  {"Name": "YMP_tmp", "IsDir": True, "ID": "DIRID_TMP"},
+                                  {"Name": "encoding", "IsDir": True, "ID": "DIRID_ENC"}]).encode(), ""
         if cmd[0] == "lsjson":
             self.refreshed = True
             return 0, b"[]", ""
@@ -390,3 +398,19 @@ def test_connection_test_media_403(monkeypatch):
         assert steps[-1][1] is True and "주소에 붙인 토큰" in steps[-1][2]
     asyncio.run(main())
     assert cloudplay.google_error(b"<html><b>Forbidden</b> nope</html>") == "Forbidden nope"
+
+
+def test_folder_id_from_parent(monkeypatch):
+    """임시 폴더(폴더)는 lsjson --stat에 ID가 없어 위 폴더 목록에서 찾는다 (zeeps: zeeps_member:zeepsmenber/encoding)"""
+    monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
+    monkeypatch.setattr(folder_watch, "rclone_config", lambda: "")
+    fake = FakeRclone()
+    cp = cloudplay.CloudPlay(run=fake)
+
+    async def main():
+        assert await cp._stat_id("zeeps_member:zeepsmenber/encoding") == "DIRID_ENC" and fake.listed == "zeeps_member:zeepsmenber"
+        assert await cp._stat_id("gds2:YMP_tmp") == "DIRID_TMP" and fake.listed == "gds2:"
+        assert (await cp._stat_id("gds2:YMP_tmp/abc.mp4")).startswith("FILEID_")
+        with pytest.raises(cloudplay.CloudError, match="드라이브 ID를 알 수 없습니다"):
+            await cp._stat_id("gds2:nothere")
+    asyncio.run(main())
