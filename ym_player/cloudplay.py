@@ -198,6 +198,17 @@ def _parse_expiry(text):
     return dt.timestamp()
 
 
+def google_error(body):
+    """구글 API 오류 응답(JSON) -> "reason: message" (아니면 앞부분 글자)"""
+    try:
+        e = json.loads(body.decode("utf-8", "replace") if isinstance(body, bytes) else body).get("error") or {}
+        reasons = ", ".join(str(x.get("reason")) for x in e.get("errors") or [] if x.get("reason"))
+        return f"{reasons or e.get('status') or ''}: {e.get('message') or ''}".strip(": ")
+    except (ValueError, AttributeError):
+        t = body.decode("utf-8", "replace") if isinstance(body, bytes) else str(body)
+        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", t)).strip()[:200]
+
+
 def drive_url(file_id, token):
     return (f"{DRIVE_FILE}{quote(file_id, safe='')}?alt=media&supportsAllDrives=true"
             f"&access_token={quote(token, safe='')}")
@@ -425,7 +436,36 @@ class CloudPlay:
                     steps.append(("브라우저 주소로 접근", False, f"HTTP {r.status}: {body}"))
         except Exception as e:  # noqa: BLE001
             steps.append(("브라우저 주소로 접근", False, f"구글에 연결하지 못했습니다: {e}"))
+        steps += await self._test_media(settings, http, tok)
         return steps
+
+    async def _test_media(self, settings, http, tok):
+        """마지막 복사본의 앞부분(1KB)을 브라우저와 같은 주소(토큰을 주소에)로, 그리고 비교로 헤더(Authorization)로 받아 본다.
+        403 등이면 구글이 보낸 이유(reason·message)를 그대로"""
+        name = "영상 받기 (마지막 복사본 앞 1KB)"
+        latest = max((c for c in self.copies.values() if c.get("temp") == settings["temp_dir"]), key=lambda c: c["at"], default=None)
+        if not latest:
+            return [(name, True, "아직 복사본이 없어 건너뜀 - 드라이브에서 바로 재생을 한 번 고른 뒤 다시 시험하세요.")]
+
+        async def get(url, headers):
+            try:
+                async with http.get(url, headers={"Range": "bytes=0-1023", **headers}, timeout=20) as r:
+                    body = await r.read()
+                    return r.status, r.headers.get("Content-Type", ""), body[:1500]
+            except Exception as e:  # noqa: BLE001
+                return 0, "", str(e).encode()
+        st, ctype, body = await get(drive_url(latest["id"], tok), {})
+        if st in (200, 206) and "json" not in ctype:
+            return [(name, True, f"HTTP {st} · {ctype or '형식 모름'} - 브라우저 주소로 영상을 받을 수 있습니다.")]
+        why = google_error(body)
+        out = [(name, False, f"HTTP {st}: {why}")]
+        hst, _, hbody = await get(f"{DRIVE_FILE}{quote(latest['id'], safe='')}?alt=media&supportsAllDrives=true",
+                                  {"Authorization": f"Bearer {tok}"})
+        if hst in (200, 206):
+            out.append(("비교: 토큰을 헤더로", True, "헤더로는 받아집니다 - 구글이 주소에 붙인 토큰을 받지 않는 것입니다."))
+        else:
+            out.append(("비교: 토큰을 헤더로", False, f"HTTP {hst}: {google_error(hbody)} - 토큰 위치가 아니라 권한·한도 문제입니다."))
+        return out
 
 
     # -- 로컬 rclone 캐시도 채우기 --
