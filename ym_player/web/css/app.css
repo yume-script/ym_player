@@ -601,6 +601,16 @@ body.player-open { overflow: hidden; }
     border-radius: 4px; font-size: 0.8rem; pointer-events: none; white-space: nowrap;
 }
 .ctrl-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+/* 재생 종료(X): 넓은 화면은 아래 단추 줄 끝, 좁은 화면(휴대폰)은 위쪽 오른쪽 - 아래 줄이 넘쳐 X가 화면 밖으로 밀리던 문제 */
+.pbtn.top-close { display: none; }
+@media (max-width: 640px) {
+    .pbtn.top-close { display: inline-flex; }
+    .pbtn.bottom-close { display: none; }
+    .ctrl-row { gap: 0.25rem; flex-wrap: wrap; justify-content: center; row-gap: 0.15rem; }
+    .ctrl-group { gap: 0; flex-wrap: wrap; justify-content: center; }
+    .pbtn { width: 38px; height: 38px; font-size: 1rem; }
+    .pbtn-lg { width: 48px; height: 48px; font-size: 1.35rem; }
+}
 .ctrl-group { display: flex; align-items: center; gap: 0.25rem; }
 .vol { display: flex; align-items: center; }
 .vol-range { width: 90px; accent-color: var(--accent); }
@@ -695,7 +705,9 @@ body.player-open { overflow: hidden; }
     .ep-thumb { flex-basis: auto; width: 100%; }
     .live .toolbar .input { width: 100%; }
     .lib-body .toolbar .lib-search { width: 100%; }
-    .player-top, .player-bottom { padding: 0.75rem; }
+    .player-top, .player-bottom { padding: 0.75rem max(0.75rem, env(safe-area-inset-right)) 0.75rem max(0.75rem, env(safe-area-inset-left)); }
+    .player-top { padding-top: max(0.75rem, var(--safe-top)); padding-bottom: 2.5rem; }
+    .player-bottom { padding-top: 2.5rem; padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
     .vol-range, .engine-badge { display: none; }
     .osd { bottom: 6.5rem; left: 0.75rem; right: 0.75rem; }
     .mini { right: 0.75rem; bottom: 0.75rem; width: 280px; }

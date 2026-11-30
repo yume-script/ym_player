@@ -1055,3 +1055,46 @@ def test_cloud_direct_play(page, server, upstream):
     assert s["enabled"] is True and s["temp_dir"] == "gds2:YMP_tmp" and s["warm_cache"] is True
     page.screenshot(path="/tmp/cloud_settings.png", full_page=True)
     page.evaluate("fetch('/api/admin/cloud-play', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({})})")
+
+
+def test_player_phone_close_visible(page, server, upstream):
+    """휴대폰(좁은 화면)에서 재생 종료(X)가 화면 안에 보인다 - 위쪽 오른쪽으로 옮김, 아래 단추들도 화면 밖으로 안 나감"""
+    set_sources(page, server, [{"id": "px", "type": "plex", "name": "우리집 Plex", "url": "http://127.0.0.1:9", "token": "t", "enabled": True}])
+    wav = open(upstream.wav, "rb").read()
+    meta = {"MediaContainer": {"Metadata": [{"ratingKey": "800", "type": "movie", "title": "물결", "year": 2025, "duration": 6000,
+                                             "Media": [{"container": "mp4", "videoCodec": "h264", "audioCodec": "aac",
+                                                        "Part": [{"id": 8, "key": "/library/parts/8/1/file.mp4", "container": "mp4", "Stream": []}]}]}]}}
+
+    def route(r):
+        u = r.request.url
+        if "/api/plex/px/library/metadata/800" in u:
+            return r.fulfill(json=meta)
+        if "/api/plex/px/library/parts/" in u:
+            return r.fulfill(body=wav, content_type="audio/wav")
+        if u.endswith("/api/cloud-play"):
+            return r.fulfill(json={"success": True, "enabled": False})
+        if "/api/mp4/" in u:
+            return r.fulfill(json={"success": True, "mode": None})
+        if "/api/plex/px/" in u or "/api/plex-tg/" in u:
+            return r.fulfill(json={"success": True, "found": False, "MediaContainer": {}})
+        if "/api/copies/tg" in u:
+            return r.fulfill(json={"success": True, "enabled": True, "found": False})
+        return r.continue_()
+    page.route("**/api/**", route)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(server + "/#/home")
+    page.wait_for_timeout(800)
+    js_modules(page)
+    page.evaluate("void window._pl.playItem(window._reg.byId('px'), '800')")
+    wait_playing(page)
+    page.evaluate("window._pl.video.pause()")                       # (멈추면 단추들이 계속 보임)
+    page.wait_for_selector(".player.paused .player-top .pbtn.top-close", state="visible")
+    assert page.locator(".player-bottom .pbtn.bottom-close").is_hidden()
+    width = page.evaluate("window.innerWidth")
+    boxes = page.evaluate("""() => [...document.querySelectorAll('.player .pbtn')].filter((b) => b.offsetParent)
+        .map((b) => { const r = b.getBoundingClientRect(); return [b.title, r.left, r.right]; })""")
+    assert boxes and all(l >= 0 and r <= width + 0.5 for _, l, r in boxes), boxes      # 화면 밖으로 나간 단추 없음
+    page.screenshot(path="/tmp/player_phone.png")
+    page.click(".player-top .pbtn.top-close")
+    page.wait_for_function("() => !document.querySelector('.player').classList.contains('open') || document.querySelector('.player').classList.contains('hidden')")
+    page.set_viewport_size({"width": 1280, "height": 800})
