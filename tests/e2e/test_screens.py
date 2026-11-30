@@ -1018,10 +1018,11 @@ def test_cloud_direct_play(page, server, upstream):
     page.wait_for_selector(".cloud-card h3:has-text('클라우드 직접 재생')")
     card = page.locator(".cloud-card")
     card.locator("input[placeholder^='예: gds2']").fill("gds2:YMP_tmp")
-    card.locator("label.check input").check()
+    card.locator("label.check:has-text('켜기') input").first.check()
+    card.locator("label.check:has-text('로컬 rclone 캐시') input").check()
     card.locator("button:has-text('저장')").click()
     page.wait_for_selector(".toast:has-text('클라우드 직접 재생 설정을 저장')")
     s = page.evaluate("fetch('/api/admin/cloud-play').then(r => r.json())")["settings"]
-    assert s["enabled"] is True and s["temp_dir"] == "gds2:YMP_tmp"
+    assert s["enabled"] is True and s["temp_dir"] == "gds2:YMP_tmp" and s["warm_cache"] is True
     page.screenshot(path="/tmp/cloud_settings.png", full_page=True)
     page.evaluate("fetch('/api/admin/cloud-play', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({})})")

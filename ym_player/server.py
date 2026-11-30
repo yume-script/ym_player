@@ -2082,6 +2082,8 @@ async def cloud_play_prepare(request):
     remote = cloudplay.to_remote(path, s)
     if not remote:
         return _json_error(400, f"이 파일의 드라이브 위치를 모릅니다 ({os.path.dirname(path)}) - 설정 > 캐시 > 클라우드 직접 재생의 경로 대응에 적어 주세요.")
+    # 두 곳에: 드라이브 임시 폴더(아래 복사) + (켜 두면) 이 서버의 rclone 캐시 - 드라이브 쪽이 안 돼도 캐시는 채운다
+    cloudplay.CLOUD.warm_local(s, path, part.get("size") or 0)
     try:
         key = await cloudplay.CLOUD.prepare(s, remote, part.get("size") or 0)
         await cloudplay.CLOUD.url_for(s, key)   # 토큰을 미리 받아 둔다 (못 받으면 여기서 알림)
@@ -2113,7 +2115,7 @@ async def admin_cloud_play_get(request):
     return web.json_response({"success": True, "settings": s, "mounts": mounts, "copies": len(cloudplay.CLOUD.copies),
                               "config_detected": folder_watch.rclone_config(),
                               "config_candidates": await asyncio.to_thread(cloudplay.config_candidates),
-                              "remotes": remotes, "remotes_note": note})
+                              "remotes": remotes, "remotes_note": note, "warm": cloudplay.CLOUD.warm_status()})
 
 
 @admin_only

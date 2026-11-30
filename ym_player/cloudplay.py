@@ -25,7 +25,10 @@ from . import config_store, folder_watch
 
 log = logging.getLogger("ym_player.cloudplay")
 
-DEFAULTS = {"enabled": False, "rclone_config": "", "temp_dir": "", "viewer_remote": "", "path_map": "", "keep_hours": 6}
+DEFAULTS = {"enabled": False, "rclone_config": "", "temp_dir": "", "viewer_remote": "", "path_map": "", "keep_hours": 6,
+            "warm_cache": False, "warm_max_gb": 30.0}
+WARM_CHUNK = 4 * 1024 * 1024
+WARM_KEEP = 50                # 기억해 둘 로컬 캐시 채우기 기록 수
 MP4_EXT = (".mp4", ".m4v", ".mov")
 DRIVE_FILE = "https://www.googleapis.com/drive/v3/files/"
 TOKEN_MARGIN = 300          # 만료 5분 전이면 새로 받는다
@@ -127,6 +130,11 @@ def clean_settings(raw):
         out["keep_hours"] = max(1, min(72, int(raw.get("keep_hours") or DEFAULTS["keep_hours"])))
     except (TypeError, ValueError):
         out["keep_hours"] = DEFAULTS["keep_hours"]
+    out["warm_cache"] = bool(raw.get("warm_cache"))
+    try:
+        out["warm_max_gb"] = max(0.5, min(500.0, float(raw.get("warm_max_gb") or DEFAULTS["warm_max_gb"])))
+    except (TypeError, ValueError):
+        out["warm_max_gb"] = DEFAULTS["warm_max_gb"]
     if out["enabled"] and not temp:
         raise ValueError("클라우드 직접 재생을 켜려면 임시 폴더를 적어 주세요.")
     return out
@@ -200,6 +208,9 @@ class CloudPlay:
         self._token_lock = asyncio.Lock()
         self._last_sweep = 0.0
         self.conf = ""             # rclone.conf (설정 > 비우면 folder_watch가 찾은 것)
+        self.warm = {}             # 로컬 경로 -> {state: 대기|받는 중|끝|건너뜀|실패, size, done, note, at}
+        self._warm_q = None
+        self._warm_task = None
 
     def use(self, settings):
         """이번 작업에 쓸 rclone.conf. 바뀌면 기억한 토큰을 버린다 (다른 설정 파일의 같은 이름일 수 있음)"""
@@ -368,6 +379,70 @@ class CloudPlay:
         except Exception as e:  # noqa: BLE001
             steps.append(("브라우저 주소로 접근", False, f"구글에 연결하지 못했습니다: {e}"))
         return steps
+
+
+    # -- 로컬 rclone 캐시도 채우기 --
+    # 드라이브 안의 복사(임시 폴더)는 이 서버에 아무것도 남기지 않는다. 켜 두면 같은 원본을 rclone mount 경로로 끝까지 읽어
+    # rclone VFS 캐시(--vfs-cache-mode full)에 남긴다 -> 나중에 Plex 재생(드라이브가 안 될 때·다른 기기)과 텔레그램 인코딩이
+    # 캐시에서 바로 읽는다. 받기(다운로드)만 쓰고 집 회선 올리기는 쓰지 않는다. 한 번에 하나씩, 뒤에서.
+    def warm_local(self, settings, local_path, size=0):
+        """원본(mount 경로)을 로컬 캐시 채우기 줄에 넣는다. 넣었으면 True"""
+        if not settings.get("warm_cache"):
+            return False
+        p = str(local_path or "")
+        cur = self.warm.get(p)
+        if cur and cur["state"] in ("대기", "받는 중", "끝"):
+            return False
+        size = int(size or 0)
+        rec = {"state": "대기", "size": size, "done": 0, "note": "", "at": time.time(), "name": os.path.basename(p)}
+        if not p.startswith("/") or not os.path.isfile(p):
+            rec.update(state="건너뜀", note="이 서버에서 그 경로가 안 보임 (rclone mount 경로가 다름)")
+        elif size and size > settings["warm_max_gb"] * 1024 ** 3:
+            rec.update(state="건너뜀", note=f"{size / 1024 ** 3:.1f}GB - 최대 {settings['warm_max_gb']:g}GB보다 큼")
+        self.warm[p] = rec
+        self._trim_warm()
+        if rec["state"] != "대기":
+            return False
+        if self._warm_q is None:
+            self._warm_q = asyncio.Queue()
+        self._warm_q.put_nowait(p)
+        if self._warm_task is None or self._warm_task.done():
+            self._warm_task = asyncio.ensure_future(self._warm_worker())
+        return True
+
+    def _trim_warm(self):
+        old = sorted(self.warm, key=lambda k: self.warm[k]["at"])
+        for k in old[:max(0, len(old) - WARM_KEEP)]:
+            if self.warm[k]["state"] not in ("대기", "받는 중"):
+                self.warm.pop(k, None)
+
+    async def _warm_worker(self):
+        while self._warm_q is not None and not self._warm_q.empty():
+            p = await self._warm_q.get()
+            rec = self.warm.get(p)
+            if not rec or rec["state"] != "대기":
+                continue
+            rec["state"], t0 = "받는 중", time.time()
+            try:
+                await asyncio.to_thread(self._read_through, p, rec)
+                rec.update(state="끝", note=f"{rec['done'] / 1024 ** 3:.2f}GB, {time.time() - t0:.0f}초")
+                log.info("로컬 rclone 캐시 채움: %s (%s)", rec["name"], rec["note"])
+            except OSError as e:
+                rec.update(state="실패", note=str(e)[:200])
+                log.warning("로컬 rclone 캐시 채우기 실패: %s: %s", rec["name"], e)
+            rec["at"] = time.time()
+
+    @staticmethod
+    def _read_through(path, rec):
+        with open(path, "rb", buffering=0) as f:
+            while True:
+                b = f.read(WARM_CHUNK)
+                if not b:
+                    break
+                rec["done"] += len(b)
+
+    def warm_status(self):
+        return sorted(({"path": k, **v} for k, v in self.warm.items()), key=lambda x: -x["at"])[:20]
 
 
 CLOUD = CloudPlay()

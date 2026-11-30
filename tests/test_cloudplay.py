@@ -270,3 +270,30 @@ def test_remote_braces_and_config(monkeypatch, tmp_path):
         remotes, note = await cp.list_remotes(cloudplay.clean_settings({"rclone_config": "/nope.conf"}))
         assert remotes == [] and "rclone.conf가 없습니다" in note
     asyncio.run(main())
+
+
+def test_warm_local_cache(tmp_path):
+    """켜 두면 원본을 mount 경로로 끝까지 읽어 rclone 캐시에 (한 번에 하나씩, 뒤에서). 경로가 없거나 너무 크면 건너뜀"""
+    f = tmp_path / "a.mp4"
+    f.write_bytes(b"x" * (cloudplay.WARM_CHUNK * 2 + 10))
+    cp = cloudplay.CloudPlay(run=FakeRclone())
+    off = cloudplay.clean_settings({"temp_dir": "g:t"})
+    on = cloudplay.clean_settings({"temp_dir": "g:t", "warm_cache": True, "warm_max_gb": 1})
+
+    async def main():
+        assert cp.warm_local(off, str(f), 10) is False and cp.warm == {}          # 꺼져 있으면 안 함
+        assert cp.warm_local(on, str(f), f.stat().st_size) is True
+        assert cp.warm_local(on, str(f), f.stat().st_size) is False               # 이미 줄에 있음
+        await cp._warm_task
+        rec = cp.warm[str(f)]
+        assert rec["state"] == "끝" and rec["done"] == f.stat().st_size
+        assert cp.warm_local(on, str(f), 10) is False                              # 이미 받음
+        assert cp.warm_local(on, str(tmp_path / "없음.mp4"), 10) is False
+        assert cp.warm[str(tmp_path / "없음.mp4")]["state"] == "건너뜀"
+        big = tmp_path / "big.mkv"
+        big.write_bytes(b"y")
+        assert cp.warm_local(on, str(big), 2 * 1024 ** 3) is False and "1GB보다 큼" in cp.warm[str(big)]["note"]
+        assert [w["state"] for w in cp.warm_status()][:1] in (["건너뜀"], ["끝"])
+    asyncio.run(main())
+    s = cloudplay.clean_settings({"warm_cache": 1, "warm_max_gb": "abc"})
+    assert s["warm_cache"] is True and s["warm_max_gb"] == 30.0
