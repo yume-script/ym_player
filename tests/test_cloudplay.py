@@ -5,7 +5,6 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from aiohttp import web
 
 from ym_player import auth, cloudplay, config_store, folder_watch
 
