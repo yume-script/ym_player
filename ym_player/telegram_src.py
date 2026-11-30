@@ -48,6 +48,31 @@ DOWNLOAD_CONCURRENCY = 8  # 텔레그램에 동시에 거는 파일 조각 요�
 WARM_HEAD_BYTES = 4 * 1024 * 1024   # 다음 회차를 미리 준비할 때 받아 둘 앞부분
 
 
+NO_GZIP_OVER = 16 * 1024   # 이보다 큰 요청은 gzip을 시도하지 않는다 (파일 조각 512KB 등)
+
+
+def skip_gzip_for_big_requests():
+    """Telethon은 512바이트가 넘는 요청을 모두 gzip(9단계)으로 압축해 보고 작아질 때만 보낸다.
+    올리는 파일 조각(512KB, 영상·압축 파일)은 압축해도 거의 안 작아져서 매번 버려지는데, 조각마다 십수~수십 ms씩
+    CPU를 쓴다 (업로드 중 프로세스 CPU의 대부분). 큰 요청은 압축하지 않고 그대로 보낸다 (gzip은 선택이라 서버는 둘 다 받음)."""
+    try:
+        from telethon.tl.core.gzippacked import GzipPacked
+    except ImportError:
+        return False
+    orig = GzipPacked.__dict__.get("gzip_if_smaller")
+    orig = getattr(orig, "__func__", orig)
+    if getattr(orig, "_skip_big", False):
+        return True
+
+    def gzip_if_smaller(content_related, data):
+        if len(data) > NO_GZIP_OVER:
+            return data
+        return orig(content_related, data)
+    gzip_if_smaller._skip_big = True
+    GzipPacked.gzip_if_smaller = staticmethod(gzip_if_smaller)
+    return True
+
+
 def fast_crypto():
     """cryptg(C 암호화 모듈)가 있으면 Telethon이 알아서 쓴다. 없으면 순수 파이썬 AES라 큰 파일이 느리다."""
     import importlib.util
@@ -2615,6 +2640,7 @@ class TelegramSource:
         async with self._connect_lock:
             if self.client is None:
                 os.makedirs(config_store.DATA_DIR, exist_ok=True)
+                skip_gzip_for_big_requests()
                 self.client = TelegramClient(self.session_path, int(self.api_id), self.api_hash, receive_updates=False)
             if not self.client.is_connected():
                 await self.client.connect()

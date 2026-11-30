@@ -2338,3 +2338,15 @@ def test_mp4_link_thumbnail_is_captured_and_cached(env, monkeypatch, tmp_path):
         assert (await c.get("/api/tg/tg/thumb/777/2")).status == 404 and len(calls) == n     # 실패는 한 시간 동안 다시 안 함
     run(flow)
     assert shutil.which(transcode.ffmpeg_path())
+
+
+def test_skip_gzip_for_big_requests():
+    """올리는 파일 조각(512KB)은 gzip을 시도하지 않는다 - 압축해도 안 줄어 CPU만 쓴다. 작은 요청은 예전처럼"""
+    import os as _os
+    from telethon.tl.core.gzippacked import GzipPacked
+    assert telegram_src.skip_gzip_for_big_requests() and telegram_src.skip_gzip_for_big_requests()
+    big = _os.urandom(512 * 1024)
+    assert GzipPacked.gzip_if_smaller(True, big) is big
+    small = b"a" * 4000
+    assert len(GzipPacked.gzip_if_smaller(True, small)) < len(small)
+    assert GzipPacked.gzip_if_smaller(False, small) == small

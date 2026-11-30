@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 209,
+        "version": "1.3.50",
+        "date": "2026-11-30",
+        "title": "텔레그램 CPU 줄이기: 올리는 파일 조각(512KB)마다 하던 gzip 압축 시도를 뺌 (영상은 압축해도 안 줄어 매번 버려지던 계산 - 자동 올리기 중 CPU의 대부분)"
+    },
+    {
         "pr": 208,
         "version": "1.3.49",
         "date": "2026-11-30",
