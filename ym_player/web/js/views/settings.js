@@ -1414,6 +1414,7 @@ async function renderCloudPlay(pane) {
     const keepIn = h('input', { class: 'input', type: 'number', min: '1', max: '72', step: '1', value: String(st.keep_hours) });
     const warmIn = h('input', { type: 'checkbox', checked: !!st.warm_cache });
     const warmMaxIn = h('input', { class: 'input', type: 'number', min: '0.5', max: '500', step: '0.5', value: String(st.warm_max_gb) });
+    const upRows = (d.uploads || []).slice(0, 5).map((u) => h('li', { text: `내 드라이브로 ${u.state} · ${u.name}${u.note ? ` - ${u.note}` : ''}` }));
     const warmRows = (d.warm || []).slice(0, 5).map((w) => h('li', { text: `${w.state} · ${w.name}${w.state === '받는 중' && w.size ? ` (${Math.round(w.done * 100 / w.size)}%)` : ''}${w.note ? ` - ${w.note}` : ''}` }));
     const auto = (d.mounts || []).map((m) => `${m.path} = ${m.remote}`).join('\n');
     const mapIn = h('textarea', { class: 'input', rows: 3, spellcheck: false, placeholder: auto ? `비우면 이 서버의 rclone mount를 씀:\n${auto}` : '/mnt/gds2 = gds2:' });
@@ -1447,7 +1448,8 @@ async function renderCloudPlay(pane) {
         h('label', { class: 'check' }, onIn, ' 켜기'),
         confList, remoteList,
         field('rclone.conf 위치', confIn, `이 서버(YMP가 도는 곳)에서 본 경로. 칸을 누르면 찾은 후보(돌고 있는 rclone mount의 --config 등)가 나옵니다. ${remotesNote}`),
-        field('임시 폴더 (rclone 원격 경로)', tempIn, '원본과 같은 드라이브(계정)여야 빨리 복사됩니다. 맨 위가 아닌 전용 폴더로 - 보관 시간이 지난 파일을 지웁니다. 복사본은 그 계정의 저장 용량을 씁니다.'),
+        field('임시 폴더 (rclone 원격 경로)', tempIn, '쓸 수 있는 내 드라이브의 전용 폴더 (맨 위 말고 - 보관 시간이 지난 파일을 지웁니다, 복사본은 그 계정의 저장 용량을 씀). '
+            + '그 계정이 원본을 읽을 수 있으면 드라이브 안에서 바로 복사하고, 못 읽으면(남의 드라이브 등) 이 서버의 mount 경로에서 뒤에서 올립니다 - 올리는 동안은 Plex로, 다 올리면 다음부터 드라이브에서. 이때 받은 원본은 rclone 캐시에도 남습니다.'),
         field('재생용 계정 (rclone 원격, 권장)', viewerIn, '브라우저에 이 계정의 접근 토큰(1시간)이 갑니다. 임시 폴더만 공유(뷰어)받은 별도 구글 계정을 rclone에 등록해 적으면 그 토큰으로는 임시 폴더만 볼 수 있습니다. 비우면 임시 폴더 계정의 토큰 - 그 계정의 드라이브 전체에 쓸 수 있으니 믿는 사람만 쓰는 서버에서만.'),
         h('div', { class: 'row-2' },
             field('보관 시간 (시간)', keepIn, '이보다 오래된 복사본은 지웁니다 (휴지통에 안 넣음). 같은 영상을 다시 틀면 그 안에서는 복사 없이 바로.'),
@@ -1456,7 +1458,7 @@ async function renderCloudPlay(pane) {
         field('로컬 캐시에 받을 최대 크기 (GB)', warmMaxIn, '드라이브에서 바로 재생을 고르면 같은 원본을 rclone mount 경로로 뒤에서 끝까지 읽어 rclone 캐시(--vfs-cache-mode full)에 남깁니다. '
             + '그 뒤 Plex 재생(드라이브가 안 될 때·다른 기기)과 텔레그램 인코딩이 캐시에서 바로 읽습니다. 집 회선의 받기만 쓰고 올리기는 쓰지 않습니다. '
             + 'rclone의 --vfs-cache-max-size보다 크면 받은 뒤 밀려날 수 있습니다.'),
-        ...(warmRows.length ? [h('ul', { class: 'cloud-warm' }, ...warmRows)] : []),
+        ...(warmRows.length || upRows.length ? [h('ul', { class: 'cloud-warm' }, ...upRows, ...warmRows)] : []),
         h('div', { class: 'row-gap' }, save, test), out);
 }
 
