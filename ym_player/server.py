@@ -2408,6 +2408,33 @@ async def plex_tg_copy(request):
     return web.json_response({"success": True, "found": bool(hit), **(hit or {})})
 
 
+async def copies_tg(request):
+    """GET /api/copies/tg?type=movie|episode&title=&original=&year=&show=&show_original=&season=&ep=&tmdb=&show_tmdb=&duration=
+    -> {"enabled": 설정 > 공통의 '다른 곳에 같은 영상이 있으면 먼저'(prefer_tg), "found", 텔레그램 사본…}.
+    Plex 항목이 아닌 것(Shyni 등)에서 텔레그램 사본을 찾을 때 (자동 올리기 기록의 Plex 번호로는 못 찾고 제목·TMDB·파일 이름으로)"""
+    cfg = config_store.load()
+    if not config_store.clean_general(cfg.get("general"))["prefer_tg"]:
+        return web.json_response({"success": True, "enabled": False, "found": False})
+    if request.query.get("only_enabled"):      # (켜져 있는지만 - Plex·Shyni끼리 찾을 때)
+        return web.json_response({"success": True, "enabled": True, "found": False})
+    user = request.get("user")
+    allowed = {}
+    for s in cfg.get("sources", []):
+        if s.get("type") != "telegram" or not s.get("enabled", True) or not auth.can_source(user, s["id"]):
+            continue
+        libs = auth.allowed_libraries(user, s["id"])
+        allowed[s["id"]] = {int(c["id"]) for c in s.get("channels") or [] if libs is None or str(c["id"]) in libs}
+    q = request.query
+    info = {"kind": q.get("type", ""), **{k: q.get(k, "")[:300] for k in (
+        "title", "original", "year", "show", "show_original", "season", "ep", "tmdb", "show_tmdb", "duration")}}
+    try:
+        info["duration"] = float(info["duration"] or 0)
+    except ValueError:
+        info["duration"] = 0
+    hit = await asyncio.to_thread(telegram_src.find_plex_copy, allowed, "", "", info) if allowed else None
+    return web.json_response({"success": True, "enabled": True, "found": bool(hit), **(hit or {})})
+
+
 async def tg_plex_art(request):
     """자동 올리기가 받아 둔 Plex 포스터·배경·스틸 (data/telegram_thumbs/{소스}/plex/)"""
     sid, name = request.match_info["sid"], request.match_info["name"]
@@ -4798,6 +4825,7 @@ def create_app(require_auth=True):
     app.router.add_post("/api/tg/{sid}/meta-fix", tg_meta_fix)
     app.router.add_post("/api/tg/{sid}/progress", tg_progress)
     app.router.add_get(r"/api/plex-tg/{sid}/{key:\d+}", plex_tg_copy)
+    app.router.add_get("/api/copies/tg", copies_tg)
     app.router.add_route("*", "/api/plex/{sid}/{tail:.*}", plex_proxy)
     app.router.add_get("/s/{token}/{path:.+}", versioned_static)
     app.router.add_static("/static/", WEB_DIR, show_index=False)

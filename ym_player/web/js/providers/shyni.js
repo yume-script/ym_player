@@ -4,6 +4,7 @@
 // 항목 id: 영화 "m:{라이브러리}:{id}", 작품 "s:{라이브러리}:{id}", 회차 "e:{라이브러리}:{작품}:{id}:{part}",
 //          앨범 "a:{라이브러리}:{id}", 곡 "t:{라이브러리}:{앨범}:{id}:{part}"
 import { api, fmtDuration } from '../util.js';
+import { findCopies, askPlace, playElsewhere } from '../copies.js';
 
 const KINDS = {
     movie: { list: 'movies', type: 'movie', icon: 'film', label: '영화' },
@@ -377,23 +378,71 @@ export class ShyniProvider {
         throw new Error('알 수 없는 항목입니다.');
     }
 
-    async confirmPlay(id) {
+    async confirmPlay(id, opts = {}) {
         const [kind, lib, a] = String(id).split(':');
         if (kind === 's') {
             const d = await this.getDetail(id);
-            return d.onDeck ? d.onDeck.id : null;
-        }
-        if (kind === 'a') {
+            id = d.onDeck ? d.onDeck.id : null;
+        } else if (kind === 'a') {
             const d = await this.getDetail(`a:${lib}:${a}`);
             return d.children[0] ? d.children[0].id : null;
         }
+        if (!id) return null;
+        return this._pickPlace(id, opts);
+    }
+
+    /** 영화·회차: Plex·텔레그램에도 같은 것이 있으면 어디서 틀지 묻는다 (copies.js). 고른 곳은 getPlayback이 한 번 쓴다 */
+    async _pickPlace(id, opts) {
+        this._via = this._via || new Map();
+        this._via.delete(String(id));
+        if (opts.shyniOnly) return id;
+        let info = null;
+        try { info = await this._copyInfo(id); } catch (e) { return id; }
+        const places = info ? await findCopies(info, ['plex', 'telegram'], this.id) : [];
+        if (!places.length) return id;
+        let place = null, here = false;
+        if (opts.auto) {   // 자동으로 이어지는 재생(다음 화): 이번에 고른 쪽으로, 그쪽에 없으면 Shyni
+            place = places.find((x) => x.kind === this._lastVia) || null;
+            here = !place;
+        } else {
+            const name = info.type === 'episode' ? `${info.show} S${info.season} · E${info.ep}` : `${info.title}${info.year ? ` (${info.year})` : ''}`;
+            const ans = await askPlace(name, places, { kind: 'shyni', name: 'Shyni', note: this.name });
+            if (!ans) return null;
+            if (ans.kind === 'self') here = true; else place = ans;
+        }
+        this._lastVia = here ? 'shyni' : place.kind;
+        if (place) this._via.set(String(id), place);
         return id;
+    }
+
+    /** 같은 영상을 다른 소스에서 찾을 정보 (영화: 제목·원제·연도 / 회차: 작품 이름·시즌·회차) */
+    async _copyInfo(id) {
+        const [kind, lib, a, b] = String(id).split(':');
+        if (kind === 'm') {
+            const d = await this._get(`libraries/${lib}/movies/${a}`);
+            return { type: 'movie', title: d.title, original: d.original_title, year: d.year, duration: num(d.duration_sec) || 0 };
+        }
+        if (kind === 'e') {
+            const { d, items, title } = await this._episodes(lib, a);
+            const it = items.find((x) => x.id.split(':')[3] === String(b));
+            if (!it) return null;
+            return { type: 'episode', show: title, showOriginal: d.original_title, season: it.raw.season_number || 1,
+                ep: it.raw.episode_number, duration: (it.raw.duration || 0) / 1000 };
+        }
+        return null;
     }
 
     // ----- 재생 -----
     async getPlayback(id, { fromStart = false, startAt = null } = {}) {
-        if (/^[sa]:/.test(String(id))) id = await this.confirmPlay(id);
+        if (/^[sa]:/.test(String(id))) id = await this.confirmPlay(id, { shyniOnly: true });
         if (!id) throw new Error('재생할 것이 없습니다.');
+        // 고르기 창에서 Plex·텔레그램을 골랐으면 그쪽으로 (못 쓰면 Shyni로)
+        const place = this._via && this._via.get(String(id));
+        if (place) {
+            this._via.delete(String(id));
+            const other = await playElsewhere(place, { fromStart, startAt });
+            if (other) return other;
+        }
         const [kind, lib, a, b, part] = String(id).split(':');
         const item = kind === 'm' ? a : b;
         if (!['m', 'e', 't'].includes(kind) || !item) throw new Error('재생할 수 없는 항목입니다.');

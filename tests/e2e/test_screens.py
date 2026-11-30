@@ -872,3 +872,74 @@ def test_shyni_source(page, server):
     ep = page.evaluate("""(async () => { const p = window._reg.byId('sh'); const pb = await p.getPlayback('e:2:6149521:6149521:5497631', {fromStart: true});
         const n = pb.getNext && await pb.getNext(); return {start: pb.startTime, next: n && n.id}; })()""")
     assert ep["start"] == 0 and ep["next"] == "e:2:6149521:6149522:5497632"
+
+
+def test_cross_source_pick_plex_shyni(page, server, upstream):
+    """Plex에서 고르면 Shyni의 같은 영화도 고를 곳으로, Shyni에서 고르면 Plex의 같은 영화도 (텔레그램처럼 고르기 창)"""
+    set_sources(page, server, [
+        {"id": "px", "type": "plex", "name": "우리집 Plex", "url": "http://127.0.0.1:9", "token": "t", "enabled": True},
+        {"id": "sh", "type": "shyni", "name": "Shyni", "url": "https://shyni.example", "username": "me", "password": "pw", "enabled": True}])
+    wav = open(upstream.wav, "rb").read()
+    plex_meta = {"MediaContainer": {"Metadata": [{"ratingKey": "500", "type": "movie", "title": "듄", "originalTitle": "Dune", "year": 2021,
+                                                  "duration": 6000, "Media": [{"container": "webm", "videoCodec": "vp9", "audioCodec": "opus",
+                                                  "Part": [{"id": 1, "key": "/library/parts/1/1/file.webm", "container": "webm", "Stream": []}]}]}]}}
+    sh_movie = {"id": 3019, "library_view_id": 1, "view_item_id": 64, "title": "듄", "original_title": "Dune", "year": 2021,
+                "metadata_type": 1, "library_id": 1, "duration_sec": 6}
+    played = []
+
+    def route(r):
+        u = r.request.url
+        if "/api/plex/px/library/metadata/500" in u:
+            return r.fulfill(json=plex_meta)
+        if "/api/plex/px/hubs/search" in u:                                 # Shyni에서 Plex를 찾을 때
+            return r.fulfill(json={"MediaContainer": {"Hub": [{"type": "movie", "Metadata": [{"ratingKey": "500", "type": "movie", "title": "듄", "year": 2021}]}]}})
+        if "/api/plex/px/library/parts/" in u:
+            played.append("plex")
+            return r.fulfill(body=wav, content_type="audio/wav")
+        if "/api/plex/px/" in u or "/api/plex-tg/" in u:
+            return r.fulfill(json={"success": True, "found": False, "MediaContainer": {}})
+        if "/api/copies/tg" in u:
+            return r.fulfill(json={"success": True, "enabled": True, "found": False})
+        if "/api/shyni/sh/" in u:
+            path = u.split("/api/shyni/sh/", 1)[1].split("?")[0]
+            if path == "search":
+                return r.fulfill(json=[sh_movie])
+            if path == "libraries/1/movies/3019":
+                return r.fulfill(json={**sh_movie, "parts": [{"part_id": 1533}]})
+            if path == "playback/progress" and r.request.method == "GET":
+                return r.fulfill(json={"items": []})
+            if path == "play":
+                return r.fulfill(json={"success": True, "kind": "direct", "url": "/api/shyni/sh/stream/1533?ticket=t", "part_id": 1533, "subtitles": []})
+            if path.startswith("stream/"):
+                played.append("shyni")
+                return r.fulfill(body=wav, content_type="audio/wav")
+            return r.fulfill(json={"success": True})
+        return r.continue_()
+    page.route("**/api/**", route)
+    page.goto(server + "/#/home")
+    page.wait_for_timeout(1000)
+    js_modules(page)
+    page.evaluate("localStorage.removeItem('yp_plex_tg_choice')")
+    # Plex 영화 -> Shyni에도 있음 -> Shyni로
+    page.evaluate("void window._pl.playItem(window._reg.byId('px'), '500')")
+    page.wait_for_selector(".source-ask")
+    assert "Shyni에도 있습니다" in page.inner_text(".source-ask")
+    page.click(".source-pick:has-text('Shyni로 재생')")
+    st = wait_playing(page)
+    assert "/api/shyni/sh/stream/1533" in st["src"] and st["engine"].startswith("Shyni")
+    page.evaluate("window._pl.stop()")
+    # Shyni 영화 -> Plex에도 있음 -> Plex로
+    page.evaluate("void window._pl.playItem(window._reg.byId('sh'), 'm:1:3019')")
+    page.wait_for_selector(".source-ask")
+    assert "Plex에도 있습니다" in page.inner_text(".source-ask")
+    page.click(".source-pick:has-text('Plex로 재생 · 듄')")
+    st = wait_playing(page)
+    assert "/api/plex/px/library/parts/1/" in st["src"] and st["engine"].startswith("Plex")
+    page.evaluate("window._pl.stop()")
+    # Shyni 영화 -> 이번엔 Shyni 그대로
+    page.evaluate("void window._pl.playItem(window._reg.byId('sh'), 'm:1:3019')")
+    page.wait_for_selector(".source-ask")
+    page.locator(".source-pick").last.click()
+    st = wait_playing(page)
+    assert "/api/shyni/sh/stream/1533" in st["src"]
+    page.evaluate("window._pl.stop()")
