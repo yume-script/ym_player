@@ -1391,6 +1391,51 @@ async function renderCache(pane) {
                 field('미리 받기 (분)', aheadIn, '재생 중 지금 위치보다 이만큼 앞까지 미리 받습니다. 0이면 끔.')),
             h('p', { class: 'field-hint', text: '텔레그램 영상과 Plex 원본 재생(변환 없이 보는 파일)에 쓰입니다. Plex 변환(HLS) 재생과 IPTV 라이브는 캐시하지 않습니다. 캐시를 꺼도 텔레그램은 앞쪽 미리 받기를 메모리로 합니다.' }),
             save));
+    renderCloudPlay(pane);
+}
+
+/** 설정 > 캐시 아래: 클라우드 직접 재생 (Plex MP4 -> 구글 드라이브 임시 폴더의 복사본을 브라우저가 바로) - cloudplay.py */
+async function renderCloudPlay(pane) {
+    const card = h('div', { class: 'src-card cache-card cloud-card' }, h('p', { class: 'muted', text: '불러오는 중...' }));
+    pane.appendChild(card);
+    let d;
+    try { d = await api('/api/admin/cloud-play'); } catch (e) { clear(card).appendChild(h('p', { class: 'muted error', text: e.message })); return; }
+    const st = d.settings;
+    const onIn = h('input', { type: 'checkbox', checked: st.enabled });
+    const tempIn = h('input', { class: 'input', value: st.temp_dir || '', placeholder: '예: gds2:YMP_tmp', spellcheck: false });
+    const viewerIn = h('input', { class: 'input', value: st.viewer_remote || '', placeholder: '비우면 임시 폴더의 원격 (예: ymp_viewer:)', spellcheck: false });
+    const keepIn = h('input', { class: 'input', type: 'number', min: '1', max: '72', step: '1', value: String(st.keep_hours) });
+    const auto = (d.mounts || []).map((m) => `${m.path} = ${m.remote}`).join('\n');
+    const mapIn = h('textarea', { class: 'input', rows: 3, spellcheck: false, placeholder: auto ? `비우면 이 서버의 rclone mount를 씀:\n${auto}` : '/mnt/gds2 = gds2:' });
+    mapIn.value = st.path_map || '';
+    const out = h('div', { class: 'cloud-test' });
+    const body = () => ({ enabled: onIn.checked, temp_dir: tempIn.value.trim(), viewer_remote: viewerIn.value.trim(), path_map: mapIn.value, keep_hours: Number(keepIn.value) });
+    const save = h('button', { class: 'btn btn-accent' }, icon('check'), ' 저장');
+    const test = h('button', { class: 'btn' }, icon('plug'), ' 연결 시험');
+    save.addEventListener('click', async () => {
+        save.disabled = true;
+        try { await api('/api/admin/cloud-play', { method: 'PUT', json: body() }); toast('클라우드 직접 재생 설정을 저장했습니다. (Plex 화면은 새로고침하면 반영)', 'success'); }
+        catch (e) { toast(e.message, 'error', 6000); } finally { save.disabled = false; }
+    });
+    test.addEventListener('click', async () => {
+        test.disabled = true;
+        clear(out).appendChild(h('p', { class: 'muted' }, icon('circle-notch', 'fa-spin'), ' 시험 중...'));
+        try {
+            const r = await api('/api/admin/cloud-play/test', { method: 'POST', json: body() });
+            clear(out).append(...r.steps.map((x) => h('p', { class: x.ok ? 'cloud-ok' : 'error' }, icon(x.ok ? 'circle-check' : 'circle-xmark'), ` ${x.step}: ${x.note}`)));
+        } catch (e) { clear(out).appendChild(h('p', { class: 'error', text: e.message })); } finally { test.disabled = false; }
+    });
+    clear(card).append(
+        h('h3', { class: 'pane-title' }, icon('cloud'), ' 클라우드 직접 재생 (Plex MP4)'),
+        h('p', { class: 'field-hint', text: 'Plex 영상이 구글 드라이브(rclone mount)에 있고 MP4(H.264)면, 재생할 곳 고르기 창에 [드라이브에서 바로 재생]이 나옵니다. '
+            + '원본을 아래 임시 폴더로 복사(드라이브 안에서 복사 - 이 서버로 받지 않음)하고, 브라우저가 구글에서 바로 받습니다. 이 서버와 집 회선을 거치지 않습니다.' }),
+        h('label', { class: 'check' }, onIn, ' 켜기'),
+        field('임시 폴더 (rclone 원격 경로)', tempIn, '원본과 같은 드라이브(계정)여야 빨리 복사됩니다. 맨 위가 아닌 전용 폴더로 - 보관 시간이 지난 파일을 지웁니다. 복사본은 그 계정의 저장 용량을 씁니다.'),
+        field('재생용 계정 (rclone 원격, 권장)', viewerIn, '브라우저에 이 계정의 접근 토큰(1시간)이 갑니다. 임시 폴더만 공유(뷰어)받은 별도 구글 계정을 rclone에 등록해 적으면 그 토큰으로는 임시 폴더만 볼 수 있습니다. 비우면 임시 폴더 계정의 토큰 - 그 계정의 드라이브 전체에 쓸 수 있으니 믿는 사람만 쓰는 서버에서만.'),
+        h('div', { class: 'row-2' },
+            field('보관 시간 (시간)', keepIn, '이보다 오래된 복사본은 지웁니다 (휴지통에 안 넣음). 같은 영상을 다시 틀면 그 안에서는 복사 없이 바로.'),
+            field('경로 대응 (Plex 경로 = rclone 원격)', mapIn, 'Plex가 보는 경로와 rclone 원격이 다를 때 한 줄에 하나씩. 비우면 이 서버의 rclone mount 목록으로 찾습니다.')),
+        h('div', { class: 'row-gap' }, save, test), out);
 }
 
 /** 왼쪽 위 이름과 아이콘 (로그인 화면, 브라우저 탭에도 쓰임) */

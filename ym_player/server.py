@@ -44,7 +44,7 @@ from urllib.parse import quote, urlencode
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from yarl import URL
 
-from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, config_store, discord_feed, folder_watch, iptv, kradio, mcp, media_cache, memtrim, mp4cache, plex_to_tg, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tmdb, transcode, updates
+from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, folder_watch, iptv, kradio, mcp, media_cache, memtrim, mp4cache, plex_to_tg, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tmdb, transcode, updates
 
 log = logging.getLogger("ym_player")
 
@@ -192,6 +192,7 @@ DISCORD = web.AppKey("discord", discord_feed.Feed)   # 디스코드 채널 새 �
 DISCORD_TASK = web.AppKey("discord_task", asyncio.Task)
 ACTIVITY = web.AppKey("activity", activity.Activity)   # 지금 재생 중인 스트림 수 (/api/activity)
 MEMTRIM_TASK = web.AppKey("memtrim_task", asyncio.Task)
+CLOUD_TASK = web.AppKey("cloud_task", asyncio.Task)
 MIRROR = web.AppKey("mirror", plex_to_tg.Mirror)   # Plex 새 동영상 -> 텔레그램 채널 자동 올리기
 MIRROR_TASK = web.AppKey("mirror_task", asyncio.Task)
 PROBES = web.AppKey("probes", dict)  # (소스id, 채널, 메시지) -> 돌고 있는 ffprobe (같은 영상을 겹쳐 보지 않게)  # 소스 id -> telegram_src.TelegramSource (연결을 계속 유지)
@@ -2045,6 +2046,94 @@ async def tg_videos(request, tg):
 #   POST /api/mp4/tg/{sid}/{channel}/{msg}  {safari}             -> 위와 같음 (텔레그램 영상)
 #   GET  /api/mp4/job/{key}                                      -> 진행
 #   GET  /api/mp4/file/{key}.mp4                                 -> 다 만든 MP4 (Range)
+# ---------------------------------------------------------------------------
+# 클라우드 직접 재생 (Plex MP4 -> 구글 드라이브 임시 폴더 복사본을 브라우저가 바로)
+# ---------------------------------------------------------------------------
+async def cloud_play_info(request):
+    """GET /api/cloud-play -> {enabled} (Plex 재생 고르기 창에 '클라우드 직접 재생'을 넣을지)"""
+    s = cloudplay.load_settings()
+    return web.json_response({"success": True, "enabled": bool(s["enabled"] and s["temp_dir"])})
+
+
+async def cloud_play_prepare(request):
+    """POST /api/cloud-play/{sid} {id} -> 원본을 임시 폴더로 복사하고 {url: /api/cloud-play/go/<키>}"""
+    s = cloudplay.load_settings()
+    if not (s["enabled"] and s["temp_dir"]):
+        return _json_error(404, "클라우드 직접 재생이 꺼져 있습니다.")
+    body = await _json_body(request)
+    cfg = config_store.load()
+    src = config_store.get_source(cfg, request.match_info["sid"])
+    if not src or src.get("type") != "plex":
+        return _json_error(404, "Plex 소스를 찾을 수 없습니다.")
+    require_source(request, src["id"])
+    rid = str(body.get("id") or "")
+    if not rid.isdigit():
+        return _json_error(400, "Plex 항목 번호가 필요합니다.")
+    data = await _plex_json(request.app, cfg, src, f"/library/metadata/{rid}")
+    m = ((data.get("MediaContainer") or {}).get("Metadata") or [None])[0]
+    allowed = auth.allowed_libraries(request.get("user"), src["id"])
+    if not m or (allowed is not None and str(m.get("librarySectionID") or "") not in allowed):
+        return _json_error(404, "볼 수 없는 항목입니다.")
+    media = (m.get("Media") or [{}])[0]
+    part = (media.get("Part") or [{}])[0]
+    path = str(part.get("file") or "")
+    if not cloudplay.is_mp4(path, part.get("container") or media.get("container")):
+        return _json_error(400, "MP4 파일만 클라우드에서 바로 재생할 수 있습니다.")
+    remote = cloudplay.to_remote(path, s)
+    if not remote:
+        return _json_error(400, f"이 파일의 드라이브 위치를 모릅니다 ({os.path.dirname(path)}) - 설정 > 캐시 > 클라우드 직접 재생의 경로 대응에 적어 주세요.")
+    try:
+        key = await cloudplay.CLOUD.prepare(s, remote, part.get("size") or 0)
+        await cloudplay.CLOUD.url_for(s, key)   # 토큰을 미리 받아 둔다 (못 받으면 여기서 알림)
+    except cloudplay.CloudError as e:
+        return _json_error(502, str(e))
+    cloudplay.CLOUD.copies[key]["sid"] = src["id"]
+    return web.json_response({"success": True, "url": f"/api/cloud-play/go/{key}"})
+
+
+async def cloud_play_go(request):
+    """GET /api/cloud-play/go/{key} -> 302 구글 드라이브 (새 토큰). 재생기가 끊겨서 다시 열 때마다 새 토큰"""
+    key = request.match_info["key"]
+    c = cloudplay.CLOUD.copies.get(key)
+    if not c:
+        return _json_error(404, "복사본이 없습니다 (정리됐거나 서버가 다시 시작됨). 다시 재생해 주세요.")
+    require_source(request, c.get("sid") or "")
+    try:
+        url = await cloudplay.CLOUD.url_for(cloudplay.load_settings(), key)
+    except cloudplay.CloudError as e:
+        return _json_error(502, str(e))
+    raise web.HTTPFound(url, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+@admin_only
+async def admin_cloud_play_get(request):
+    return web.json_response({"success": True, "settings": cloudplay.load_settings(),
+                              "mounts": folder_watch.rclone_mounts(), "copies": len(cloudplay.CLOUD.copies)})
+
+
+@admin_only
+async def admin_cloud_play_put(request):
+    body = await _json_body(request)
+    cfg = config_store.load()
+    try:
+        cfg["cloud_play"] = cloudplay.clean_settings(body)
+    except ValueError as e:
+        return _json_error(400, str(e))
+    config_store.save(cfg)
+    return await admin_cloud_play_get(request)
+
+
+@admin_only
+async def admin_cloud_play_test(request):
+    body = await _json_body(request)
+    try:
+        s = cloudplay.clean_settings({**body, "enabled": False})
+    except ValueError as e:
+        return _json_error(400, str(e))
+    steps = await cloudplay.CLOUD.test(s, request.app[HTTP])
+    return web.json_response({"success": True, "steps": [{"step": a, "ok": b, "note": c} for a, b, c in steps]})
+
+
 # ---------------------------------------------------------------------------
 def _mp4_reply(job, size_gb=0.0):
     return web.json_response({"success": True, **job.public(), "size_gb": round(size_gb, 2)})
@@ -4586,6 +4675,7 @@ async def _on_startup(app):
     if n_part or n_tg:
         log.info("지난번에 남은 작업 파일 정리: 만들다 만 MP4 %d개, 자동 올리기 임시 폴더 %d개", n_part, n_tg)
     app[HLS_SWEEPER] = asyncio.ensure_future(_hls_sweeper(app))
+    app[CLOUD_TASK] = asyncio.ensure_future(cloudplay.CLOUD.loop())   # 30분마다 지난 클라우드 재생 복사본 정리
     app[MEMTRIM_TASK] = asyncio.ensure_future(memtrim.loop())   # 10분마다 쓰고 난 메모리를 OS에 (스왑 줄이기)
     app[UPDATE_TASK] = asyncio.ensure_future(app[UPDATES].loop(app[HTTP]))
     app[DISCORD_TASK] = asyncio.ensure_future(app[DISCORD].loop(app[HTTP]))
@@ -4626,7 +4716,7 @@ async def iptv_chat_url_send(request):
 
 async def _on_cleanup(app):
     await app[CHAT_FINDER].close()
-    for task in (app.get(HLS_SWEEPER), app.get(UPDATE_TASK), app.get(DISCORD_TASK), app.get(MIRROR_TASK), app.get(WARM_TASK), app.get(MEMTRIM_TASK)):
+    for task in (app.get(HLS_SWEEPER), app.get(UPDATE_TASK), app.get(DISCORD_TASK), app.get(MIRROR_TASK), app.get(WARM_TASK), app.get(MEMTRIM_TASK), app.get(CLOUD_TASK)):
         if task:
             task.cancel()
     for job in list(app[HLS_JOBS].values()):
@@ -4727,6 +4817,12 @@ def create_app(require_auth=True):
     app.router.add_route("*", "/mcp/{token}", mcp_endpoint)
     app.router.add_post("/api/admin/update/check", admin_update_check)
     app.router.add_get("/api/admin/cache", admin_cache_get)
+    app.router.add_get("/api/admin/cloud-play", admin_cloud_play_get)
+    app.router.add_put("/api/admin/cloud-play", admin_cloud_play_put)
+    app.router.add_post("/api/admin/cloud-play/test", admin_cloud_play_test)
+    app.router.add_get("/api/cloud-play", cloud_play_info)
+    app.router.add_post(r"/api/cloud-play/{sid}", cloud_play_prepare)
+    app.router.add_get(r"/api/cloud-play/go/{key:[0-9a-f]{20}}", cloud_play_go)
     app.router.add_get("/api/ticker", ticker_get)
     app.router.add_get("/api/admin/general", admin_general_get)
     app.router.add_get("/api/activity", activity_get)

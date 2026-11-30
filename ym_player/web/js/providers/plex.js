@@ -14,6 +14,15 @@ const PRODUCT = 'YMPlayer';
 // Plex 영상에 텔레그램 사본이 있을 때: 'ask' 매번 묻기 / 'telegram' / 'plex' (이 브라우저에 기억 - 사이드바 아래 [테마] 창)
 export const PLEX_TG_CHOICE_KEY = 'yp_plex_tg_choice';
 const LIB_ICONS = { movie: 'film', show: 'tv', artist: 'music' };
+// 클라우드 직접 재생(설정 > 캐시)이 켜져 있나 - 한 번 물어 기억 (서버 설정을 바꾸면 새로고침해야 반영)
+let cloudOn = null;
+const cloudEnabled = () => (cloudOn = cloudOn || api('/api/cloud-play').then((r) => !!r.enabled).catch(() => false));
+/** 브라우저가 그대로 열 수 있는 MP4인가 (클라우드 직접 재생 후보) */
+function cloudCandidate(m) {
+    const media = m && (m.Media || [])[0];
+    return !!media && ['movie', 'episode', 'clip'].includes(m.type) && ['mp4', 'm4v', 'mov'].includes((media.container || '').toLowerCase())
+        && canDirectPlay(media, false);
+}
 const PLAYABLE = new Set(['movie', 'episode', 'track', 'clip']);
 const CONTINUE_HUBS = new Set(['home.continue', 'home.ondeck']);
 // 랜덤 재생 때 라이브러리 종류별로 뽑는 항목 종류 (Plex type 번호: 1 영화, 4 에피소드, 10 곡)
@@ -445,19 +454,26 @@ export class PlexProvider {
         const vo = m.viewOffset || 0;
         const resumable = vo > 30000 && (!m.duration || vo < m.duration * 0.95);
         const startTime = startAt != null ? startAt : (!fromStart && resumable ? vo / 1000 : 0);
-        let url, kind, mp4 = null, mp4Job = null;
+        let url, kind, mp4 = null, mp4Job = null, cloud = false;
         // forceHls: 원본(또는 MP4)을 브라우저가 못 열어 다시 부를 때 - 처음부터 Plex 변환(HLS)으로
         const original = !burn && !otherAudio && q.id === 'original' && !forceHls;
+        // 클라우드 직접 재생을 골랐으면: 드라이브 임시 폴더의 복사본을 브라우저가 바로 (못 하면 아래 Plex 재생으로)
+        if (!plexOnly && route && route.via === 'cloud' && original && canDirectPlay(media, audioOnly)) {
+            const cu = await this._cloudUrl(id);
+            if (cu) { url = cu; kind = 'direct'; cloud = true; }
+        }
         // 브라우저가 그대로 못 여는 원본(MKV 안의 H.264 등)은 HLS 변환보다 서버가 MP4로 바꿔 둔 파일로
         // (다시 압축하지 않아 빠르고, 원본처럼 탐색돼 아이패드 Safari에서도 끊기지 않는다). 못 바꾸는 형식이면 예전처럼 HLS.
         // 이미 바꿔 둔 파일이 있으면 바로 그것으로, 아직이면 기다리지 않고 지금은 Plex(HLS)로 틀고 뒤에서 바꾸다가
         // 다 되면 보던 자리에서 MP4로 갈아탄다 (재생기 upgrade)
-        if (!(canDirectPlay(media, audioOnly) && original) && original && !audioOnly) {
+        if (!cloud && !(canDirectPlay(media, audioOnly) && original) && original && !audioOnly) {
             const j = await startMp4(`/api/mp4/plex/${encodeURIComponent(this.id)}`, { id });
             if (j && j.state === 'done') mp4 = j;
             else if (j) mp4Job = j;
         }
-        if (mp4) {
+        if (cloud) {
+            // (url·kind는 위에서)
+        } else if (mp4) {
             url = mp4.url;
             kind = 'direct';
         } else if (canDirectPlay(media, audioOnly) && original) {
@@ -526,7 +542,10 @@ export class PlexProvider {
             activeQuality: q.id,
             transcoding: kind === 'hls',
             // 원본·MP4를 브라우저가 못 열면(정보는 H.264/AAC인데 10비트·프로필 등으로 실제로는 못 여는 파일) 보던 자리에서 Plex 변환으로
-            fallback: kind === 'direct' && !audioOnly ? async (at) => this.getPlayback(id, { startAt: at, plexOnly: true, forceHls: true }) : null,
+            // (클라우드 직접 재생이 안 되면(토큰 거절·복사본 없음) 보던 자리에서 Plex로 - 원본이 되면 원본, 아니면 변환)
+            fallback: cloud ? async (at) => this.getPlayback(id, { startAt: at, plexOnly: true })
+                : kind === 'direct' && !audioOnly ? async (at) => this.getPlayback(id, { startAt: at, plexOnly: true, forceHls: true }) : null,
+            ...(cloud ? { engineNote: '구글 드라이브 · 원본 (이 서버를 거치지 않음)' } : {}),
             ...(mp4 ? { engineNote: `MP4로 바꿔 재생 (${{ remux: '포장만', audio: '음성 AAC', hevc: 'HEVC 그대로' }[mp4.mode] || '다시 압축 안 함'})` } : {}),
             ...(mp4Job ? {
                 altNote: 'MP4 준비 중 - 다 되면 바꿔 재생',
@@ -598,7 +617,9 @@ export class PlexProvider {
             return tg && tg.kind === 'telegram' ? { kind: 'telegram', pid: tg.id, id: `${x.channel}:${x.msg}`, hit: x,
                 label: tg.channelTitle ? tg.channelTitle(x.channel) : tg.name, sub: [tg.name, x.how].filter(Boolean).join(' · ') || x.title || '' } : null;
         }).filter(Boolean);
-        const places = [...tgPlaces, ...others];
+        const cloudPlaces = cloudCandidate(m) && await cloudEnabled()
+            ? [{ kind: 'cloud', pid: this.id, id: String(id), label: '구글 드라이브', sub: 'MP4 원본 · 집 서버·회선을 거치지 않음 (처음엔 복사하느라 몇 초)' }] : [];
+        const places = [...cloudPlaces, ...tgPlaces, ...others];
         if (!places.length) return id;
         const pref = storeGet(PLEX_TG_CHOICE_KEY, 'ask');
         const byKind = (k) => places.find((x) => x.kind === k) || null;
@@ -607,6 +628,7 @@ export class PlexProvider {
         // 텔레그램 사본이 두 곳 이상이면(채널·계정이 다름) '텔레그램으로'를 기억해 뒀어도 어느 곳에서 틀지 고르게 한다
         else if (pref === 'telegram' && tgPlaces.length && (tgPlaces.length === 1 || opts.auto)) place = tgPlaces[0];
         else if (pref === 'shyni' && byKind('shyni')) place = byKind('shyni');
+        else if (pref === 'cloud' && byKind('cloud')) place = byKind('cloud');
         if (!plex && !place && opts.auto) {   // 자동으로 이어지는 재생: 이번에 고른 쪽(없으면 텔레그램)으로, 그쪽에 없으면 Plex
             const k = this._lastVia || 'telegram';
             if (k === 'plex') plex = true; else place = byKind(k);
@@ -624,8 +646,19 @@ export class PlexProvider {
         }
         this._lastVia = plex ? 'plex' : place.kind;
         this._route.set(String(id), plex ? { via: 'plex', hit: null }
-            : place.kind === 'telegram' ? { via: 'telegram', hit: place.hit } : { via: 'other', place });
+            : place.kind === 'telegram' ? { via: 'telegram', hit: place.hit } : place.kind === 'cloud' ? { via: 'cloud' } : { via: 'other', place });
         return id;
+    }
+
+    /** 클라우드 직접 재생 준비 (서버가 드라이브 임시 폴더로 복사) -> 재생 주소, 못 하면 null (Plex로) */
+    async _cloudUrl(id) {
+        try {
+            const r = await api(`/api/cloud-play/${encodeURIComponent(this.id)}`, { method: 'POST', json: { id: String(id) } });
+            return r.url || null;
+        } catch (e) {
+            console.warn('[Plex] 클라우드 직접 재생 준비 실패, Plex로:', e.message);
+            return null;
+        }
     }
 
     /** Shyni에 같은 영화·회차가 있는지 (copies.js) -> [place] */

@@ -1,0 +1,293 @@
+"""클라우드 직접 재생: Plex의 MP4 영상을 구글 드라이브에서 브라우저가 바로 받게 한다 (이 서버·집 회선을 거치지 않음).
+
+1. Plex 파일 경로(예: /mnt/gds2/영화/x.mp4)를 rclone 원격 경로(gds2:영화/x.mp4)로 바꾼다
+   (설정의 경로 대응 > 이 서버의 rclone mount 목록).
+2. 원본을 설정의 임시 폴더(예: gds2:YMP_tmp)로 rclone copyto - 같은 드라이브(계정) 안이면 구글 서버 안에서 복사되어
+   크기와 상관없이 빠르고, 이 서버로 받지 않는다. 복사본마다 다운로드 한도가 따로라 원본의 한도도 아낀다.
+3. 브라우저는 /api/cloud-play/go/{키}를 연다 -> 여기서 재생용 계정의 접근 토큰(1시간)을 붙인 구글 주소로 넘긴다(302).
+   토큰이 만료되어 끊기면 재생기가 같은 주소를 다시 열어 새 토큰을 받는다.
+4. 보관 시간이 지난 복사본은 지운다 (휴지통에 넣지 않음 - 용량을 바로 돌려받게).
+
+재생용 계정(viewer_remote)을 따로 두면(임시 폴더만 공유받은 계정) 브라우저에 가는 토큰으로는 그 폴더만 볼 수 있다.
+비우면 임시 폴더 원격의 토큰을 쓴다 - 그 계정의 드라이브 전체에 1시간 동안 쓸 수 있는 토큰이므로 믿는 사람만 쓰는 서버에서만.
+"""
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import re
+import time
+from datetime import datetime, timezone
+from urllib.parse import quote
+
+from . import config_store, folder_watch
+
+log = logging.getLogger("ym_player.cloudplay")
+
+DEFAULTS = {"enabled": False, "temp_dir": "", "viewer_remote": "", "path_map": "", "keep_hours": 6}
+MP4_EXT = (".mp4", ".m4v", ".mov")
+DRIVE_FILE = "https://www.googleapis.com/drive/v3/files/"
+TOKEN_MARGIN = 300          # 만료 5분 전이면 새로 받는다
+SWEEP_EVERY = 1800          # 30분마다 지난 복사본 정리
+COPY_TIMEOUT = 900
+
+_REMOTE_RE = re.compile(r"^[\w.\- ]+:")
+
+
+class CloudError(Exception):
+    pass
+
+
+def _remote_name(path):
+    m = _REMOTE_RE.match(path or "")
+    return m.group(0) if m else ""
+
+
+def parse_path_map(text):
+    """"로컬 경로 = 원격:경로" 줄들 -> [(로컬, 원격)] (긴 로컬 경로 먼저). 잘못된 줄은 ValueError"""
+    out = []
+    for n, line in enumerate(str(text or "").splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            raise ValueError(f"경로 대응 {n}번째 줄: '로컬 경로 = 원격:경로' 모양으로 적어 주세요.")
+        local, remote = (x.strip() for x in line.split("=", 1))
+        if not local.startswith("/"):
+            raise ValueError(f"경로 대응 {n}번째 줄: 로컬 경로는 /로 시작해야 합니다 ({local}).")
+        if not _remote_name(remote):
+            raise ValueError(f"경로 대응 {n}번째 줄: 원격은 gds2: 처럼 '이름:'으로 시작해야 합니다 ({remote}).")
+        out.append((local.rstrip("/") or "/", remote.rstrip("/")))
+    return sorted(out, key=lambda x: -len(x[0]))
+
+
+def clean_settings(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    out = dict(DEFAULTS)
+    out["enabled"] = bool(raw.get("enabled"))
+    temp = str(raw.get("temp_dir") or "").strip().rstrip("/")
+    if temp:
+        name = _remote_name(temp)
+        if not name:
+            raise ValueError("임시 폴더는 rclone 원격 경로로 적어 주세요 (예: gds2:YMP_tmp).")
+        if not temp[len(name):].strip("/"):
+            raise ValueError("임시 폴더는 드라이브 맨 위가 아니라 그 안의 폴더여야 합니다 (예: gds2:YMP_tmp) - 지난 파일을 지우기 때문.")
+    out["temp_dir"] = temp
+    viewer = str(raw.get("viewer_remote") or "").strip()
+    if viewer:
+        if not _remote_name(viewer):
+            raise ValueError("재생용 계정은 rclone 원격 이름으로 적어 주세요 (예: ymp_viewer:).")
+        viewer = _remote_name(viewer)
+    out["viewer_remote"] = viewer
+    out["path_map"] = str(raw.get("path_map") or "").strip()
+    parse_path_map(out["path_map"])
+    try:
+        out["keep_hours"] = max(1, min(72, int(raw.get("keep_hours") or DEFAULTS["keep_hours"])))
+    except (TypeError, ValueError):
+        out["keep_hours"] = DEFAULTS["keep_hours"]
+    if out["enabled"] and not temp:
+        raise ValueError("클라우드 직접 재생을 켜려면 임시 폴더를 적어 주세요.")
+    return out
+
+
+def load_settings():
+    try:
+        return clean_settings(config_store.load().get("cloud_play"))
+    except ValueError:
+        return dict(DEFAULTS)
+
+
+def to_remote(local_path, settings, mounts=None):
+    """Plex가 본 파일 경로 -> rclone 원격 경로. 못 바꾸면 "" """
+    p = str(local_path or "")
+    if not p.startswith("/"):
+        return ""
+    pairs = parse_path_map(settings.get("path_map"))
+    if mounts is None:
+        mounts = folder_watch.rclone_mounts()
+    pairs += sorted(((m["path"].rstrip("/") or "/", m["remote"]) for m in mounts if _remote_name(m.get("remote"))),
+                    key=lambda x: -len(x[0]))
+    for local, remote in pairs:
+        if p == local or p.startswith(local.rstrip("/") + "/"):
+            rest = p[len(local):].lstrip("/")
+            base = remote if remote.endswith(":") else remote.rstrip("/") + "/"
+            return base + rest
+    return ""
+
+
+def is_mp4(path, container=""):
+    c = str(container or "").lower()
+    return c in ("mp4", "m4v", "mov") or (not c and os.path.splitext(str(path or ""))[1].lower() in MP4_EXT)
+
+
+def _parse_expiry(text):
+    """rclone 토큰의 expiry("2026-11-30T12:34:56.789+09:00") -> 유닉스 초 (모르면 0)"""
+    s = str(text or "").strip()
+    if not s:
+        return 0
+    s = re.sub(r"(\.\d{6})\d+", r"\1", s).replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return 0
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def drive_url(file_id, token):
+    return (f"{DRIVE_FILE}{quote(file_id, safe='')}?alt=media&supportsAllDrives=true"
+            f"&access_token={quote(token, safe='')}")
+
+
+class CloudPlay:
+    """복사본(키 -> {id, remote, at, size}) · 토큰 캐시 · 정리"""
+
+    def __init__(self, run=None):
+        self._run = run or folder_watch._run
+        self.copies = {}
+        self._token = {}          # 원격 이름 -> (토큰, 만료 시각)
+        self._locks = {}
+        self._token_lock = asyncio.Lock()
+        self._last_sweep = 0.0
+
+    # -- rclone --
+    async def _rclone(self, *args, timeout=120):
+        if not folder_watch.rclone_path():
+            raise CloudError("서버에서 rclone을 찾지 못했습니다 (PATH에 없음 - MP_RCLONE에 경로를 적을 수 있습니다).")
+        try:
+            code, out, err = await self._run(*folder_watch.rclone_cmd(*args), timeout=timeout)
+        except folder_watch.FolderError as e:
+            raise CloudError(str(e)) from e
+        if code != 0:
+            raise CloudError(f"rclone {args[0]} 실패: {(err or '').strip()[-300:]}")
+        return out
+
+    async def _remote_conf(self, name):
+        dump = json.loads((await self._rclone("config", "dump", timeout=30)).decode("utf-8", "replace") or "{}")
+        conf = dump.get(name.rstrip(":"))
+        if not isinstance(conf, dict):
+            raise CloudError(f"rclone 설정에 '{name}' 원격이 없습니다.")
+        return conf
+
+    async def token(self, name):
+        """name 원격(구글 드라이브)의 접근 토큰. 곧 만료면 rclone이 새로 받게 한 번 부르고 다시 읽는다"""
+        async with self._token_lock:
+            tok, exp = self._token.get(name, ("", 0))
+            if tok and exp - time.time() > TOKEN_MARGIN:
+                return tok
+            for refresh in (False, True):
+                if refresh:   # rclone은 요청할 때 만료된 토큰을 새로 받아 설정 파일에 저장한다
+                    await self._rclone("lsjson", "--max-depth", "1", "--dirs-only", "--no-modtime", name, timeout=60)
+                conf = await self._remote_conf(name)
+                if conf.get("type") != "drive":
+                    raise CloudError(f"'{name}'은(는) 구글 드라이브 원격이 아닙니다 (type={conf.get('type')}).")
+                try:
+                    t = json.loads(conf.get("token") or "{}")
+                except ValueError:
+                    t = {}
+                tok, exp = str(t.get("access_token") or ""), _parse_expiry(t.get("expiry"))
+                if tok and exp - time.time() > TOKEN_MARGIN:
+                    self._token[name] = (tok, exp)
+                    return tok
+            raise CloudError(f"'{name}' 원격의 접근 토큰을 읽지 못했습니다 (서비스 계정·암호화된 설정은 지원하지 않음).")
+
+    async def _stat_id(self, path):
+        rows = json.loads((await self._rclone("lsjson", "--stat", "--no-modtime", "--no-mimetype", path, timeout=60))
+                          .decode("utf-8", "replace") or "{}")
+        fid = (rows or {}).get("ID") if isinstance(rows, dict) else ""
+        if not fid:
+            raise CloudError(f"복사본의 드라이브 ID를 알 수 없습니다: {path}")
+        return fid
+
+    # -- 복사 --
+    @staticmethod
+    def key_of(remote_src, size):
+        return hashlib.sha1(f"{remote_src}|{size}".encode("utf-8")).hexdigest()[:20]
+
+    async def prepare(self, settings, remote_src, size=0):
+        """원본을 임시 폴더로 복사(이미 있으면 그대로) -> 키"""
+        key = self.key_of(remote_src, size)
+        keep = settings["keep_hours"] * 3600
+        lock = self._locks.setdefault(key, asyncio.Lock())
+        async with lock:
+            c = self.copies.get(key)
+            if c and time.time() - c["at"] < keep - 3600 and c["temp"] == settings["temp_dir"]:
+                return key
+            ext = os.path.splitext(remote_src)[1].lower() or ".mp4"
+            dst = f"{settings['temp_dir']}/{key}{ext}"
+            t0 = time.time()
+            await self._rclone("copyto", "--drive-server-side-across-configs", "--no-traverse", remote_src, dst,
+                               timeout=COPY_TIMEOUT)
+            fid = await self._stat_id(dst)
+            log.info("클라우드 재생 복사본 준비: %s (%.1f초)", os.path.basename(remote_src), time.time() - t0)
+            self.copies[key] = {"id": fid, "path": dst, "temp": settings["temp_dir"], "at": time.time(), "src": remote_src}
+        asyncio.ensure_future(self.sweep(settings))
+        return key
+
+    async def url_for(self, settings, key):
+        c = self.copies.get(key)
+        if not c:
+            raise CloudError("복사본이 없습니다 (정리됐거나 서버가 다시 시작됨). 다시 재생해 주세요.")
+        viewer = settings["viewer_remote"] or _remote_name(c["temp"])
+        return drive_url(c["id"], await self.token(viewer))
+
+    # -- 정리 --
+    async def sweep(self, settings, force=False):
+        if not settings.get("temp_dir") or (not force and time.time() - self._last_sweep < SWEEP_EVERY):
+            return
+        self._last_sweep = time.time()
+        keep = settings["keep_hours"]
+        try:
+            await self._rclone("delete", "--drive-use-trash=false", "--min-age", f"{keep}h", settings["temp_dir"], timeout=300)
+        except CloudError as e:
+            log.warning("클라우드 재생 임시 폴더 정리 실패: %s", e)
+        cut = time.time() - keep * 3600
+        for k in [k for k, c in self.copies.items() if c["at"] < cut]:
+            self.copies.pop(k, None)
+            self._locks.pop(k, None)
+
+    async def loop(self):
+        while True:
+            await asyncio.sleep(SWEEP_EVERY)
+            s = load_settings()
+            if s["enabled"]:
+                await self.sweep(s, force=True)
+
+    # -- 연결 시험 --
+    async def test(self, settings, http):
+        """임시 폴더 만들기 -> 그 폴더의 ID -> 재생용 계정의 토큰을 주소에 붙여 구글에 물어봄. [(단계, 성공, 내용)]"""
+        steps = []
+        if not settings.get("temp_dir"):
+            return [("설정", False, "임시 폴더가 비어 있습니다.")]
+        try:
+            await self._rclone("mkdir", settings["temp_dir"], timeout=60)
+            fid = await self._stat_id(settings["temp_dir"])
+            steps.append(("임시 폴더", True, f"{settings['temp_dir']} (ID {fid[:8]}…)"))
+        except CloudError as e:
+            return steps + [("임시 폴더", False, str(e))]
+        viewer = settings["viewer_remote"] or _remote_name(settings["temp_dir"])
+        try:
+            tok = await self.token(viewer)
+            steps.append(("재생용 계정 토큰", True, viewer + ("" if settings["viewer_remote"] else " (임시 폴더와 같은 계정 - 브라우저에 그 계정의 토큰이 감)")))
+        except CloudError as e:
+            return steps + [("재생용 계정 토큰", False, str(e))]
+        url = f"{DRIVE_FILE}{quote(fid, safe='')}?fields=id,name&supportsAllDrives=true&access_token={quote(tok, safe='')}"
+        try:
+            async with http.get(url, timeout=20) as r:
+                body = (await r.text())[:300]
+                if r.status == 200:
+                    steps.append(("브라우저 주소로 접근", True, "재생용 계정이 임시 폴더를 볼 수 있습니다."))
+                elif r.status == 404:
+                    steps.append(("브라우저 주소로 접근", False, f"재생용 계정({viewer})이 임시 폴더를 못 봅니다 - 드라이브에서 그 폴더를 이 계정에 공유(뷰어)해 주세요."))
+                elif r.status in (401, 403):
+                    steps.append(("브라우저 주소로 접근", False, f"구글이 주소에 붙인 토큰을 거절했습니다 (HTTP {r.status}): {body}"))
+                else:
+                    steps.append(("브라우저 주소로 접근", False, f"HTTP {r.status}: {body}"))
+        except Exception as e:  # noqa: BLE001
+            steps.append(("브라우저 주소로 접근", False, f"구글에 연결하지 못했습니다: {e}"))
+        return steps
+
+
+CLOUD = CloudPlay()
