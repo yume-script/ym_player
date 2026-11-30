@@ -945,3 +945,69 @@ def test_cross_source_pick_plex_shyni(page, server, upstream):
     st = wait_playing(page)
     assert "/api/shyni/sh/stream/1533" in st["src"]
     page.evaluate("window._pl.stop()")
+
+
+def test_cloud_direct_play(page, server, upstream):
+    """Plex MP4(H.264/AAC) + 클라우드 직접 재생 켬 -> 고르기 창에 [드라이브에서 바로 재생], 고르면 /api/cloud-play/go/로.
+    드라이브가 안 열리면 보던 자리에서 Plex로. 설정 > 캐시에 클라우드 직접 재생 칸"""
+    set_sources(page, server, [{"id": "px", "type": "plex", "name": "우리집 Plex", "url": "http://127.0.0.1:9", "token": "t", "enabled": True}])
+    wav = open(upstream.wav, "rb").read()
+    meta = {"MediaContainer": {"Metadata": [{"ratingKey": "700", "type": "movie", "title": "구름", "year": 2024, "duration": 6000,
+                                             "Media": [{"container": "mp4", "videoCodec": "h264", "audioCodec": "aac",
+                                                        "Part": [{"id": 7, "key": "/library/parts/7/1/file.mp4", "container": "mp4", "Stream": []}]}]}]}}
+    played, go_ok = [], [True]
+
+    def route(r):
+        u = r.request.url
+        if "/api/plex/px/library/metadata/700" in u:
+            return r.fulfill(json=meta)
+        if "/api/plex/px/library/parts/" in u:
+            played.append("plex")
+            return r.fulfill(body=wav, content_type="audio/wav")
+        if u.endswith("/api/cloud-play"):
+            return r.fulfill(json={"success": True, "enabled": True})
+        if "/api/cloud-play/go/" in u:
+            played.append("cloud")
+            return r.fulfill(body=wav, content_type="audio/wav") if go_ok[0] else r.fulfill(status=502, json={"success": False, "error": "x"})
+        if "/api/cloud-play/px" in u:
+            return r.fulfill(json={"success": True, "url": "/api/cloud-play/go/0123456789abcdef0123"})
+        if "/api/mp4/" in u:
+            return r.fulfill(json={"success": True, "mode": None})
+        if "/api/plex/px/" in u or "/api/plex-tg/" in u:
+            return r.fulfill(json={"success": True, "found": False, "MediaContainer": {}})
+        if "/api/copies/tg" in u:
+            return r.fulfill(json={"success": True, "enabled": True, "found": False})
+        return r.continue_()
+    page.route("**/api/**", route)
+    page.goto(server + "/#/home")
+    page.wait_for_timeout(1000)
+    js_modules(page)
+    page.evaluate("localStorage.removeItem('yp_plex_tg_choice')")
+    page.evaluate("void window._pl.playItem(window._reg.byId('px'), '700')")
+    page.wait_for_selector(".source-ask")
+    assert "구글 드라이브에도 있습니다" in page.inner_text(".source-ask")
+    page.click(".source-pick:has-text('드라이브에서 바로 재생')")
+    st = wait_playing(page)
+    assert "/api/cloud-play/go/0123456789abcdef0123" in st["src"] and st["engine"].startswith("구글 드라이브"), st
+    page.evaluate("window._pl.stop()")
+    # 드라이브가 안 열림 -> Plex 원본으로
+    go_ok[0] = False
+    page.evaluate("void window._pl.playItem(window._reg.byId('px'), '700')")
+    page.wait_for_selector(".source-ask")
+    page.click(".source-pick:has-text('드라이브에서 바로 재생')")
+    st = wait_playing(page)
+    assert "/api/plex/px/library/parts/7/" in st["src"], st
+    page.evaluate("window._pl.stop()")
+    page.unroute("**/api/**")
+    # 설정 > 캐시: 클라우드 직접 재생 칸 (저장하면 서버에 반영)
+    page.goto(server + "/#/settings?tab=cache")
+    page.wait_for_selector(".cloud-card h3:has-text('클라우드 직접 재생')")
+    card = page.locator(".cloud-card")
+    card.locator("input[placeholder^='예: gds2']").fill("gds2:YMP_tmp")
+    card.locator("label.check input").check()
+    card.locator("button:has-text('저장')").click()
+    page.wait_for_selector(".toast:has-text('클라우드 직접 재생 설정을 저장')")
+    s = page.evaluate("fetch('/api/admin/cloud-play').then(r => r.json())")["settings"]
+    assert s["enabled"] is True and s["temp_dir"] == "gds2:YMP_tmp"
+    page.screenshot(path="/tmp/cloud_settings.png", full_page=True)
+    page.evaluate("fetch('/api/admin/cloud-play', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({})})")

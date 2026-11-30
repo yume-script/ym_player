@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 210,
+        "version": "1.3.51",
+        "date": "2026-11-30",
+        "title": "Plex 클라우드 직접 재생: 구글 드라이브(rclone mount)의 MP4(H.264)는 고르기 창에서 [드라이브에서 바로 재생] - 원본을 드라이브 안의 임시 폴더로 복사하고 브라우저가 구글에서 바로 받음(이 서버·집 회선을 거치지 않음, 토큰은 매번 새로, 안 되면 보던 자리에서 Plex로). 설정 > 캐시에 임시 폴더·재생용 계정·보관 시간·경로 대응, 연결 시험"
+    },
+    {
         "pr": 209,
         "version": "1.3.50",
         "date": "2026-11-30",

@@ -84,7 +84,8 @@ export async function findCopies(info, kinds, self) {
     return [...(want.has('telegram') && tg.place ? [tg.place] : []), ...found];
 }
 
-const KIND = { telegram: ['paper-plane', '텔레그램', '텔레그램으로 재생'], plex: ['server', 'Plex', 'Plex로 재생'], shyni: ['star', 'Shyni', 'Shyni로 재생'] };
+const KIND = { telegram: ['paper-plane', '텔레그램', '텔레그램으로 재생'], plex: ['server', 'Plex', 'Plex로 재생'], shyni: ['star', 'Shyni', 'Shyni로 재생'],
+    cloud: ['cloud', '구글 드라이브', '드라이브에서 바로 재생'] };
 
 /** 재생할 곳 고르기 창 -> 고른 place, 이 소스로 틀면 {kind: 'self'}, 취소하면 null.
  *  here: {kind, name, note} (지금 소스 - 맨 아래 단추), extra: 창 아래에 붙일 것(예: 다음부터 묻지 않기) */

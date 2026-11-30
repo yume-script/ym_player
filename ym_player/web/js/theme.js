@@ -121,7 +121,7 @@ export function openThemeDialog() {
         on: { change: () => { storeSet(TICKER_OFF_KEY, !tickerChk.checked); refreshTicker(); } } });
     // Plex 영상에 텔레그램 사본이 있을 때 어디서 틀지 (providers/plex.js PLEX_TG_CHOICE_KEY, 이 브라우저)
     const choiceSel = h('select', { class: 'select', on: { change: () => storeSet('yp_plex_tg_choice', choiceSel.value) } },
-        [['ask', '매번 묻기'], ['telegram', '텔레그램으로 재생'], ['plex', 'Plex로 재생']].map(([v, label]) =>
+        [['ask', '매번 묻기'], ['telegram', '텔레그램으로 재생'], ['shyni', 'Shyni로 재생'], ['cloud', '구글 드라이브에서 바로 (MP4)'], ['plex', 'Plex로 재생']].map(([v, label]) =>
             h('option', { value: v, text: label, selected: storeGet('yp_plex_tg_choice', 'ask') === v })));
     const saverSel = h('select', { class: 'select', on: { change: () => storeSet(DATA_SAVER_KEY, saverSel.value) } },
         [['auto', '자동 (휴대폰 회선·데이터 절약 모드일 때)'], ['on', '항상 켜기'], ['off', '끄기']].map(([v, label]) =>

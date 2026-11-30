@@ -1,0 +1,219 @@
+"""클라우드 직접 재생: 설정 검사, 경로 대응, rclone 복사·토큰·정리, /api/cloud-play (가짜 rclone·Plex)."""
+import asyncio
+import json
+import time
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from ym_player import auth, cloudplay, config_store, folder_watch
+
+pytest.importorskip("aiohttp")
+
+
+def test_clean_settings():
+    s = cloudplay.clean_settings({"enabled": True, "temp_dir": "gds2:YMP_tmp/", "viewer_remote": "viewer:x",
+                                  "path_map": "/mnt/gds2 = gds2:\n# 메모\n/data/movies=gds2:Movies/", "keep_hours": "200"})
+    assert s["temp_dir"] == "gds2:YMP_tmp" and s["viewer_remote"] == "viewer:" and s["keep_hours"] == 72
+    for bad in ({"temp_dir": "gds2:"}, {"temp_dir": "gds2:/"}, {"temp_dir": "/mnt/tmp"}, {"enabled": True},
+                {"temp_dir": "g:t", "viewer_remote": "nope"}, {"temp_dir": "g:t", "path_map": "mnt = g:"},
+                {"temp_dir": "g:t", "path_map": "/mnt/x gds2:"}, {"temp_dir": "g:t", "path_map": "/mnt/x = nocolon"}):
+        with pytest.raises(ValueError):
+            cloudplay.clean_settings(bad)
+    assert cloudplay.clean_settings({})["enabled"] is False
+
+
+def test_to_remote_and_mp4():
+    s = cloudplay.clean_settings({"temp_dir": "g:t", "path_map": "/data/movies = gds2:Movies\n/data = other:"})
+    mounts = [{"remote": "gds2:", "path": "/mnt/gds2"}, {"remote": "notremote", "path": "/mnt/x"}]
+    assert cloudplay.to_remote("/data/movies/a b.mp4", s, mounts) == "gds2:Movies/a b.mp4"     # 긴 경로 먼저
+    assert cloudplay.to_remote("/data/tv/x.mp4", s, mounts) == "other:tv/x.mp4"
+    assert cloudplay.to_remote("/mnt/gds2/영화/x.mp4", s, mounts) == "gds2:영화/x.mp4"             # rclone mount 목록
+    assert cloudplay.to_remote("/mnt/gds22/x.mp4", s, mounts) == ""                               # 접두어만 같은 다른 폴더
+    assert cloudplay.to_remote("relative.mp4", s, mounts) == ""
+    assert cloudplay.is_mp4("/a/b.MP4") and cloudplay.is_mp4("/a/b.mkv", "mp4") and not cloudplay.is_mp4("/a/b.mkv")
+    assert not cloudplay.is_mp4("/a/b.mp4", "mkv")
+
+
+def _iso(sec_from_now):
+    """rclone이 쓰는 모양: 나노초 9자리 + 시간대 (예: 2026-11-30T12:34:56.123456789+09:00)"""
+    d = datetime.now().astimezone() + timedelta(seconds=sec_from_now)
+    return d.strftime("%Y-%m-%dT%H:%M:%S.%f") + "789" + d.strftime("%z")[:3] + ":" + d.strftime("%z")[3:]
+
+
+def test_parse_expiry():
+    t = time.time() + 3600
+    assert abs(cloudplay._parse_expiry(_iso(3600)) - t) < 5          # 나노초 자리(rclone)도
+    assert abs(cloudplay._parse_expiry("2030-01-01T00:00:00Z") - datetime(2030, 1, 1, tzinfo=timezone.utc).timestamp()) < 1
+    assert cloudplay._parse_expiry("") == 0 and cloudplay._parse_expiry("garbage") == 0
+
+
+class FakeRclone:
+    """rclone 명령을 기록하고 정해 둔 답을 준다"""
+
+    def __init__(self):
+        self.calls = []
+        self.expiry = [time.time() - 10, time.time() + 3600]   # 처음 읽으면 만료, 새로 받은 뒤엔 1시간
+        self.tokens = ["OLD", "NEW"]
+        self.refreshed = False
+
+    async def __call__(self, *args, timeout=0):
+        args = [a for a in args if a not in ("--config",)]
+        i = next(i for i, a in enumerate(args) if a in ("copyto", "lsjson", "config", "delete", "mkdir"))
+        cmd = args[i:]
+        self.calls.append(cmd)
+        if cmd[0] == "config":
+            n = 1 if self.refreshed else 0
+            tok = json.dumps({"access_token": self.tokens[n], "expiry": datetime.fromtimestamp(self.expiry[n]).astimezone().isoformat()})
+            return 0, json.dumps({"gds2": {"type": "drive", "token": tok}, "viewer": {"type": "drive", "token": tok},
+                                  "crypt": {"type": "crypt"}}).encode(), ""
+        if cmd[0] == "lsjson" and "--stat" in cmd:
+            return 0, json.dumps({"ID": "FILEID_" + cmd[-1].rsplit("/", 1)[-1][:6], "Name": "x"}).encode(), ""
+        if cmd[0] == "lsjson":
+            self.refreshed = True
+            return 0, b"[]", ""
+        if cmd[0] == "copyto" and "fail" in cmd[-2]:
+            return 1, b"", "copy failed: quota"
+        return 0, b"", ""
+
+
+def test_prepare_token_sweep(monkeypatch):
+    monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
+    monkeypatch.setattr(folder_watch, "rclone_config", lambda: "")
+    fake = FakeRclone()
+    cp = cloudplay.CloudPlay(run=fake)
+    s = cloudplay.clean_settings({"enabled": True, "temp_dir": "gds2:YMP_tmp", "keep_hours": 6})
+
+    async def main():
+        key = await cp.prepare(s, "gds2:영화/x.mp4", 123)
+        assert key == cp.key_of("gds2:영화/x.mp4", 123) and len(key) == 20
+        copy = [c for c in fake.calls if c[0] == "copyto"][0]
+        assert copy[-2:] == ["gds2:영화/x.mp4", f"gds2:YMP_tmp/{key}.mp4"] and "--drive-server-side-across-configs" in copy
+        n = len(fake.calls)
+        assert await cp.prepare(s, "gds2:영화/x.mp4", 123) == key and not any(c[0] == "copyto" for c in fake.calls[n:])   # 이미 있음
+        url = await cp.url_for(s, key)
+        assert url.startswith(cloudplay.DRIVE_FILE + "FILEID_") and "alt=media" in url and url.endswith("access_token=NEW")
+        assert fake.refreshed                                             # 만료된 토큰 -> rclone이 새로 받게
+        calls = len(fake.calls)
+        await cp.url_for(s, key)
+        assert len(fake.calls) == calls                                   # 새 토큰은 기억
+        with pytest.raises(cloudplay.CloudError, match="quota"):
+            await cp.prepare(s, "gds2:fail.mp4", 1)
+        with pytest.raises(cloudplay.CloudError, match="복사본이 없습니다"):
+            await cp.url_for(s, "0" * 20)
+        with pytest.raises(cloudplay.CloudError, match="구글 드라이브 원격이 아닙니다"):
+            await cp.token("crypt:")
+        cp.copies[key]["at"] -= 7 * 3600                                  # 보관 시간 지남
+        await cp.sweep(s, force=True)
+        delete = [c for c in fake.calls if c[0] == "delete"][-1]
+        assert delete[-1] == "gds2:YMP_tmp" and "6h" in delete and "--drive-use-trash=false" in delete
+        assert key not in cp.copies
+        s2 = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp", "viewer_remote": "viewer:"})
+        k2 = await cp.prepare(s2, "gds2:a.mp4", 1)
+        assert "access_token=NEW" in await cp.url_for(s2, k2)
+        assert "viewer:" in cp._token
+    asyncio.run(main())
+
+
+@pytest.fixture
+def data(monkeypatch, tmp_path):
+    monkeypatch.setattr(config_store, "CONFIG_FILE", str(tmp_path / "config.json"))
+    monkeypatch.setattr(config_store, "DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("MP_USER", raising=False)
+    monkeypatch.delenv("MP_PASSWORD", raising=False)
+    monkeypatch.setenv("MP_UPDATE_CHECK", "0")
+    auth._fails.clear()
+    auth.create_user("boss", "secret1", "admin")
+    auth.create_user("kid", "secret2", "user")
+    return tmp_path
+
+
+def test_cloud_play_api(data, monkeypatch):
+    from aiohttp import CookieJar
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from ym_player import server
+    monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
+    monkeypatch.setattr(folder_watch, "rclone_config", lambda: "")
+    monkeypatch.setattr(folder_watch, "rclone_mounts", lambda: [{"remote": "gds2:", "path": "/mnt/gds2"}])
+    fake = FakeRclone()
+    monkeypatch.setattr(cloudplay, "CLOUD", cloudplay.CloudPlay(run=fake))
+    cfg = config_store.load()
+    cfg["sources"] = [{"id": "px", "type": "plex", "name": "P", "url": "http://plex", "token": "T"}]
+    config_store.save(cfg)
+    files = {"1": ("/mnt/gds2/영화/a.mp4", "mp4"), "2": ("/mnt/gds2/영화/b.mkv", "mkv"), "3": ("/elsewhere/c.mp4", "mp4")}
+
+    async def fake_plex_json(app, cfg, src, path, params=None):
+        rid = path.rsplit("/", 1)[-1]
+        f, c = files[rid]
+        return {"MediaContainer": {"Metadata": [{"librarySectionID": "1", "Media": [{"container": c, "Part": [{"file": f, "size": 10, "container": c}]}]}]}}
+    monkeypatch.setattr(server, "_plex_json", fake_plex_json)
+
+    async def main():
+        c = TestClient(TestServer(server.create_app(require_auth=True)), cookie_jar=CookieJar(unsafe=True))
+        await c.start_server()
+        try:
+            assert (await c.get("/api/cloud-play")).status == 401
+            await c.post("/api/auth/login", json={"username": "kid", "password": "secret2"})
+            assert (await (await c.get("/api/cloud-play")).json())["enabled"] is False
+            assert (await c.post("/api/cloud-play/px", json={"id": "1"})).status == 404      # 꺼져 있음
+            assert (await c.get("/api/admin/cloud-play")).status == 403                      # 설정은 관리자만
+            await c.post("/api/auth/logout")
+            await c.post("/api/auth/login", json={"username": "boss", "password": "secret1"})
+            r = await c.put("/api/admin/cloud-play", json={"enabled": True, "temp_dir": "gds2:"})
+            assert r.status == 400
+            r = await c.put("/api/admin/cloud-play", json={"enabled": True, "temp_dir": "gds2:YMP_tmp", "keep_hours": 4})
+            d = await r.json()
+            assert d["settings"]["temp_dir"] == "gds2:YMP_tmp" and d["mounts"][0]["remote"] == "gds2:"
+            assert (await (await c.get("/api/cloud-play")).json())["enabled"] is True
+            r = await c.post("/api/cloud-play/px", json={"id": "1"})
+            d = await r.json()
+            assert r.status == 200 and d["url"].startswith("/api/cloud-play/go/")
+            r = await c.get(d["url"], allow_redirects=False)
+            assert r.status == 302 and r.headers["Location"].startswith(cloudplay.DRIVE_FILE) and "access_token=NEW" in r.headers["Location"]
+            assert r.headers["Cache-Control"] == "no-store"
+            assert (await c.post("/api/cloud-play/px", json={"id": "2"})).status == 400       # MP4가 아님
+            r = await c.post("/api/cloud-play/px", json={"id": "3"})
+            assert r.status == 400 and "경로 대응" in (await r.json())["error"]
+            assert (await c.get("/api/cloud-play/go/" + "0" * 20)).status == 404
+            assert (await c.post("/api/cloud-play/nope", json={"id": "1"})).status == 404
+        finally:
+            await c.close()
+    asyncio.run(main())
+
+
+def test_connection_test_reports(monkeypatch):
+    monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
+    monkeypatch.setattr(folder_watch, "rclone_config", lambda: "")
+    cp = cloudplay.CloudPlay(run=FakeRclone())
+
+    class Resp:
+        def __init__(self, status):
+            self.status = status
+        async def text(self):
+            return "body"
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *a):
+            return False
+
+    class Http:
+        def __init__(self, status):
+            self.status, self.urls = status, []
+        def get(self, url, timeout=0):
+            self.urls.append(url)
+            return Resp(self.status)
+
+    async def main():
+        s = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp"})
+        http = Http(200)
+        steps = await cp.test(s, http)
+        assert [x[1] for x in steps] == [True, True, True] and "access_token=" in http.urls[0]
+        assert "같은 계정" in steps[1][2]
+        cp._token.clear()
+        steps = await cp.test(cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp", "viewer_remote": "viewer:"}), Http(404))
+        assert steps[-1][1] is False and "공유" in steps[-1][2]
+        steps = await cp.test(s, Http(401))
+        assert steps[-1][1] is False and "거절" in steps[-1][2]
+        assert (await cp.test(cloudplay.clean_settings({}), Http(200)))[0][1] is False
+    asyncio.run(main())
