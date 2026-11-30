@@ -88,8 +88,42 @@ def rclone_cmd(*args):
     return [rclone_path(), *(["--config", cfg] if cfg else []), *args]
 
 
-def rclone_mounts(mounts_file="/proc/mounts"):
-    """이 컴퓨터에 rclone mount로 붙인 드라이브 [{"remote": "gdrive:", "path": "/mnt/gdrive"}]"""
+def _unq_mount(v):
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), v)   # /proc/mounts의 \040(빈칸) 등
+
+
+def _rclone_mountinfo(path):
+    """/proc/self/mountinfo로 rclone mount 찾기 - 컨테이너(LXC·도커)에 호스트 마운트의 하위 폴더만 연결(bind)했으면
+    /proc/mounts에는 원격 이름만 보이고 어느 폴더인지가 빠진다. mountinfo의 4번째 칸(그 마운트에서 보이는 뿌리)을 원격 뒤에 붙인다.
+    예: 호스트 gds2: -> /mnt/gds2, 컨테이너에 /mnt/gds2/GDRIVE만 연결 -> {"remote": "gds2:GDRIVE", "path": <컨테이너 쪽 경로>}"""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    out = []
+    for line in lines:
+        left, sep, right = line.partition(" - ")
+        a, b = left.split(), right.split()
+        if not sep or len(a) < 5 or len(b) < 2 or "rclone" not in b[0]:
+            continue
+        root, point, source = _unq_mount(a[3]), _unq_mount(a[4]), _unq_mount(b[1])
+        sub = root.strip("/")
+        if sub:
+            source = source + ("" if source.endswith((":", "/")) else "/") + sub
+        out.append({"remote": source, "path": point})
+    return out
+
+
+def rclone_mounts(mounts_file="/proc/mounts", mountinfo_file=None):
+    """이 컴퓨터에 rclone mount로 붙인 드라이브 [{"remote": "gdrive:", "path": "/mnt/gdrive"}].
+    기본(/proc/mounts)이면 먼저 /proc/self/mountinfo를 본다 (하위 폴더만 연결한 마운트도 정확히)"""
+    if mountinfo_file is None and mounts_file == "/proc/mounts":
+        mountinfo_file = "/proc/self/mountinfo"
+    if mountinfo_file:
+        info = _rclone_mountinfo(mountinfo_file)
+        if info is not None:
+            return info
     out = []
     try:
         with open(mounts_file, encoding="utf-8", errors="replace") as f:
@@ -99,8 +133,7 @@ def rclone_mounts(mounts_file="/proc/mounts"):
     for line in lines:
         parts = line.split()
         if len(parts) >= 3 and "rclone" in parts[2]:
-            unq = lambda v: re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), v)   # /proc/mounts의 \040(빈칸) 등
-            out.append({"remote": unq(parts[0]), "path": unq(parts[1])})
+            out.append({"remote": _unq_mount(parts[0]), "path": _unq_mount(parts[1])})
     return out
 
 

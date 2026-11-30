@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 213,
+        "version": "1.3.54",
+        "date": "2026-11-30",
+        "title": "rclone mount 찾기: 컨테이너(LXC·도커)에 호스트 마운트의 하위 폴더만 연결했을 때 그 폴더를 원격 경로에 붙임(/proc/self/mountinfo) - 클라우드 직접 재생이 gds2:GDRIVE/… 대신 gds2:…로 찾아 'directory not found'가 나던 문제"
+    },
+    {
         "pr": 212,
         "version": "1.3.53",
         "date": "2026-11-30",

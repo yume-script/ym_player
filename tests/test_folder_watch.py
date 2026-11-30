@@ -480,3 +480,22 @@ def test_local_path_survives_winfsp_realpath_error(monkeypatch, tmp_path):
         except fw.FolderError:
             continue
         raise AssertionError(bad)
+
+
+def test_rclone_mountinfo_bind_subfolder(tmp_path):
+    """컨테이너에 호스트 마운트의 하위 폴더(GDRIVE)만 연결했으면 mountinfo의 뿌리를 원격 뒤에 붙인다 (/proc/mounts에는 안 보임)"""
+    info = tmp_path / "mountinfo"
+    info.write_text(
+        "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n"
+        "912 880 0:123 /GDRIVE /mnt/gds2/GDRIVE rw,nosuid,nodev,relatime shared:500 - fuse.rclone gds2{YRXYK}: rw,user_id=0,allow_other\n"
+        "913 880 0:124 / /mnt/my\\040drive rw shared:501 master:7 - fuse.rclone 내드라이브:영화 rw\n"
+        "914 880 0:125 /a\\040b /mnt/x rw - fuse.rclone gdrive: rw\n")
+    assert folder_watch.rclone_mounts(mountinfo_file=str(info)) == [
+        {"remote": "gds2{YRXYK}:GDRIVE", "path": "/mnt/gds2/GDRIVE"},
+        {"remote": "내드라이브:영화", "path": "/mnt/my drive"},
+        {"remote": "gdrive:a b", "path": "/mnt/x"}]
+    from ym_player import cloudplay
+    mounts = folder_watch.rclone_mounts(mountinfo_file=str(info))
+    assert cloudplay.to_remote("/mnt/gds2/GDRIVE/VIDEO/방송중/a (1).mp4", cloudplay.clean_settings({}), mounts) \
+        == "gds2:GDRIVE/VIDEO/방송중/a (1).mp4"
+    assert folder_watch.rclone_mounts(mountinfo_file=str(tmp_path / "없음"), mounts_file=str(tmp_path / "없음2")) == []
