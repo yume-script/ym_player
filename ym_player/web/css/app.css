@@ -787,6 +787,8 @@ body[data-cue-size="l"] .player video::cue { font-size: 2.2rem; }
 .input-sm { padding: 0.2rem 0.45rem; font-size: 0.8rem; min-height: 0; }
 .tg-ch-name { width: 11rem; max-width: 40vw; }
 .tg-ch-name:disabled { opacity: 0.45; }
+.tg-ch-hide { white-space: nowrap; font-size: 0.85rem; }
+.tg-ch-hide:has(input:disabled) { opacity: 0.45; }
 .muted.error { color: var(--danger); }
 
 /* 텔레그램 채널: 16:9 카드 격자 */
