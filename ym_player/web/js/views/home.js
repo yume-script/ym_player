@@ -49,6 +49,7 @@ export async function renderHome(main, _params, _query, ctx) {
     const hiddenNow = hiddenSet();
     const showCont = !hiddenNow.has(ROW_CONTINUE), showRecent = !hiddenNow.has(ROW_RECENT);
     const showPlexRecent = !hiddenNow.has(ROW_RECENT_PLEX), showTgRecent = !hiddenNow.has(ROW_RECENT_TG);
+    const showShyniRecent = !hiddenNow.has(ROW_RECENT_SHYNI);
     const addContinue = (items) => {
         if (!showCont) return;   // [홈에 보일 소스]에서 끈 줄 (배너에도 안 씀)
         const seen = new Set(contItems.map((it) => `${it.pid}/${it.id}`));
@@ -64,10 +65,11 @@ export async function renderHome(main, _params, _query, ctx) {
     page.appendChild(recentSlot);
     const recentItems = [];
     const addedAt = (it) => it.added || (it.raw && (it.raw.addedAt ? it.raw.addedAt * 1000 : Date.parse(it.raw.date || '') || 0)) || 0;
-    // 같은 것을 소스 종류별로도: "Plex 최근 추가" / "텔레그램 새 영상" (합친 줄은 그대로 두고 그 아래에 따로)
-    const plexSlot = h('div', { class: 'home-slot' }), tgSlot = h('div', { class: 'home-slot' });
-    page.append(plexSlot, tgSlot);
+    // 같은 것을 소스 종류별로도: "Plex 최근 추가" / "Shyni 최근 추가" / "텔레그램 새 영상" (합친 줄은 그대로 두고 그 아래에 따로)
+    const plexSlot = h('div', { class: 'home-slot' }), shyniSlot = h('div', { class: 'home-slot' }), tgSlot = h('div', { class: 'home-slot' });
+    page.append(plexSlot, shyniSlot, tgSlot);
     const byKind = { plex: { slot: plexSlot, items: [], title: 'Plex 최근 추가', on: showPlexRecent },
+                     shyni: { slot: shyniSlot, items: [], title: 'Shyni 최근 추가', on: showShyniRecent },
                      telegram: { slot: tgSlot, items: [], title: '텔레그램 새 영상', on: showTgRecent } };
     const mergeInto = (list, items) => {
         const seen = new Set(list.map((it) => `${it.pid}/${it.id}`));
@@ -95,7 +97,7 @@ export async function renderHome(main, _params, _query, ctx) {
         page.appendChild(slot);
         return { p, slot };
     });
-    const hiddenCount = providers.length - shown.length + [showCont, showRecent, showPlexRecent, showTgRecent].filter((x) => !x).length;
+    const hiddenCount = providers.length - shown.length + [showCont, showRecent, showPlexRecent, showShyniRecent, showTgRecent].filter((x) => !x).length;
     page.appendChild(h('div', { class: 'home-foot' },
         h('button', { class: 'btn btn-sm', on: { click: () => homeSourcesDialog(() => window.dispatchEvent(new HashChangeEvent('hashchange'))) } },
             icon('eye'), hiddenCount ? ` 홈에 보일 소스 (${hiddenCount}개 숨김)` : ' 홈에 보일 소스')));
@@ -150,9 +152,10 @@ const HOME_CACHE = new Map();       // 소스 id -> { hubs, at } (이 탭에서 
 function hiddenSet() { return new Set((registry.prefs && registry.prefs.home_hidden) || []); }
 
 // 소스가 아닌 홈의 줄 (home_hidden에 소스 id와 같이 적는다 - "@"로 시작해 소스 id와 겹치지 않음)
-const ROW_CONTINUE = '@continue', ROW_RECENT = '@recent', ROW_RECENT_PLEX = '@recent-plex', ROW_RECENT_TG = '@recent-tg';
+const ROW_CONTINUE = '@continue', ROW_RECENT = '@recent', ROW_RECENT_PLEX = '@recent-plex', ROW_RECENT_TG = '@recent-tg', ROW_RECENT_SHYNI = '@recent-shyni';
 const HOME_ROWS = [[ROW_CONTINUE, '이어보기 (모든 소스를 합친 줄)'], [ROW_RECENT, '새로 올라온 것 (Plex·Shyni 최근 추가 + 텔레그램 새 영상)'],
-    [ROW_RECENT_PLEX, 'Plex 최근 추가 (Plex 소스들을 합친 줄)'], [ROW_RECENT_TG, '텔레그램 새 영상 (텔레그램 소스들을 합친 줄)']];
+    [ROW_RECENT_PLEX, 'Plex 최근 추가 (Plex 소스들을 합친 줄)'], [ROW_RECENT_SHYNI, 'Shyni 최근 추가 (Shyni 소스들의 최근 추가 섹션을 합친 줄)'],
+    [ROW_RECENT_TG, '텔레그램 새 영상 (텔레그램 소스들을 합친 줄)']];
 
 /** 홈에 보일 소스 고르기 (사람마다 서버에 저장 - 다른 기기에서도 같게). 숨겨도 사이드바·검색에서는 그대로 */
 function homeSourcesDialog(onSaved) {

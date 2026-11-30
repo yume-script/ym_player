@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 208,
+        "version": "1.3.49",
+        "date": "2026-11-30",
+        "title": "홈에 \"Shyni 최근 추가\" 줄: Shyni 소스들의 최근 추가 섹션(영화·TV·음악)을 올라온 날짜순으로 합친 한 줄 (Plex 최근 추가와 텔레그램 새 영상 사이, [홈에 보일 소스]에서 끌 수 있음)"
+    },
+    {
         "pr": 207,
         "version": "1.3.48",
         "date": "2026-11-30",

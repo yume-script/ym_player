@@ -838,6 +838,8 @@ def test_shyni_source(page, server):
     assert "푸른길" in tv                                                                  # 회차는 작품 카드로 (Shyni 홈처럼)
     merged = page.locator(".home-slot:has(.row-head h3:text-is('새로 올라온 것'))").inner_text()
     assert "푸른길" in merged or "3화" in merged                                         # Shyni 최근 추가는 합친 줄에도
+    own = page.locator(".home-slot:has(.row-head h3:text-is('Shyni 최근 추가'))").inner_text()
+    assert ("푸른길" in own or "3화" in own) and "28년 후" in own                         # Shyni 최근 추가 섹션을 합친 줄도 따로
     # 라이브러리: 영화·TV만 (책은 아직), Shyni의 순서대로
     page.goto(server + "/#/library/sh/1")
     page.wait_for_selector(".lib-chip:has-text('영화 최신')", timeout=20000)
