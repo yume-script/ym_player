@@ -163,6 +163,12 @@ def is_mp4(path, container=""):
     return c in ("mp4", "m4v", "mov") or (not c and os.path.splitext(str(path or ""))[1].lower() in MP4_EXT)
 
 
+def cloud_ok(path, container="", video_codec=""):
+    """클라우드 직접 재생 대상: MP4, 또는 H.264 영상의 MKV (크롬 계열 브라우저만 고르기 창에 내놓음 - 브라우저가 판단)"""
+    c = str(container or "").lower() or os.path.splitext(str(path or ""))[1].lower().lstrip(".")
+    return is_mp4(path, container) or (c == "mkv" and str(video_codec or "").lower() == "h264")
+
+
 def _parse_expiry(text):
     """rclone 토큰의 expiry("2026-11-30T12:34:56.789+09:00") -> 유닉스 초 (모르면 0)"""
     s = str(text or "").strip()

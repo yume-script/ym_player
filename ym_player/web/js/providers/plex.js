@@ -6,7 +6,7 @@
 //              playable, viewOffset, duration, children[], childrenTitle, childrenStyle, parent }
 //   playback = { url, kind, live, startTime, title, subtitle, poster, audioOnly,
 //                onProgress(state, sec), onStop(sec), getNext() }
-import { api, h, fmtDuration, uuid, storeGet, storeSet, IS_SAFARI, dataSaver, startMp4, waitMp4 } from '../util.js';
+import { api, h, fmtDuration, uuid, storeGet, storeSet, IS_SAFARI, IS_IOS, dataSaver, startMp4, waitMp4 } from '../util.js';
 import { registry } from './index.js';
 import { findCopies, askPlace, playElsewhere } from '../copies.js';
 
@@ -17,11 +17,19 @@ const LIB_ICONS = { movie: 'film', show: 'tv', artist: 'music' };
 // 클라우드 직접 재생(설정 > 캐시)이 켜져 있나 - 한 번 물어 기억 (서버 설정을 바꾸면 새로고침해야 반영)
 let cloudOn = null;
 const cloudEnabled = () => (cloudOn = cloudOn || api('/api/cloud-play').then((r) => !!r.enabled).catch(() => false));
-/** 브라우저가 그대로 열 수 있는 MP4인가 (클라우드 직접 재생 후보) */
+// 크롬 계열(크롬·엣지·삼성 인터넷 등, 아이폰·아이패드 제외 - 거기선 모두 Safari 엔진)은 H.264 영상의 MKV도 그대로 연다
+const IS_CHROMIUM = typeof navigator !== 'undefined' && !IS_SAFARI && !IS_IOS && /Chrome\/|Chromium\//.test(navigator.userAgent);
+/** 클라우드 직접 재생으로 브라우저가 그대로 열 수 있나: MP4(H.264) + 크롬 계열이면 MKV(H.264, 소리 AAC·MP3·Opus·FLAC)도 */
+function cloudPlayable(media) {
+    if (!media) return false;
+    const c = (media.container || '').toLowerCase();
+    if (['mp4', 'm4v', 'mov'].includes(c)) return canDirectPlay(media, false);
+    const v = (media.videoCodec || '').toLowerCase(), a = (media.audioCodec || '').toLowerCase();
+    return IS_CHROMIUM && c === 'mkv' && v === 'h264' && (!a || ['aac', 'mp3', 'opus', 'flac'].includes(a));
+}
 function cloudCandidate(m) {
     const media = m && (m.Media || [])[0];
-    return !!media && ['movie', 'episode', 'clip'].includes(m.type) && ['mp4', 'm4v', 'mov'].includes((media.container || '').toLowerCase())
-        && canDirectPlay(media, false);
+    return ['movie', 'episode', 'clip'].includes(m && m.type) && cloudPlayable(media);
 }
 const PLAYABLE = new Set(['movie', 'episode', 'track', 'clip']);
 const CONTINUE_HUBS = new Set(['home.continue', 'home.ondeck']);
@@ -458,7 +466,7 @@ export class PlexProvider {
         // forceHls: 원본(또는 MP4)을 브라우저가 못 열어 다시 부를 때 - 처음부터 Plex 변환(HLS)으로
         const original = !burn && !otherAudio && q.id === 'original' && !forceHls;
         // 클라우드 직접 재생을 골랐으면: 드라이브 임시 폴더의 복사본을 브라우저가 바로 (못 하면 아래 Plex 재생으로)
-        if (!plexOnly && route && route.via === 'cloud' && original && canDirectPlay(media, audioOnly)) {
+        if (!plexOnly && route && route.via === 'cloud' && original && !audioOnly && cloudPlayable(media)) {
             const cu = await this._cloudUrl(id);
             if (cu) { url = cu; kind = 'direct'; cloud = true; }
         }
@@ -618,7 +626,7 @@ export class PlexProvider {
                 label: tg.channelTitle ? tg.channelTitle(x.channel) : tg.name, sub: [tg.name, x.how].filter(Boolean).join(' · ') || x.title || '' } : null;
         }).filter(Boolean);
         const cloudPlaces = cloudCandidate(m) && await cloudEnabled()
-            ? [{ kind: 'cloud', pid: this.id, id: String(id), label: '구글 드라이브', sub: 'MP4 원본 · 집 서버·회선을 거치지 않음 (처음엔 복사하느라 몇 초)' }] : [];
+            ? [{ kind: 'cloud', pid: this.id, id: String(id), label: '구글 드라이브', sub: `${(m.Media[0].container || '').toUpperCase()} 원본 · 집 서버·회선을 거치지 않음 (처음엔 복사하느라 몇 초)` }] : [];
         const places = [...cloudPlaces, ...tgPlaces, ...others];
         if (!places.length) return id;
         const pref = storeGet(PLEX_TG_CHOICE_KEY, 'ask');

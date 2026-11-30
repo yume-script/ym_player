@@ -2077,8 +2077,8 @@ async def cloud_play_prepare(request):
     media = (m.get("Media") or [{}])[0]
     part = (media.get("Part") or [{}])[0]
     path = str(part.get("file") or "")
-    if not cloudplay.is_mp4(path, part.get("container") or media.get("container")):
-        return _json_error(400, "MP4 파일만 클라우드에서 바로 재생할 수 있습니다.")
+    if not cloudplay.cloud_ok(path, part.get("container") or media.get("container"), media.get("videoCodec")):
+        return _json_error(400, "MP4 또는 H.264 영상의 MKV만 클라우드에서 바로 재생할 수 있습니다.")
     remote = cloudplay.to_remote(path, s)
     if not remote:
         return _json_error(400, f"이 파일의 드라이브 위치를 모릅니다 ({os.path.dirname(path)}) - 설정 > 캐시 > 클라우드 직접 재생의 경로 대응에 적어 주세요.")

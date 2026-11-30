@@ -1437,8 +1437,8 @@ async function renderCloudPlay(pane) {
         } catch (e) { clear(out).appendChild(h('p', { class: 'error', text: e.message })); } finally { test.disabled = false; }
     });
     clear(card).append(
-        h('h3', { class: 'pane-title' }, icon('cloud'), ' 클라우드 직접 재생 (Plex MP4)'),
-        h('p', { class: 'field-hint', text: 'Plex 영상이 구글 드라이브(rclone mount)에 있고 MP4(H.264)면, 재생할 곳 고르기 창에 [드라이브에서 바로 재생]이 나옵니다. '
+        h('h3', { class: 'pane-title' }, icon('cloud'), ' 클라우드 직접 재생 (Plex MP4·MKV)'),
+        h('p', { class: 'field-hint', text: 'Plex 영상이 구글 드라이브(rclone mount)에 있고 MP4(H.264)면 - 크롬·엣지 등 크롬 계열에서는 H.264 영상의 MKV도(소리 AAC·MP3·Opus·FLAC) - 재생할 곳 고르기 창에 [드라이브에서 바로 재생]이 나옵니다. '
             + '원본을 아래 임시 폴더로 복사(드라이브 안에서 복사 - 이 서버로 받지 않음)하고, 브라우저가 구글에서 바로 받습니다. 이 서버와 집 회선을 거치지 않습니다.' }),
         h('label', { class: 'check' }, onIn, ' 켜기'),
         confList, remoteList,

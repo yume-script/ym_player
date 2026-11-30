@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 212,
+        "version": "1.3.53",
+        "date": "2026-11-30",
+        "title": "클라우드 직접 재생: 크롬 계열 브라우저(크롬·엣지·삼성 인터넷 등, 아이폰·아이패드 제외)에서는 H.264 영상의 MKV도 드라이브에서 바로 (소리 AAC·MP3·Opus·FLAC - AC3·DTS는 브라우저가 못 내서 Plex로)"
+    },
+    {
         "pr": 211,
         "version": "1.3.52",
         "date": "2026-11-30",

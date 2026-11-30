@@ -33,6 +33,9 @@ def test_to_remote_and_mp4():
     assert cloudplay.to_remote("relative.mp4", s, mounts) == ""
     assert cloudplay.is_mp4("/a/b.MP4") and cloudplay.is_mp4("/a/b.mkv", "mp4") and not cloudplay.is_mp4("/a/b.mkv")
     assert not cloudplay.is_mp4("/a/b.mp4", "mkv")
+    assert cloudplay.cloud_ok("/a/b.mkv", "mkv", "h264") and cloudplay.cloud_ok("/a/b.mkv", "", "H264")
+    assert not cloudplay.cloud_ok("/a/b.mkv", "mkv", "hevc") and not cloudplay.cloud_ok("/a/b.avi", "avi", "h264")
+    assert cloudplay.cloud_ok("/a/b.mp4", "mp4", "hevc")                                      # MP4는 예전처럼 (브라우저가 판단)
 
 
 def _iso(sec_from_now):
@@ -144,12 +147,14 @@ def test_cloud_play_api(data, monkeypatch):
     cfg = config_store.load()
     cfg["sources"] = [{"id": "px", "type": "plex", "name": "P", "url": "http://plex", "token": "T"}]
     config_store.save(cfg)
-    files = {"1": ("/mnt/gds2/영화/a.mp4", "mp4"), "2": ("/mnt/gds2/영화/b.mkv", "mkv"), "3": ("/elsewhere/c.mp4", "mp4")}
+    files = {"1": ("/mnt/gds2/영화/a.mp4", "mp4", "h264"), "2": ("/mnt/gds2/영화/b.mkv", "mkv", "hevc"), "3": ("/elsewhere/c.mp4", "mp4", "h264"),
+             "4": ("/mnt/gds2/영화/d.mkv", "mkv", "h264")}
 
     async def fake_plex_json(app, cfg, src, path, params=None):
         rid = path.rsplit("/", 1)[-1]
-        f, c = files[rid]
-        return {"MediaContainer": {"Metadata": [{"librarySectionID": "1", "Media": [{"container": c, "Part": [{"file": f, "size": 10, "container": c}]}]}]}}
+        f, c, v = files[rid]
+        return {"MediaContainer": {"Metadata": [{"librarySectionID": "1", "Media": [{"container": c, "videoCodec": v,
+                                                                                   "Part": [{"file": f, "size": 10, "container": c}]}]}]}}
     monkeypatch.setattr(server, "_plex_json", fake_plex_json)
 
     async def main():
@@ -178,7 +183,8 @@ def test_cloud_play_api(data, monkeypatch):
             r = await c.get(d["url"], allow_redirects=False)
             assert r.status == 302 and r.headers["Location"].startswith(cloudplay.DRIVE_FILE) and "access_token=NEW" in r.headers["Location"]
             assert r.headers["Cache-Control"] == "no-store"
-            assert (await c.post("/api/cloud-play/px", json={"id": "2"})).status == 400       # MP4가 아님
+            assert (await c.post("/api/cloud-play/px", json={"id": "2"})).status == 400       # HEVC MKV
+            assert (await c.post("/api/cloud-play/px", json={"id": "4"})).status == 200       # H.264 MKV (크롬 계열)
             r = await c.post("/api/cloud-play/px", json={"id": "3"})
             assert r.status == 400 and "경로 대응" in (await r.json())["error"]
             assert (await c.get("/api/cloud-play/go/" + "0" * 20)).status == 404

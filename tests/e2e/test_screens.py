@@ -998,6 +998,20 @@ def test_cloud_direct_play(page, server, upstream):
     st = wait_playing(page)
     assert "/api/plex/px/library/parts/7/" in st["src"], st
     page.evaluate("window._pl.stop()")
+    # 크롬 계열: H.264 영상의 MKV도 드라이브에서 바로 (소리가 AC3면 브라우저가 못 내서 안 내놓음 -> 고르기 창 없이 Plex로)
+    go_ok[0] = True
+    meta["MediaContainer"]["Metadata"][0]["Media"][0].update(container="mkv")
+    page.evaluate("void window._pl.playItem(window._reg.byId('px'), '700')")
+    page.wait_for_selector(".source-pick:has-text('MKV 원본')")
+    page.click(".source-pick:has-text('드라이브에서 바로 재생')")
+    st = wait_playing(page)
+    assert "/api/cloud-play/go/" in st["src"], st
+    page.evaluate("window._pl.stop()")
+    meta["MediaContainer"]["Metadata"][0]["Media"][0].update(audioCodec="ac3")
+    page.evaluate("void window._pl.playItem(window._reg.byId('px'), '700')")
+    page.wait_for_function("() => (document.querySelector('.player video').currentSrc || '').includes('/api/plex/px/')", timeout=10000)
+    assert page.locator(".source-ask").count() == 0                                      # (Plex 변환으로 - 이 시험에선 재생까지는 안 봄)
+    page.evaluate("window._pl.stop()")
     page.unroute("**/api/**")
     # 설정 > 캐시: 클라우드 직접 재생 칸 (저장하면 서버에 반영)
     page.goto(server + "/#/settings?tab=cache")
