@@ -6,8 +6,9 @@
 //              playable, viewOffset, duration, children[], childrenTitle, childrenStyle, parent }
 //   playback = { url, kind, live, startTime, title, subtitle, poster, audioOnly,
 //                onProgress(state, sec), onStop(sec), getNext() }
-import { api, h, icon, modal, fmtDuration, uuid, storeGet, storeSet, IS_SAFARI, dataSaver, startMp4, waitMp4 } from '../util.js';
+import { api, h, fmtDuration, uuid, storeGet, storeSet, IS_SAFARI, dataSaver, startMp4, waitMp4 } from '../util.js';
 import { registry } from './index.js';
+import { findCopies, askPlace, playElsewhere } from '../copies.js';
 
 const PRODUCT = 'YMPlayer';
 // Plex 영상에 텔레그램 사본이 있을 때: 'ask' 매번 묻기 / 'telegram' / 'plex' (이 브라우저에 기억 - 사이드바 아래 [테마] 창)
@@ -404,6 +405,10 @@ export class PlexProvider {
         // 재생 전에 고른 곳(confirmPlay: 텔레그램 / Plex). 고른 적이 없으면(바로 불린 경우) 예전처럼 텔레그램 사본이 있으면 그쪽으로
         const route = this._route.get(String(id));
         this._route.delete(String(id));
+        if (!plexOnly && route && route.via === 'other') {   // Shyni 등 다른 소스의 같은 영상 (고르기 창에서 고름)
+            const other = await this._viaOther(m, { fromStart, startAt }, route.place);
+            if (other) return other;
+        }
         if (!plexOnly && (!route || route.via === 'telegram') && (m.type === 'movie' || m.type === 'episode')
             && subtitleId === undefined && audioId === undefined && quality === undefined) {
             const hit = route ? route.hit : await this._findCopy(m);
@@ -586,56 +591,69 @@ export class PlexProvider {
         if (opts.plexOnly) return id;
         let m;
         try { m = ((await this.req(`/library/metadata/${id}`, { includeGuids: 1 })).Metadata || [])[0]; } catch (e) { return id; }
-        let hit = await this._findCopy(m);
-        if (!hit) return id;
+        // 텔레그램 사본(자동 올리기 기록 등 - 서버)과 Shyni의 같은 영화·회차를 같이 찾는다
+        const [hit, others] = await Promise.all([this._findCopy(m), this._findOthers(m)]);
+        const tgPlaces = (hit ? (hit.all && hit.all.length ? hit.all : [hit]) : []).map((x) => {
+            const tg = registry.byId(x.tg);
+            return tg && tg.kind === 'telegram' ? { kind: 'telegram', pid: tg.id, id: `${x.channel}:${x.msg}`, hit: x,
+                label: tg.channelTitle ? tg.channelTitle(x.channel) : tg.name, sub: [tg.name, x.how].filter(Boolean).join(' · ') || x.title || '' } : null;
+        }).filter(Boolean);
+        const places = [...tgPlaces, ...others];
+        if (!places.length) return id;
         const pref = storeGet(PLEX_TG_CHOICE_KEY, 'ask');
-        const many = (hit.all || []).length > 1;
-        let via = pref === 'telegram' || pref === 'plex' ? pref : null;
+        const byKind = (k) => places.find((x) => x.kind === k) || null;
+        let place = null, plex = false;
+        if (pref === 'plex') plex = true;
         // 텔레그램 사본이 두 곳 이상이면(채널·계정이 다름) '텔레그램으로'를 기억해 뒀어도 어느 곳에서 틀지 고르게 한다
-        if (via === 'telegram' && many && !opts.auto) via = null;
-        if (!via && opts.auto) via = this._lastVia || 'telegram';
-        if (!via) {
-            const ans = await this._askSource(m, hit, pref === 'telegram');
-            if (!ans) return null;
-            via = ans.via;
-            hit = ans.hit || hit;
+        else if (pref === 'telegram' && tgPlaces.length && (tgPlaces.length === 1 || opts.auto)) place = tgPlaces[0];
+        else if (pref === 'shyni' && byKind('shyni')) place = byKind('shyni');
+        if (!plex && !place && opts.auto) {   // 자동으로 이어지는 재생: 이번에 고른 쪽(없으면 텔레그램)으로, 그쪽에 없으면 Plex
+            const k = this._lastVia || 'telegram';
+            if (k === 'plex') plex = true; else place = byKind(k);
+            if (!place) plex = true;
         }
-        this._lastVia = via;
-        this._route.set(String(id), { via, hit });
+        if (!plex && !place) {
+            const name = m.type === 'episode' ? `${m.grandparentTitle} S${m.parentIndex} · E${m.index}` : `${m.title}${m.year ? ` (${m.year})` : ''}`;
+            const remember = h('input', { type: 'checkbox' });
+            const ans = await askPlace(name, places, { kind: 'plex', name: 'Plex', note: `${this.name} · 음성·화질·자막을 Plex에서 고를 수 있음` },
+                pref === 'telegram' ? null : h('label', { class: 'check' }, remember,
+                    ' 다음부터 묻지 않기 (이 브라우저, 사이드바 [테마] 창에서 바꿈 - 텔레그램이 여러 곳이면 그래도 물음)'));
+            if (!ans) return null;
+            if (ans.kind === 'self') plex = true; else place = ans;
+            if (remember.checked) storeSet(PLEX_TG_CHOICE_KEY, plex ? 'plex' : place.kind);
+        }
+        this._lastVia = plex ? 'plex' : place.kind;
+        this._route.set(String(id), plex ? { via: 'plex', hit: null }
+            : place.kind === 'telegram' ? { via: 'telegram', hit: place.hit } : { via: 'other', place });
         return id;
     }
 
-    /** 재생할 곳을 묻는다 -> {via: 'telegram'|'plex', hit: 고른 텔레그램 사본} 또는 null(취소).
-     *  텔레그램 사본이 여러 곳(다른 채널·계정)에 있으면 곳마다 단추를 하나씩 */
-    _askSource(m, hit, rememberedTg = false) {
-        const name = m.type === 'episode' ? `${m.grandparentTitle} S${m.parentIndex} · E${m.index}` : `${m.title}${m.year ? ` (${m.year})` : ''}`;
-        const places = (hit.all && hit.all.length ? hit.all : [hit]).filter((x) => { const t = registry.byId(x.tg); return t && t.kind === 'telegram'; });
-        const whereOf = (x) => { const tg = registry.byId(x.tg); return [tg.name, tg.channelTitle ? tg.channelTitle(x.channel) : '', x.how].filter(Boolean).join(' · '); };
-        return new Promise((resolve) => {
-            let answer = null;
-            const remember = h('input', { type: 'checkbox' });
-            const pick = (via, x) => {
-                answer = { via, hit: x || null };
-                if (remember.checked) storeSet(PLEX_TG_CHOICE_KEY, via);
-                dlg.close();
-            };
-            const choice = (via, x, ic, label, sub, accent) => h('button', { class: `btn source-pick${accent ? ' btn-accent' : ''}`, on: { click: () => pick(via, x) } },
-                icon(ic), h('span', { class: 'source-pick-text' }, h('b', { text: label }), h('small', { text: sub })));
-            const many = places.length > 1;
-            const body = h('div', { class: 'source-ask' },
-                h('p', { text: many ? `"${name}"은(는) 텔레그램 ${places.length}곳에도 있습니다. 어디서 재생할까요?` : `"${name}"은(는) 텔레그램에도 있습니다. 어디서 재생할까요?` }),
-                h('div', { class: 'source-picks' },
-                    ...places.map((x, i) => choice('telegram', x, 'paper-plane', many ? `텔레그램 ${i + 1}: ${registry.byId(x.tg).channelTitle ? registry.byId(x.tg).channelTitle(x.channel) : registry.byId(x.tg).name}` : '텔레그램으로 재생',
-                        whereOf(x) || x.title || '', i === 0)),
-                    choice('plex', null, 'server', 'Plex로 재생', `${this.name} · 음성·화질·자막을 Plex에서 고를 수 있음`, false)),
-                rememberedTg ? null : h('label', { class: 'check' }, remember, ' 다음부터 묻지 않기 (이 브라우저, 사이드바 [테마] 창에서 바꿈 - 텔레그램이 여러 곳이면 그래도 물음)'));
-            const dlg = modal('재생할 곳 고르기', body);
-            // 바깥을 누르거나 X로 닫으면 취소
-            new MutationObserver((_, obs) => {
-                if (!dlg.el.isConnected) { obs.disconnect(); resolve(answer); }
-            }).observe(document.body, { childList: true });
-            const first = dlg.el.querySelector('.btn-accent');
-            if (first) first.focus();
+    /** Shyni에 같은 영화·회차가 있는지 (copies.js) -> [place] */
+    async _findOthers(m) {
+        if (!m || (m.type !== 'movie' && m.type !== 'episode')) return [];
+        if (!registry.providers.some((p) => p.kind === 'shyni')) return [];
+        let show = null;
+        if (m.type === 'episode' && m.grandparentRatingKey) {
+            show = await this.req(`/library/metadata/${m.grandparentRatingKey}`).then((c) => (c.Metadata || [])[0]).catch(() => null);
+        }
+        return findCopies({ type: m.type, title: m.title, original: m.originalTitle, year: m.year, show: m.grandparentTitle,
+            showOriginal: show && show.originalTitle, season: m.parentIndex, ep: m.index, duration: (m.duration || 0) / 1000 }, ['shyni'], this.id);
+    }
+
+    /** 다른 소스(Shyni)의 같은 영상으로 재생 - Plex 제목·포스터, Plex의 본 위치·다 봄도 같이 맞춘다 (못 쓰면 null -> Plex로) */
+    async _viaOther(m, { fromStart, startAt }, place) {
+        const vo = m.viewOffset || 0;
+        const plexResume = vo > 30000 && (!m.duration || vo < m.duration * 0.95) ? vo / 1000 : null;
+        const duration = (m.duration || 0) / 1000;
+        let title = m.title, subtitle = m.year ? String(m.year) : '';
+        if (m.type === 'episode') { title = m.grandparentTitle; subtitle = `S${m.parentIndex} · E${m.index}  ${m.title}`; }
+        return playElsewhere(place, { fromStart, startAt: startAt != null ? startAt : (!fromStart && plexResume ? plexResume : null) }, {
+            title, subtitle, poster: this.img(m.art || m.grandparentArt, 1280, 720),
+            onProgress: (sec) => {
+                if (!duration || !sec) return;
+                if (sec >= duration * 0.9) this.ping('/:/scrobble', { identifier: 'com.plexapp.plugins.library', key: m.ratingKey });
+                else this.ping('/:/progress', { identifier: 'com.plexapp.plugins.library', key: m.ratingKey, time: Math.round(sec * 1000), state: 'stopped' });
+            },
         });
     }
 

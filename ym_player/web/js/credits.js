@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 207,
+        "version": "1.3.48",
+        "date": "2026-11-30",
+        "title": "재생할 곳 고르기: Plex에서 고르면 텔레그램·Shyni, Shyni에서 고르면 Plex·텔레그램에 같은 영화·회차가 있는지 보고 어디서 틀지 묻기 (제목·원제·연도 / 작품·시즌·회차, 설정 > 공통의 같은 영상 먼저를 끄면 안 물음)"
+    },
+    {
         "pr": 206,
         "version": "1.3.47",
         "date": "2026-11-30",
