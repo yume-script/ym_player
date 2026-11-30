@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 217,
+        "version": "1.3.58",
+        "date": "2026-11-30",
+        "title": "라이브러리 칩이 넘치면 양옆에 < > 단추 (누르면 한 화면씩 넘김, 끝이면 숨김) · 칩에서 키보드 ←/→(Home/End)로 이전·다음 라이브러리로, 마우스 휠로도 옆으로"
+    },
+    {
         "pr": 216,
         "version": "1.3.57",
         "date": "2026-11-30",
