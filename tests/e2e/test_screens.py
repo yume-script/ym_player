@@ -46,9 +46,9 @@ def test_radio_and_podcast(page, server, upstream):
         {"type": "podcast", "name": "E2E 팟캐스트", "enabled": True, "feeds": [{"url": f"{upstream.base}/feed.xml"}]},
     ])
     page.goto(server + "/#/home")
-    page.wait_for_selector(".home-slot .card", timeout=15000)
-    text = page.inner_text(".page.home")
-    assert "테스트 방송" in text and "E2E 팟캐스트" in text
+    # (소스 줄은 따로따로 늦게 그려진다 - 첫 카드만 기다리면 팟캐스트 줄이 아직일 수 있음)
+    page.wait_for_selector(".home-slot .card:has-text('테스트 방송')", timeout=15000)
+    page.wait_for_selector(".home-slot .card:has-text('E2E 팟캐스트')", timeout=15000)
 
     # 라디오: 채널 카드를 누르면 라이브 재생
     page.click(".card:has-text('테스트 방송')")
