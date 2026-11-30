@@ -32,6 +32,7 @@ export async function renderLibrary(main, [pid, libId], query, ctx) {
         libs.map((l, i) => [l, rank.has(String(l.id)) ? rank.get(String(l.id)) : 1e6 + i]).sort((a, b) => a[1] - b[1]).map(([l]) => h('a', {
             class: `lib-chip${l.id === libId ? ' active' : ''}`, href: `#/library/${pid}/${l.id}`, title: l.title,
         }, icon(l.icon || 'film'), h('span', { text: l.title })))) : null;
+    const chipBar = chips ? chipScroller(chips) : null;
     if (chips) requestAnimationFrame(() => { const a = chips.querySelector('.active'); if (a) a.scrollIntoView({ inline: 'center', block: 'nearest' }); });
     const page = h('div', { class: 'page library' },
         h('div', { class: 'page-head' },
@@ -41,7 +42,7 @@ export async function renderLibrary(main, [pid, libId], query, ctx) {
                 p.name && p.name !== lib.title ? [h('span', { class: 'crumb-src', text: p.name }), h('span', { class: 'crumb-sep', text: '›' })] : null,
                 h('span', { class: 'crumb-title', text: lib.title })),
             p.getLibraryHubs ? h('div', { class: 'tabs' }, tabLink('recommended', '추천'), tabLink('library', '라이브러리')) : null),
-        chips,
+        chipBar,
         body);
     main.appendChild(page);
 
@@ -275,3 +276,46 @@ function libMenu(label, items, pick, caret = () => 'caret-down') {
     draw();
     return box;
 }
+
+
+/**
+ * 라이브러리 칩 줄이 넘치면 양옆에 < > 단추 (누르면 한 화면씩 넘김, 끝이면 숨김).
+ * 키보드: 칩에서 ←/→ 로 이전·다음 칩으로 (Home/End 처음·끝, Enter로 열기). 마우스 휠(세로)도 옆으로 넘긴다.
+ */
+function chipScroller(chips) {
+    const scroll = (dir) => chips.scrollBy({ left: dir * Math.max(200, chips.clientWidth * 0.7), behavior: 'smooth' });
+    const left = h('button', { class: 'lib-chips-arrow left', type: 'button', title: '이전 라이브러리들', 'aria-label': '왼쪽으로 넘기기',
+        on: { click: () => scroll(-1) } }, icon('chevron-left'));
+    const right = h('button', { class: 'lib-chips-arrow right', type: 'button', title: '다음 라이브러리들', 'aria-label': '오른쪽으로 넘기기',
+        on: { click: () => scroll(1) } }, icon('chevron-right'));
+    const wrap = h('div', { class: 'lib-chips-wrap' }, left, chips, right);
+    const update = () => {
+        const max = chips.scrollWidth - chips.clientWidth;
+        wrap.classList.toggle('can-left', chips.scrollLeft > 2);
+        wrap.classList.toggle('can-right', chips.scrollLeft < max - 2);
+    };
+    chips.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    const ro = new ResizeObserver(update);   // (칩 줄과 칩마다 - 글꼴이 늦게 와서 칩이 넓어져도)
+    ro.observe(chips);
+    chips.querySelectorAll('.lib-chip').forEach((c) => ro.observe(c));
+    requestAnimationFrame(update);
+    chips.addEventListener('wheel', (e) => {
+        if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || chips.scrollWidth <= chips.clientWidth) return;
+        e.preventDefault();
+        chips.scrollBy({ left: e.deltaY });
+    }, { passive: false });
+    chips.addEventListener('keydown', (e) => {
+        if (document.body.classList.contains('tv-mode')) return;   // (TV 모드는 tvnav.js가 방향키로 칸을 옮긴다)
+        const all = [...chips.querySelectorAll('.lib-chip')];
+        const i = all.indexOf(document.activeElement);
+        if (i < 0) return;
+        const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: all.length - 1 }[e.key];
+        if (to === undefined || !all[to]) return;
+        e.preventDefault();
+        all[to].focus();
+        all[to].scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
+    });
+    return wrap;
+}
+

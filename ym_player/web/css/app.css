@@ -1406,6 +1406,16 @@ body.nav-editing .nav-group.nav-single .nav-items { display: block; }
 .lib-chip:hover { color: var(--text); background: var(--bg-hover); }
 .lib-chip.active { background: var(--text); color: var(--bg); }
 @media (max-width: 900px) { .lib-chips { margin: -0.25rem -1rem 1rem; padding: 0.2rem 1rem; } }
+/* 칩이 넘치면 양옆 < > (library.js chipScroller) - 바깥 여백은 감싸는 상자가 맡는다 */
+.lib-chips-wrap { position: relative; margin: -0.25rem -2rem 1.1rem; }
+.lib-chips-wrap .lib-chips { margin: 0; }
+.lib-chips-arrow { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 34px; height: 34px; border-radius: 50%;
+    display: none; align-items: center; justify-content: center; border: 1px solid var(--border); cursor: pointer;
+    background: rgba(var(--bg-rgb), 0.92); color: var(--text); box-shadow: 0 0 14px 10px rgba(var(--bg-rgb), 0.85); }
+.lib-chips-arrow:hover, .lib-chips-arrow:focus-visible { color: var(--accent); background: rgba(var(--bg-rgb), 1); }
+.lib-chips-arrow.left { left: 0.9rem; } .lib-chips-arrow.right { right: 0.9rem; }
+.lib-chips-wrap.can-left .lib-chips-arrow.left, .lib-chips-wrap.can-right .lib-chips-arrow.right { display: inline-flex; }
+@media (max-width: 900px) { .lib-chips-wrap { margin: -0.25rem -1rem 1rem; } }
 /* 아이패드 등 중간 폭: 사이드바를 아이콘 줄로 접는다 (☰ 누르면 펼침) */
 @media (min-width: 901px) and (max-width: 1366px) {
     :root { --sidebar-w: 76px; }

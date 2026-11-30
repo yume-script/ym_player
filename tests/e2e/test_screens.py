@@ -46,9 +46,9 @@ def test_radio_and_podcast(page, server, upstream):
         {"type": "podcast", "name": "E2E 팟캐스트", "enabled": True, "feeds": [{"url": f"{upstream.base}/feed.xml"}]},
     ])
     page.goto(server + "/#/home")
-    page.wait_for_selector(".home-slot .card", timeout=15000)
-    text = page.inner_text(".page.home")
-    assert "테스트 방송" in text and "E2E 팟캐스트" in text
+    # (소스 줄은 따로따로 늦게 그려진다 - 첫 카드만 기다리면 팟캐스트 줄이 아직일 수 있음)
+    page.wait_for_selector(".home-slot .card:has-text('테스트 방송')", timeout=15000)
+    page.wait_for_selector(".home-slot .card:has-text('E2E 팟캐스트')", timeout=15000)
 
     # 라디오: 채널 카드를 누르면 라이브 재생
     page.click(".card:has-text('테스트 방송')")
@@ -347,6 +347,29 @@ def test_nav_head_icons_and_library_crumb(page, server, upstream):
     page.wait_for_selector(".page.library h1 .crumb-title:has-text('만개의레시피')")
     assert page.locator(".page.library h1 .crumb-src").count() == 0           # 소스 이름과 같으면 한 번만
     assert page.locator(".lib-chips").count() == 0                               # 라이브러리가 하나면 칩 없음
+    # 칩이 넘치면(좁은 화면) 양옆 < > - 누르면 넘어가고, 키보드 ←/→ 로 칩을 옮겨 다닌다
+    page.click(".nav-single-link:has-text('팟캐스트')")
+    page.wait_for_selector(".lib-chips .lib-chip.active")
+    page.add_style_tag(content=".lib-chips-wrap { width: 170px; margin-left: 0; margin-right: 0; }")   # (칩이 넘치게)
+    page.evaluate("document.querySelector('.lib-chips').scrollLeft = 0")
+    page.wait_for_selector(".lib-chips-wrap.can-right .lib-chips-arrow.right", state="visible")
+    assert page.locator(".lib-chips-arrow.left").is_hidden()
+    page.click(".lib-chips-arrow.right")
+    page.wait_for_function("() => document.querySelector('.lib-chips').scrollLeft > 0")
+    page.wait_for_selector(".lib-chips-arrow.left", state="visible")
+    page.wait_for_timeout(400)
+    page.locator(".page.library").screenshot(path="/tmp/lib_chips.png")
+    page.click(".lib-chips-arrow.left")
+    page.wait_for_function("() => document.querySelector('.lib-chips').scrollLeft < 3")
+    first = page.locator(".lib-chip").first
+    first.focus()
+    page.keyboard.press("ArrowRight")
+    assert page.evaluate("document.activeElement === document.querySelectorAll('.lib-chip')[1]")
+    page.keyboard.press("End")
+    assert page.evaluate("document.activeElement === [...document.querySelectorAll('.lib-chip')].pop()")
+    page.keyboard.press("ArrowLeft")
+    n = page.locator(".lib-chip").count()
+    assert page.evaluate(f"document.activeElement === document.querySelectorAll('.lib-chip')[{n - 2}]")
 
 
 def test_home_sources_hide_and_lazy(page, server, upstream):
