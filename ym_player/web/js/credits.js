@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 215,
+        "version": "1.3.56",
+        "date": "2026-11-30",
+        "title": "클라우드 직접 재생 [연결 시험]: 임시 폴더에서 '드라이브 ID를 알 수 없습니다'로 멈추던 문제 - 폴더를 바로 가리키면 rclone이 ID를 안 줘서 위 폴더 목록에서 찾음"
+    },
+    {
         "pr": 214,
         "version": "1.3.55",
         "date": "2026-11-30",
