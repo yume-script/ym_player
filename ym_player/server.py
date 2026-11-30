@@ -2107,8 +2107,13 @@ async def cloud_play_go(request):
 
 @admin_only
 async def admin_cloud_play_get(request):
-    return web.json_response({"success": True, "settings": cloudplay.load_settings(),
-                              "mounts": folder_watch.rclone_mounts(), "copies": len(cloudplay.CLOUD.copies)})
+    s = cloudplay.load_settings()
+    remotes, note = await cloudplay.CLOUD.list_remotes(s)
+    mounts = [{**m, "remote": cloudplay.clean_remote(m.get("remote"))} for m in folder_watch.rclone_mounts()]
+    return web.json_response({"success": True, "settings": s, "mounts": mounts, "copies": len(cloudplay.CLOUD.copies),
+                              "config_detected": folder_watch.rclone_config(),
+                              "config_candidates": await asyncio.to_thread(cloudplay.config_candidates),
+                              "remotes": remotes, "remotes_note": note})
 
 
 @admin_only
@@ -2119,6 +2124,9 @@ async def admin_cloud_play_put(request):
         cfg["cloud_play"] = cloudplay.clean_settings(body)
     except ValueError as e:
         return _json_error(400, str(e))
+    conf = cfg["cloud_play"]["rclone_config"]
+    if conf and not os.path.isfile(conf):
+        return _json_error(400, f"rclone.conf가 없습니다 (이 서버에서 본 경로로): {conf}")
     config_store.save(cfg)
     return await admin_cloud_play_get(request)
 

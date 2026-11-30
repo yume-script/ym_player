@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 211,
+        "version": "1.3.52",
+        "date": "2026-11-30",
+        "title": "클라우드 직접 재생: rclone.conf 위치를 설정에서 고름(돌고 있는 rclone mount의 --config 등 후보, 그 파일의 원격 목록을 임시 폴더·재생용 계정 칸에 제안) · 옵션과 함께 띄운 rclone mount(gds2{YRXYK}:)도 경로 대응에 씀"
+    },
+    {
         "pr": 210,
         "version": "1.3.51",
         "date": "2026-11-30",

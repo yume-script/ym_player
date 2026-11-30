@@ -1402,20 +1402,31 @@ async function renderCloudPlay(pane) {
     try { d = await api('/api/admin/cloud-play'); } catch (e) { clear(card).appendChild(h('p', { class: 'muted error', text: e.message })); return; }
     const st = d.settings;
     const onIn = h('input', { type: 'checkbox', checked: st.enabled });
-    const tempIn = h('input', { class: 'input', value: st.temp_dir || '', placeholder: '예: gds2:YMP_tmp', spellcheck: false });
-    const viewerIn = h('input', { class: 'input', value: st.viewer_remote || '', placeholder: '비우면 임시 폴더의 원격 (예: ymp_viewer:)', spellcheck: false });
+    // rclone.conf: 돌고 있는 rclone mount의 --config·흔한 위치에서 찾은 후보를 고를 수 있게 (직접 적어도 됨)
+    const confList = h('datalist', { id: 'cloud-conf-list' }, ...(d.config_candidates || []).map((c) => h('option', { value: c })));
+    const confIn = h('input', { class: 'input cloud-conf', value: st.rclone_config || '', list: 'cloud-conf-list', spellcheck: false,
+        placeholder: d.config_detected ? `비우면 ${d.config_detected}` : '예: /mnt/ff/db/rclone.conf' });
+    const remoteList = h('datalist', { id: 'cloud-remote-list' }, ...(d.remotes || []).map((r) => h('option', { value: r })));
+    const tempIn = h('input', { class: 'input', value: st.temp_dir || '', placeholder: '예: gds2:YMP_tmp', spellcheck: false, list: 'cloud-remote-list' });
+    const viewerIn = h('input', { class: 'input', value: st.viewer_remote || '', placeholder: '비우면 임시 폴더의 원격 (예: ymp_viewer:)', spellcheck: false, list: 'cloud-remote-list' });
+    const remotesNote = d.remotes && d.remotes.length ? `이 설정 파일의 원격: ${d.remotes.join(' ')}`
+        : `원격을 읽지 못했습니다${d.remotes_note ? `: ${d.remotes_note}` : ''}`;
     const keepIn = h('input', { class: 'input', type: 'number', min: '1', max: '72', step: '1', value: String(st.keep_hours) });
     const auto = (d.mounts || []).map((m) => `${m.path} = ${m.remote}`).join('\n');
     const mapIn = h('textarea', { class: 'input', rows: 3, spellcheck: false, placeholder: auto ? `비우면 이 서버의 rclone mount를 씀:\n${auto}` : '/mnt/gds2 = gds2:' });
     mapIn.value = st.path_map || '';
     const out = h('div', { class: 'cloud-test' });
-    const body = () => ({ enabled: onIn.checked, temp_dir: tempIn.value.trim(), viewer_remote: viewerIn.value.trim(), path_map: mapIn.value, keep_hours: Number(keepIn.value) });
+    const body = () => ({ enabled: onIn.checked, rclone_config: confIn.value.trim(), temp_dir: tempIn.value.trim(), viewer_remote: viewerIn.value.trim(), path_map: mapIn.value, keep_hours: Number(keepIn.value) });
     const save = h('button', { class: 'btn btn-accent' }, icon('check'), ' 저장');
     const test = h('button', { class: 'btn' }, icon('plug'), ' 연결 시험');
     save.addEventListener('click', async () => {
         save.disabled = true;
-        try { await api('/api/admin/cloud-play', { method: 'PUT', json: body() }); toast('클라우드 직접 재생 설정을 저장했습니다. (Plex 화면은 새로고침하면 반영)', 'success'); }
-        catch (e) { toast(e.message, 'error', 6000); } finally { save.disabled = false; }
+        try {
+            await api('/api/admin/cloud-play', { method: 'PUT', json: body() });
+            toast('클라우드 직접 재생 설정을 저장했습니다. (Plex 화면은 새로고침하면 반영)', 'success');
+            card.remove();
+            renderCloudPlay(pane);   // 바꾼 rclone.conf의 원격 목록으로 다시
+        } catch (e) { toast(e.message, 'error', 6000); } finally { save.disabled = false; }
     });
     test.addEventListener('click', async () => {
         test.disabled = true;
@@ -1430,6 +1441,8 @@ async function renderCloudPlay(pane) {
         h('p', { class: 'field-hint', text: 'Plex 영상이 구글 드라이브(rclone mount)에 있고 MP4(H.264)면, 재생할 곳 고르기 창에 [드라이브에서 바로 재생]이 나옵니다. '
             + '원본을 아래 임시 폴더로 복사(드라이브 안에서 복사 - 이 서버로 받지 않음)하고, 브라우저가 구글에서 바로 받습니다. 이 서버와 집 회선을 거치지 않습니다.' }),
         h('label', { class: 'check' }, onIn, ' 켜기'),
+        confList, remoteList,
+        field('rclone.conf 위치', confIn, `이 서버(YMP가 도는 곳)에서 본 경로. 칸을 누르면 찾은 후보(돌고 있는 rclone mount의 --config 등)가 나옵니다. ${remotesNote}`),
         field('임시 폴더 (rclone 원격 경로)', tempIn, '원본과 같은 드라이브(계정)여야 빨리 복사됩니다. 맨 위가 아닌 전용 폴더로 - 보관 시간이 지난 파일을 지웁니다. 복사본은 그 계정의 저장 용량을 씁니다.'),
         field('재생용 계정 (rclone 원격, 권장)', viewerIn, '브라우저에 이 계정의 접근 토큰(1시간)이 갑니다. 임시 폴더만 공유(뷰어)받은 별도 구글 계정을 rclone에 등록해 적으면 그 토큰으로는 임시 폴더만 볼 수 있습니다. 비우면 임시 폴더 계정의 토큰 - 그 계정의 드라이브 전체에 쓸 수 있으니 믿는 사람만 쓰는 서버에서만.'),
         h('div', { class: 'row-2' },
