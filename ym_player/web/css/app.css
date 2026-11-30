@@ -892,6 +892,7 @@ body.login-body { overflow: auto; min-height: 100vh; display: flex; align-items:
 .cache-card .field, .cache-card .row-2 { align-self: stretch; }
 .cloud-card textarea.input { font-family: ui-monospace, monospace; font-size: 0.85rem; }
 .cloud-test p { margin: 0.2rem 0; }
+.cloud-warm { margin: 0; padding-left: 1.2rem; font-size: 0.85rem; color: var(--muted, #999); }
 .cloud-test .cloud-ok { color: var(--ok, #3fb950); }
 .cloud-card .row-gap { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .cache-card p { margin: 0; }

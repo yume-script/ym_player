@@ -971,6 +971,9 @@ def test_cloud_direct_play(page, server, upstream):
             return r.fulfill(body=wav, content_type="audio/wav") if go_ok[0] else r.fulfill(status=502, json={"success": False, "error": "x"})
         if "/api/cloud-play/px" in u:
             return r.fulfill(json={"success": True, "url": "/api/cloud-play/go/0123456789abcdef0123"})
+        if "/transcode/universal/start.m3u8" in u:
+            played.append("plex-hls")
+            return r.fulfill(status=404, body="")
         if "/api/mp4/" in u:
             return r.fulfill(json={"success": True, "mode": None})
         if "/api/plex/px/" in u or "/api/plex-tg/" in u:
@@ -998,16 +1001,34 @@ def test_cloud_direct_play(page, server, upstream):
     st = wait_playing(page)
     assert "/api/plex/px/library/parts/7/" in st["src"], st
     page.evaluate("window._pl.stop()")
+    # 크롬 계열: H.264 영상의 MKV도 드라이브에서 바로 (소리가 AC3면 브라우저가 못 내서 안 내놓음 -> 고르기 창 없이 Plex로)
+    go_ok[0] = True
+    meta["MediaContainer"]["Metadata"][0]["Media"][0].update(container="mkv")
+    page.evaluate("void window._pl.playItem(window._reg.byId('px'), '700')")
+    page.wait_for_selector(".source-pick:has-text('MKV 원본')")
+    page.click(".source-pick:has-text('드라이브에서 바로 재생')")
+    st = wait_playing(page)
+    assert "/api/cloud-play/go/" in st["src"], st
+    page.evaluate("window._pl.stop()")
+    meta["MediaContainer"]["Metadata"][0]["Media"][0].update(audioCodec="ac3")
+    page.evaluate("void window._pl.playItem(window._reg.byId('px'), '700')")
+    for _ in range(50):                                                                  # (Plex 변환을 부름 - 브라우저에 따라 hls.js면 src가 blob:)
+        if "plex-hls" in played:
+            break
+        page.wait_for_timeout(200)
+    assert "plex-hls" in played and page.locator(".source-ask").count() == 0                                      # (Plex 변환으로 - 이 시험에선 재생까지는 안 봄)
+    page.evaluate("window._pl.stop()")
     page.unroute("**/api/**")
     # 설정 > 캐시: 클라우드 직접 재생 칸 (저장하면 서버에 반영)
     page.goto(server + "/#/settings?tab=cache")
     page.wait_for_selector(".cloud-card h3:has-text('클라우드 직접 재생')")
     card = page.locator(".cloud-card")
     card.locator("input[placeholder^='예: gds2']").fill("gds2:YMP_tmp")
-    card.locator("label.check input").check()
+    card.locator("label.check:has-text('켜기') input").first.check()
+    card.locator("label.check:has-text('로컬 rclone 캐시') input").check()
     card.locator("button:has-text('저장')").click()
     page.wait_for_selector(".toast:has-text('클라우드 직접 재생 설정을 저장')")
     s = page.evaluate("fetch('/api/admin/cloud-play').then(r => r.json())")["settings"]
-    assert s["enabled"] is True and s["temp_dir"] == "gds2:YMP_tmp"
+    assert s["enabled"] is True and s["temp_dir"] == "gds2:YMP_tmp" and s["warm_cache"] is True
     page.screenshot(path="/tmp/cloud_settings.png", full_page=True)
     page.evaluate("fetch('/api/admin/cloud-play', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({})})")

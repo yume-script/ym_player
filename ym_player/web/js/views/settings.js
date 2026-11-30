@@ -1412,11 +1412,15 @@ async function renderCloudPlay(pane) {
     const remotesNote = d.remotes && d.remotes.length ? `이 설정 파일의 원격: ${d.remotes.join(' ')}`
         : `원격을 읽지 못했습니다${d.remotes_note ? `: ${d.remotes_note}` : ''}`;
     const keepIn = h('input', { class: 'input', type: 'number', min: '1', max: '72', step: '1', value: String(st.keep_hours) });
+    const warmIn = h('input', { type: 'checkbox', checked: !!st.warm_cache });
+    const warmMaxIn = h('input', { class: 'input', type: 'number', min: '0.5', max: '500', step: '0.5', value: String(st.warm_max_gb) });
+    const warmRows = (d.warm || []).slice(0, 5).map((w) => h('li', { text: `${w.state} · ${w.name}${w.state === '받는 중' && w.size ? ` (${Math.round(w.done * 100 / w.size)}%)` : ''}${w.note ? ` - ${w.note}` : ''}` }));
     const auto = (d.mounts || []).map((m) => `${m.path} = ${m.remote}`).join('\n');
     const mapIn = h('textarea', { class: 'input', rows: 3, spellcheck: false, placeholder: auto ? `비우면 이 서버의 rclone mount를 씀:\n${auto}` : '/mnt/gds2 = gds2:' });
     mapIn.value = st.path_map || '';
     const out = h('div', { class: 'cloud-test' });
-    const body = () => ({ enabled: onIn.checked, rclone_config: confIn.value.trim(), temp_dir: tempIn.value.trim(), viewer_remote: viewerIn.value.trim(), path_map: mapIn.value, keep_hours: Number(keepIn.value) });
+    const body = () => ({ enabled: onIn.checked, rclone_config: confIn.value.trim(), temp_dir: tempIn.value.trim(), viewer_remote: viewerIn.value.trim(), path_map: mapIn.value, keep_hours: Number(keepIn.value),
+        warm_cache: warmIn.checked, warm_max_gb: Number(warmMaxIn.value) });
     const save = h('button', { class: 'btn btn-accent' }, icon('check'), ' 저장');
     const test = h('button', { class: 'btn' }, icon('plug'), ' 연결 시험');
     save.addEventListener('click', async () => {
@@ -1437,8 +1441,8 @@ async function renderCloudPlay(pane) {
         } catch (e) { clear(out).appendChild(h('p', { class: 'error', text: e.message })); } finally { test.disabled = false; }
     });
     clear(card).append(
-        h('h3', { class: 'pane-title' }, icon('cloud'), ' 클라우드 직접 재생 (Plex MP4)'),
-        h('p', { class: 'field-hint', text: 'Plex 영상이 구글 드라이브(rclone mount)에 있고 MP4(H.264)면, 재생할 곳 고르기 창에 [드라이브에서 바로 재생]이 나옵니다. '
+        h('h3', { class: 'pane-title' }, icon('cloud'), ' 클라우드 직접 재생 (Plex MP4·MKV)'),
+        h('p', { class: 'field-hint', text: 'Plex 영상이 구글 드라이브(rclone mount)에 있고 MP4(H.264)면 - 크롬·엣지 등 크롬 계열에서는 H.264 영상의 MKV도(소리 AAC·MP3·Opus·FLAC) - 재생할 곳 고르기 창에 [드라이브에서 바로 재생]이 나옵니다. '
             + '원본을 아래 임시 폴더로 복사(드라이브 안에서 복사 - 이 서버로 받지 않음)하고, 브라우저가 구글에서 바로 받습니다. 이 서버와 집 회선을 거치지 않습니다.' }),
         h('label', { class: 'check' }, onIn, ' 켜기'),
         confList, remoteList,
@@ -1448,6 +1452,11 @@ async function renderCloudPlay(pane) {
         h('div', { class: 'row-2' },
             field('보관 시간 (시간)', keepIn, '이보다 오래된 복사본은 지웁니다 (휴지통에 안 넣음). 같은 영상을 다시 틀면 그 안에서는 복사 없이 바로.'),
             field('경로 대응 (Plex 경로 = rclone 원격)', mapIn, 'Plex가 보는 경로와 rclone 원격이 다를 때 한 줄에 하나씩. 비우면 이 서버의 rclone mount 목록으로 찾습니다.')),
+        h('label', { class: 'check' }, warmIn, ' 로컬 rclone 캐시에도 받기 (두 곳에: 드라이브 임시 폴더 + 이 서버의 rclone 캐시)'),
+        field('로컬 캐시에 받을 최대 크기 (GB)', warmMaxIn, '드라이브에서 바로 재생을 고르면 같은 원본을 rclone mount 경로로 뒤에서 끝까지 읽어 rclone 캐시(--vfs-cache-mode full)에 남깁니다. '
+            + '그 뒤 Plex 재생(드라이브가 안 될 때·다른 기기)과 텔레그램 인코딩이 캐시에서 바로 읽습니다. 집 회선의 받기만 쓰고 올리기는 쓰지 않습니다. '
+            + 'rclone의 --vfs-cache-max-size보다 크면 받은 뒤 밀려날 수 있습니다.'),
+        ...(warmRows.length ? [h('ul', { class: 'cloud-warm' }, ...warmRows)] : []),
         h('div', { class: 'row-gap' }, save, test), out);
 }
 
