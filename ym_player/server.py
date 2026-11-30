@@ -2085,8 +2085,10 @@ async def cloud_play_prepare(request):
     # 두 곳에: 드라이브 임시 폴더(아래 복사) + (켜 두면) 이 서버의 rclone 캐시 - 드라이브 쪽이 안 돼도 캐시는 채운다
     cloudplay.CLOUD.warm_local(s, path, part.get("size") or 0)
     try:
-        key = await cloudplay.CLOUD.prepare(s, remote, part.get("size") or 0)
+        key = await cloudplay.CLOUD.prepare(s, remote, part.get("size") or 0, path)
         await cloudplay.CLOUD.url_for(s, key)   # 토큰을 미리 받아 둔다 (못 받으면 여기서 알림)
+    except cloudplay.CloudPending as e:   # 이 서버를 거쳐 올리는 중 - 이번엔 Plex로
+        return web.json_response({"success": False, "pending": True, "error": str(e)}, status=409)
     except cloudplay.CloudError as e:
         return _json_error(502, str(e))
     cloudplay.CLOUD.copies[key]["sid"] = src["id"]
@@ -2115,7 +2117,8 @@ async def admin_cloud_play_get(request):
     return web.json_response({"success": True, "settings": s, "mounts": mounts, "copies": len(cloudplay.CLOUD.copies),
                               "config_detected": folder_watch.rclone_config(),
                               "config_candidates": await asyncio.to_thread(cloudplay.config_candidates),
-                              "remotes": remotes, "remotes_note": note, "warm": cloudplay.CLOUD.warm_status()})
+                              "remotes": remotes, "remotes_note": note, "warm": cloudplay.CLOUD.warm_status(),
+                              "uploads": cloudplay.CLOUD.upload_status()})
 
 
 @admin_only

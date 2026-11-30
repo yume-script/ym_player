@@ -6,7 +6,7 @@
 //              playable, viewOffset, duration, children[], childrenTitle, childrenStyle, parent }
 //   playback = { url, kind, live, startTime, title, subtitle, poster, audioOnly,
 //                onProgress(state, sec), onStop(sec), getNext() }
-import { api, h, fmtDuration, uuid, storeGet, storeSet, IS_SAFARI, IS_IOS, dataSaver, startMp4, waitMp4 } from '../util.js';
+import { api, h, toast, fmtDuration, uuid, storeGet, storeSet, IS_SAFARI, IS_IOS, dataSaver, startMp4, waitMp4 } from '../util.js';
 import { registry } from './index.js';
 import { findCopies, askPlace, playElsewhere } from '../copies.js';
 
@@ -665,6 +665,8 @@ export class PlexProvider {
             return r.url || null;
         } catch (e) {
             console.warn('[Plex] 클라우드 직접 재생 준비 실패, Plex로:', e.message);
+            // (내 드라이브로 올리는 중이면 알려 준다 - 다 올리면 다음부터 드라이브에서)
+            toast(/올리/.test(e.message) ? e.message : `드라이브에서 바로 재생하지 못해 Plex로 재생합니다: ${e.message}`, 'info', 7000);
             return null;
         }
     }

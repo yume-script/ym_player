@@ -124,7 +124,7 @@ export const CHANGELOG = [
         "pr": 213,
         "version": "1.3.54",
         "date": "2026-11-30",
-        "title": "rclone mount 찾기: 컨테이너(LXC·도커)에 호스트 마운트의 하위 폴더만 연결했을 때 그 폴더를 원격 경로에 붙임(/proc/self/mountinfo) - 클라우드 직접 재생이 gds2:GDRIVE/… 대신 gds2:…로 찾아 'directory not found'가 나던 문제"
+        "title": "rclone mount 찾기: 컨테이너(LXC·도커)에 호스트 마운트의 하위 폴더만 연결했을 때 그 폴더를 원격 경로에 붙임(/proc/self/mountinfo) - 클라우드 직접 재생이 gds2:GDRIVE/… 대신 gds2:…로 찾아 'directory not found'가 나던 문제 · 클라우드 직접 재생: 임시 폴더 계정이 원본(남의 드라이브)을 못 읽어 드라이브 안 복사가 안 되면 이 서버의 mount 경로에서 내 드라이브로 뒤에서 올림(받은 원본은 rclone 캐시에도, 올리는 동안은 Plex로 - 다 올리면 다음부터 드라이브에서)"
     },
     {
         "pr": 212,

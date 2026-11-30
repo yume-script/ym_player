@@ -34,12 +34,18 @@ DRIVE_FILE = "https://www.googleapis.com/drive/v3/files/"
 TOKEN_MARGIN = 300          # 만료 5분 전이면 새로 받는다
 SWEEP_EVERY = 1800          # 30분마다 지난 복사본 정리
 COPY_TIMEOUT = 900
+SERVER_COPY_TIMEOUT = 180   # 드라이브 안의 복사(원본을 그 계정이 읽을 수 있을 때)는 크기와 상관없이 금방
+UPLOAD_TIMEOUT = 6 * 3600   # 이 서버를 거쳐 올리기 (mount 경로 -> 임시 폴더)
 
 _REMOTE_RE = re.compile(r"^[\w.\- ]+:")
 
 
 class CloudError(Exception):
     pass
+
+
+class CloudPending(CloudError):
+    """드라이브 안에서 복사할 수 없어 이 서버를 거쳐 올리는 중 - 이번에는 Plex로, 다 올리면 다음부터 드라이브에서"""
 
 
 def clean_remote(remote):
@@ -207,6 +213,8 @@ class CloudPlay:
         self._locks = {}
         self._token_lock = asyncio.Lock()
         self._last_sweep = 0.0
+        self.uploads = {}          # 키 -> {state: 올리는 중|실패, name, at, note} (드라이브 안 복사가 안 돼 이 서버를 거쳐 올리기)
+        self._no_server_copy = set()   # 드라이브 안 복사가 안 되는 (원본 원격, 임시 폴더 원격) - 다음부터 바로 올리기로
         self.conf = ""             # rclone.conf (설정 > 비우면 folder_watch가 찾은 것)
         self.warm = {}             # 로컬 경로 -> {state: 대기|받는 중|끝|건너뜀|실패, size, done, note, at}
         self._warm_q = None
@@ -289,8 +297,11 @@ class CloudPlay:
     def key_of(remote_src, size):
         return hashlib.sha1(f"{remote_src}|{size}".encode("utf-8")).hexdigest()[:20]
 
-    async def prepare(self, settings, remote_src, size=0):
-        """원본을 임시 폴더로 복사(이미 있으면 그대로) -> 키"""
+    async def prepare(self, settings, remote_src, size=0, local_path=""):
+        """원본을 임시 폴더로 복사(이미 있으면 그대로) -> 키.
+        1) 드라이브 안의 복사 (임시 폴더 계정이 원본을 읽을 수 있으면 - 같은 계정·공유받은 원본) - 금방, 이 서버로 안 받음
+        2) 안 되면(남의 드라이브라 그 계정이 못 읽는 등) 이 서버의 mount 경로(local_path)에서 임시 폴더로 뒤에서 올린다
+           - 받는 것은 rclone mount가 하므로 rclone 캐시에도 남는다 (두 곳에). 올리는 동안은 CloudPending (이번엔 Plex로)"""
         self.use(settings)
         key = self.key_of(remote_src, size)
         keep = settings["keep_hours"] * 3600
@@ -299,16 +310,52 @@ class CloudPlay:
             c = self.copies.get(key)
             if c and time.time() - c["at"] < keep - 3600 and c["temp"] == settings["temp_dir"]:
                 return key
+            up = self.uploads.get(key)
+            if up and up["state"] == "올리는 중":
+                raise CloudPending(f"내 드라이브로 올리는 중입니다 ({up['name']}) - 이번에는 Plex로 재생하고, 다 올리면 다음부터 드라이브에서 바로 재생합니다.")
             ext = os.path.splitext(remote_src)[1].lower() or ".mp4"
             dst = f"{settings['temp_dir']}/{key}{ext}"
+            pair = (_remote_name(remote_src), _remote_name(settings["temp_dir"]))
             t0 = time.time()
-            await self._rclone("copyto", "--drive-server-side-across-configs", "--no-traverse", remote_src, dst,
-                               timeout=COPY_TIMEOUT)
-            fid = await self._stat_id(dst)
-            log.info("클라우드 재생 복사본 준비: %s (%.1f초)", os.path.basename(remote_src), time.time() - t0)
-            self.copies[key] = {"id": fid, "path": dst, "temp": settings["temp_dir"], "at": time.time(), "src": remote_src}
+            err = None
+            if pair not in self._no_server_copy:
+                try:
+                    await self._rclone("copyto", "--drive-server-side-across-configs", "--no-traverse", remote_src, dst,
+                                       timeout=SERVER_COPY_TIMEOUT)
+                except CloudError as e:
+                    err = e
+                    if pair[0] != pair[1]:   # 다른 계정: 임시 폴더 계정이 원본을 못 읽음 -> 다음부터 바로 올리기로
+                        self._no_server_copy.add(pair)
+            else:
+                err = CloudError("드라이브 안의 복사가 안 되는 원본")
+            if err is None:
+                fid = await self._stat_id(dst)
+                log.info("클라우드 재생 복사본 준비(드라이브 안 복사): %s (%.1f초)", os.path.basename(remote_src), time.time() - t0)
+                self.copies[key] = {"id": fid, "path": dst, "temp": settings["temp_dir"], "at": time.time(), "src": remote_src}
+            elif local_path and os.path.isfile(local_path):
+                self.uploads[key] = {"state": "올리는 중", "name": os.path.basename(local_path), "at": time.time(), "note": ""}
+                asyncio.ensure_future(self._upload(settings, key, local_path, dst, remote_src))
+                raise CloudPending(f"드라이브 안에서 복사할 수 없어({str(err)[-120:]}) 이 서버를 거쳐 내 드라이브로 올리기 시작했습니다 - "
+                                   "이번에는 Plex로 재생하고, 다 올리면 다음부터 드라이브에서 바로 재생합니다.")
+            else:
+                raise err
         asyncio.ensure_future(self.sweep(settings))
         return key
+
+    async def _upload(self, settings, key, local_path, dst, remote_src):
+        up, t0 = self.uploads[key], time.time()
+        try:
+            await self._rclone("copyto", "--no-traverse", local_path, dst, timeout=UPLOAD_TIMEOUT)
+            fid = await self._stat_id(dst)
+            self.copies[key] = {"id": fid, "path": dst, "temp": settings["temp_dir"], "at": time.time(), "src": remote_src}
+            self.uploads.pop(key, None)
+            log.info("클라우드 재생 복사본 준비(이 서버를 거쳐 올림): %s (%.0f초)", up["name"], time.time() - t0)
+        except CloudError as e:
+            up.update(state="실패", note=str(e)[-200:], at=time.time())
+            log.warning("클라우드 재생 복사본 올리기 실패: %s: %s", up["name"], e)
+
+    def upload_status(self):
+        return sorted(({"key": k, **v} for k, v in self.uploads.items()), key=lambda x: -x["at"])[:10]
 
     async def url_for(self, settings, key):
         self.use(settings)

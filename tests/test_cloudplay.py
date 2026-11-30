@@ -297,3 +297,46 @@ def test_warm_local_cache(tmp_path):
     asyncio.run(main())
     s = cloudplay.clean_settings({"warm_cache": 1, "warm_max_gb": "abc"})
     assert s["warm_cache"] is True and s["warm_max_gb"] == 30.0
+
+
+def test_upload_fallback_when_server_copy_fails(monkeypatch, tmp_path):
+    """임시 폴더 계정이 원본(남의 드라이브)을 못 읽어 드라이브 안 복사가 안 되면: mount 경로에서 뒤에서 올리고(CloudPending),
+    다 올리면 다음부터 그 복사본으로. 그 원격 짝은 기억해서 다음 파일은 드라이브 안 복사를 건너뜀"""
+    monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
+    monkeypatch.setattr(folder_watch, "rclone_config", lambda: "")
+    fake = FakeRclone()
+    orig = fake.__call__
+
+    async def run(*args, timeout=0):
+        if "copyto" in args and "--drive-server-side-across-configs" in args and any(str(a).startswith("gds2:") for a in args):
+            fake.calls.append(["copyto-server-side-fail"])
+            return 1, b"", "googleapi: Error 404: File not found"
+        return await orig(*args, timeout=timeout)
+    cp = cloudplay.CloudPlay(run=run)
+    s = cloudplay.clean_settings({"temp_dir": "zeeps_member:enc", "keep_hours": 6})
+    local = tmp_path / "a.mp4"
+    local.write_bytes(b"v")
+
+    async def main():
+        with pytest.raises(cloudplay.CloudPending, match="이 서버를 거쳐"):
+            await cp.prepare(s, "gds2:GDRIVE/a.mp4", 1, str(local))
+        key = cp.key_of("gds2:GDRIVE/a.mp4", 1)
+        with pytest.raises(cloudplay.CloudPending, match="올리는 중"):        # 올리는 동안 다시 눌러도
+            await cp.prepare(s, "gds2:GDRIVE/a.mp4", 1, str(local))
+        for _ in range(50):
+            if key in cp.copies:
+                break
+            await asyncio.sleep(0.01)
+        assert key in cp.copies and key not in cp.uploads
+        up = [c for c in fake.calls if c[0] == "copyto"][-1]
+        assert up[-2:] == [str(local), f"zeeps_member:enc/{key}.mp4"] and "--drive-server-side-across-configs" not in up
+        assert await cp.prepare(s, "gds2:GDRIVE/a.mp4", 1, str(local)) == key          # 다음부터 복사본으로
+        n = len([c for c in fake.calls if c[0] == "copyto-server-side-fail"])
+        with pytest.raises(cloudplay.CloudPending):
+            await cp.prepare(s, "gds2:GDRIVE/b.mp4", 2, str(local))
+        assert len([c for c in fake.calls if c[0] == "copyto-server-side-fail"]) == n   # 드라이브 안 복사는 다시 안 해 봄
+        with pytest.raises(cloudplay.CloudError) as ei:                               # mount 경로가 없으면 원래 오류
+            await cp.prepare(s, "gds2:GDRIVE/c.mp4", 3, "")
+        assert not isinstance(ei.value, cloudplay.CloudPending)
+        await asyncio.sleep(0.05)
+    asyncio.run(main())
