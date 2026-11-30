@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 219,
+        "version": "1.3.60",
+        "date": "2026-11-30",
+        "title": "텔레그램 채널 숨김: 설정의 채널 목록에 [숨김] - 숨긴 채널은 라이브러리 칩·홈(새 영상·채널 줄·이어보기)·찾기에 안 보이고, Plex·Shyni에서 재생할 곳 고르기(같은 영상)에만 쓰임"
+    },
+    {
         "pr": 218,
         "version": "1.3.59",
         "date": "2026-11-30",

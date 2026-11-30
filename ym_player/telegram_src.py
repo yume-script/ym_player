@@ -2620,6 +2620,8 @@ class TelegramSource:
                 del self.lost[c]
         self.channels = [c for c in self.channels if c not in self.lost]
         self.kinds = {int(c["id"]): c.get("kind", "") for c in chans if c.get("kind") in CHANNEL_KINDS}
+        # 숨긴 채널: 홈·검색·라이브러리 목록에서 빼고, 재생할 곳 고르기(Plex·Shyni의 같은 영상 찾기)에는 그대로
+        self.hidden = {int(c["id"]) for c in chans if c.get("hidden")}
 
     def matches(self, src):
         return (str(src.get("api_id") or "").strip(), str(src.get("api_hash") or "").strip()) == (self.api_id, self.api_hash)

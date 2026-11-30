@@ -2025,6 +2025,12 @@ def _user_channels(request, tg):
     return [c for c in tg.channels if allowed is None or str(c) in allowed]
 
 
+def _listed_channels(request, tg):
+    """홈·검색에 보일 채널: 이 사용자가 볼 수 있는 것 중 숨기지 않은 것 (숨긴 채널은 재생할 곳 고르기에만)"""
+    hidden = getattr(tg, "hidden", set())
+    return [c for c in _user_channels(request, tg) if c not in hidden]
+
+
 @telegram_api
 async def tg_videos(request, tg):
     channel = request.query.get("channel")
@@ -2032,7 +2038,7 @@ async def tg_videos(request, tg):
     if channel and channel.lstrip("-").isdigit():
         channels = [int(channel)] if int(channel) in mine else []
     else:
-        channels = mine
+        channels = _listed_channels(request, tg)   # (여러 채널 찾기·목록: 숨긴 채널은 빼고)
     data = await tg.videos(channels, offset=_int_arg(request, "offset"), limit=_int_arg(request, "limit", 40, 1, 200),
                            q=request.query.get("q", "").strip(), sort=request.query.get("sort", "latest"),
                            user=username(request), kind=request.query.get("kind", ""),
@@ -2314,7 +2320,7 @@ async def tg_home(request, tg):
             return None
         return {"channel": ch, "items": data["items"]}
 
-    mine = _user_channels(request, tg)
+    mine = _listed_channels(request, tg)   # (숨긴 채널은 홈에 안 보임)
     rows = [r for r in await asyncio.gather(*(one(ch) for ch in mine)) if r]
     # 채널이 여럿이면 채널들을 합친 "새로 올라온 영상" 줄도 (사진만 보는 채널은 빼고)
     recent = []

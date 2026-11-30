@@ -164,6 +164,8 @@ def _clean_source(raw, old):
                     ch["name"] = name
                 if c.get("ep_order") in ("asc", "desc"):  # 시리즈 회차 목록 순서 (없으면 1화부터)
                     ch["ep_order"] = c["ep_order"]
+                if c.get("hidden"):   # 숨김: 라이브러리 칩·홈·검색에 안 보임 - Plex·Shyni에서 재생할 곳 고르기(같은 영상)에만 쓰임
+                    ch["hidden"] = True
                 channels.append(ch)
         src["channels"] = channels
     elif stype == "radio":

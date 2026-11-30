@@ -602,14 +602,19 @@ export async function renderSettings(main, _params, query, ctx) {
                     // 화면에 보일 이름 (사이드바·홈·라이브러리). 비우면 텔레그램 채널 이름 그대로
                     const nameIn = h('input', { class: 'input input-sm tg-ch-name', value: (chosen.get(id) || {}).name || '',
                         placeholder: c.title, maxlength: 200, title: '화면에 보일 이름 (비우면 텔레그램 채널 이름)' });
-                    const lock = () => { kindSel.disabled = orderSel.disabled = nameIn.disabled = !chk.checked; };
+                    // 숨김: 라이브러리 칩·홈·검색에 안 보이고, Plex·Shyni에서 재생할 곳 고를 때(같은 영상)에만 쓰인다
+                    const hideChk = h('input', { type: 'checkbox', checked: !!(chosen.get(id) || {}).hidden });
+                    const hideBox = h('label', { class: 'check tg-ch-hide', title: '숨김 - 라이브러리 목록·홈·검색에 안 보이고, 재생할 곳 고르기에만 쓰입니다' },
+                        hideChk, ' 숨김');
+                    const lock = () => { kindSel.disabled = orderSel.disabled = nameIn.disabled = hideChk.disabled = !chk.checked; };
                     lock();
                     const save = () => {
                         if (chk.checked) {
                             const name = nameIn.value.trim();
                             chosen.set(id, { id: c.id, title: c.title, ...(name && name !== c.title ? { name } : {}),
                                 ...(kindSel.value ? { kind: kindSel.value } : {}),
-                                ...(orderSel.value === 'desc' ? { ep_order: 'desc' } : {}) });
+                                ...(orderSel.value === 'desc' ? { ep_order: 'desc' } : {}),
+                                ...(hideChk.checked ? { hidden: true } : {}) });
                         } else chosen.delete(id);
                         lock();
                         src.channels = [...chosen.values()];
@@ -618,11 +623,12 @@ export async function renderSettings(main, _params, query, ctx) {
                     chk.addEventListener('change', save);
                     kindSel.addEventListener('change', save);
                     orderSel.addEventListener('change', save);
+                    hideChk.addEventListener('change', save);
                     nameIn.addEventListener('input', save);
                     list.appendChild(h('div', { class: 'lib-check-row' },
                         h('label', { class: 'check lib-check', title: c.username ? `@${c.username}` : '' },
                             chk, icon(c.kind === 'group' ? 'users' : 'bullhorn'), ` ${c.title}`),
-                        chatIdTag(c.id), nameIn, kindSel, orderSel));
+                        chatIdTag(c.id), nameIn, kindSel, orderSel, hideBox));
                 });
             } catch (e) {
                 clear(list).appendChild(say(`채널 목록 실패: ${e.message}`, 'muted error'));

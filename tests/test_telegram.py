@@ -674,6 +674,39 @@ def test_user_channel_access(env):
     asyncio.run(main())
 
 
+def test_hidden_channel(env):
+    """숨긴 채널: 홈·여러 채널 목록(찾기)에 안 보이고, 그 채널을 직접 열거나 재생하는 것(재생할 곳 고르기)은 그대로"""
+    from aiohttp import CookieJar
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from ym_player import auth, server
+    cfg = config_store.load()
+    cfg["sources"][0]["channels"] = [{"id": 777, "title": "영화 채널", "hidden": True}, {"id": 888, "title": "수다방"}]
+    config_store.save(cfg)
+    env.authorized = True
+
+    async def main():
+        c = TestClient(TestServer(server.create_app()), cookie_jar=CookieJar(unsafe=True))
+        await c.start_server()
+        try:
+            auth.create_user("admin", "adminpw", "admin")
+            await c.post("/api/auth/login", json={"username": "admin", "password": "adminpw"})
+            src = config_store.load()["sources"][0]
+            assert [(ch["id"], ch.get("hidden", False)) for ch in src["channels"]] == [(777, True), (888, False)]
+            assert len((await (await c.get("/api/tg/tg/videos?channel=777&limit=5")).json())["items"]) == 5   # 직접은 그대로
+            items = (await (await c.get("/api/tg/tg/videos?limit=50")).json())["items"]
+            assert all(it["channel"] != 777 for it in items)                                                 # 여러 채널 목록·찾기에서는 빠짐
+            home = await (await c.get("/api/tg/tg/home")).json()
+            assert 777 not in [r["channel"] for r in home["channels"]] and all(v["channel"] != 777 for v in home["recent"])
+            assert (await c.get("/api/tg/tg/video/777/999")).status == 200                                     # 재생은 그대로
+        finally:
+            await c.close()
+    asyncio.run(main())
+    clean = config_store._clean_source({"type": "telegram", "name": "t", "api_id": "1", "api_hash": "h",
+                                        "channels": [{"id": 1, "hidden": True}, {"id": 2, "hidden": 0}]}, None)
+    assert [ch.get("hidden") for ch in clean["channels"]] == [True, None]
+
+
 def test_fix_text_repairs_broken_titles():
     import unicodedata
     t = "영화 제목 1080p"
