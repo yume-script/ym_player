@@ -200,10 +200,12 @@ def test_connection_test_reports(monkeypatch):
     cp = cloudplay.CloudPlay(run=FakeRclone())
 
     class Resp:
-        def __init__(self, status):
-            self.status = status
+        def __init__(self, status, body=b"body", ctype="application/json"):
+            self.status, self.body, self.headers = status, body, {"Content-Type": ctype}
         async def text(self):
-            return "body"
+            return self.body.decode()
+        async def read(self):
+            return self.body
         async def __aenter__(self):
             return self
         async def __aexit__(self, *a):
@@ -212,7 +214,7 @@ def test_connection_test_reports(monkeypatch):
     class Http:
         def __init__(self, status):
             self.status, self.urls = status, []
-        def get(self, url, timeout=0):
+        def get(self, url, timeout=0, headers=None):
             self.urls.append(url)
             return Resp(self.status)
 
@@ -220,13 +222,14 @@ def test_connection_test_reports(monkeypatch):
         s = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp"})
         http = Http(200)
         steps = await cp.test(s, http)
-        assert [x[1] for x in steps] == [True, True, True, True] and "access_token=" in http.urls[0]
+        assert [x[1] for x in steps] == [True, True, True, True, True] and "access_token=" in http.urls[0]
+        assert "복사본이 없어" in steps[-1][2]
         assert "같은 계정" in steps[2][2]
         cp._token.clear()
         steps = await cp.test(cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp", "viewer_remote": "viewer:"}), Http(404))
-        assert steps[-1][1] is False and "공유" in steps[-1][2]
+        assert steps[3][1] is False and "공유" in steps[3][2]
         steps = await cp.test(s, Http(401))
-        assert steps[-1][1] is False and "거절" in steps[-1][2]
+        assert steps[3][1] is False and "거절" in steps[3][2]
         assert (await cp.test(cloudplay.clean_settings({}), Http(200)))[-1][1] is False
         steps = await cp.test(cloudplay.clean_settings({"temp_dir": "g:t", "rclone_config": "/nope/rclone.conf"}), Http(200))
         assert steps == [("rclone.conf", False, "파일이 없습니다: /nope/rclone.conf")]
@@ -340,3 +343,50 @@ def test_upload_fallback_when_server_copy_fails(monkeypatch, tmp_path):
         assert not isinstance(ei.value, cloudplay.CloudPending)
         await asyncio.sleep(0.05)
     asyncio.run(main())
+
+
+def test_connection_test_media_403(monkeypatch):
+    """마지막 복사본 앞 1KB를 받아 보고, 403이면 구글이 보낸 이유 + 헤더로는 되는지 비교"""
+    monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
+    monkeypatch.setattr(folder_watch, "rclone_config", lambda: "")
+    cp = cloudplay.CloudPlay(run=FakeRclone())
+    cp.copies["k" * 20] = {"id": "FID", "path": "gds2:YMP_tmp/x.mp4", "temp": "gds2:YMP_tmp", "at": time.time(), "src": "gds2:x.mp4"}
+    err = json.dumps({"error": {"code": 403, "message": "The download quota for this file has been exceeded.",
+                                "errors": [{"reason": "downloadQuotaExceeded"}]}}).encode()
+
+    class Resp:
+        def __init__(self, status, body, ctype):
+            self.status, self.body, self.headers = status, body, {"Content-Type": ctype}
+        async def text(self):
+            return self.body.decode()
+        async def read(self):
+            return self.body
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *a):
+            return False
+
+    class Http:
+        def __init__(self, header_ok):
+            self.header_ok, self.seen = header_ok, []
+        def get(self, url, timeout=0, headers=None):
+            headers = headers or {}
+            self.seen.append((url, headers))
+            if "alt=media" not in url:
+                return Resp(200, b"{}", "application/json")
+            if "Authorization" in headers and self.header_ok:
+                return Resp(206, b"\0" * 10, "video/mp4")
+            return Resp(403, err, "application/json")
+
+    async def main():
+        s = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp"})
+        http = Http(header_ok=False)
+        steps = await cp.test(s, http)
+        assert steps[-2] == ("영상 받기 (마지막 복사본 앞 1KB)", False,
+                             "HTTP 403: downloadQuotaExceeded: The download quota for this file has been exceeded.")
+        assert steps[-1][1] is False and "권한·한도" in steps[-1][2]
+        assert any(h.get("Range") == "bytes=0-1023" for _, h in http.seen)
+        steps = await cp.test(s, Http(header_ok=True))
+        assert steps[-1][1] is True and "주소에 붙인 토큰" in steps[-1][2]
+    asyncio.run(main())
+    assert cloudplay.google_error(b"<html><b>Forbidden</b> nope</html>") == "Forbidden nope"

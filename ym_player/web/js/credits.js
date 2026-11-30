@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 214,
+        "version": "1.3.55",
+        "date": "2026-11-30",
+        "title": "클라우드 직접 재생 [연결 시험]: 마지막 복사본 앞 1KB를 브라우저와 같은 주소로 받아 보고, 403 등이면 구글이 보낸 이유(downloadQuotaExceeded 등)를 그대로 + 토큰을 헤더로 붙이면 되는지 비교"
+    },
+    {
         "pr": 213,
         "version": "1.3.54",
         "date": "2026-11-30",
