@@ -23,6 +23,32 @@ def test_mode_from_decision():
     assert mp4cache.mode_from_decision({"mode": "transcode", "video": "hevc yuv420p10le", "audio": "aac"}, safari=True) == ("hevc", True)
     assert mp4cache.mode_from_decision({"mode": "transcode", "video": "vp9"}, safari=True) == (None, False)
     assert mp4cache.mode_from_decision({"mode": "direct"}) == (None, False)
+
+
+def test_hevc_chrome_and_safari_dolby():
+    """크롬·엣지가 HEVC를 연다고 하면 HEVC도 포장만 (10비트는 10비트를 열 때만), Safari는 돌비 소리를 그대로"""
+    hevc8 = {"mode": "transcode", "video": "hevc", "audio": "aac"}
+    hevc10 = {"mode": "transcode", "video": "hevc yuv420p10le", "audio": "ac3"}
+    assert mp4cache.mode_from_decision(hevc8, hevc=True) == ("hevc", True)
+    assert mp4cache.mode_from_decision(hevc8) == (None, False)                          # HEVC를 못 여는 브라우저
+    assert mp4cache.mode_from_decision(hevc10, hevc=True) == (None, False)              # 8비트만 염
+    assert mp4cache.mode_from_decision(hevc10, hevc10=True) == ("hevc", False)          # 크롬: AC3는 AAC로
+    assert mp4cache.mode_from_decision(hevc10, safari=True) == ("hevc", True)           # Safari: 돌비 그대로
+    dolby = {"mode": "audio", "video": "h264", "audio": "eac3"}
+    assert mp4cache.mode_from_decision(dolby, safari=True) == ("remux", True)
+    assert mp4cache.mode_from_decision(dolby) == ("audio", False)
+    assert mp4cache.mode_from_decision({"mode": "audio", "audio": "dts"}, safari=True) == ("audio", False)
+    # 갈래: 모두가 쓰는 MP4는 "", Safari 돌비·HEVC는 "s", 크롬 HEVC는 "h"/"h10"
+    assert mp4cache.job_variant({"audio": "aac"}, "remux", True) == ""
+    assert mp4cache.job_variant(dolby, "remux", True, safari=True) == "s"
+    assert mp4cache.job_variant(hevc8, "hevc", True, safari=True) == "s"
+    assert mp4cache.job_variant(hevc8, "hevc", True) == "h" and mp4cache.job_variant(hevc10, "hevc", False) == "h10"
+    k = "a" * 24
+    assert mp4cache.lookup_keys(k) == [k]
+    assert mp4cache.lookup_keys(k, safari=True) == [mp4cache.variant_key(k, "s"), k]
+    assert mp4cache.lookup_keys(k, hevc=True, hevc10=True) == [mp4cache.variant_key(k, "h10"), mp4cache.variant_key(k, "h"), k]
+    assert len({mp4cache.variant_key(k, v) for v in ("s", "h", "h10")}) == 3
+    mp4cache.path_of(mp4cache.variant_key(k, "s"))                                         # 파일 이름으로 쓸 수 있는 키
     a, b = mp4cache.make_key("plex", 1), mp4cache.make_key("plex", 1)
     assert a == b and len(a) == 24 and mp4cache.make_key("plex", 2) != a
 
