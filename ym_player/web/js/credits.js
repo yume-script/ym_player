@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 220,
+        "version": "1.3.61",
+        "date": "2026-12-01",
+        "title": "HEVC 덜 변환하기: 크롬·엣지가 HEVC를 열면(그래픽카드 지원, 10비트는 10비트를 열 때만) Plex 변환 대신 영상 그대로 MP4로 포장만 · 아이폰·아이패드(Safari)는 돌비(AC3·E-AC3) 소리를 AAC로 바꾸지 않고 그대로(5.1채널) · 만든 MP4는 브라우저 갈래별로 따로"
+    },
+    {
         "pr": 219,
         "version": "1.3.60",
         "date": "2026-11-30",

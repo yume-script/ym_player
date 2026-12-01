@@ -2193,17 +2193,32 @@ async def mp4_plex(request):
         return web.json_response({"success": True, "mode": None, "reason": f"파일이 커서({size_gb:.1f}GB) MP4로 만들지 않음"})
     url = f"{src['url']}{part['key']}?X-Plex-Token={quote(str(src.get('token') or ''))}"
     key = mp4cache.make_key("plex", src["id"], part.get("id") or part["key"], part.get("size") or 0, part.get("updatedAt") or m.get("updatedAt") or "")
-    job = mp4cache.job(key)
-    if job is None or job.state == "error":
+    job = _mp4_existing(key, body)
+    if job is None:
         try:
             info = await transcode.probe(url)
         except Exception as e:  # noqa: BLE001
             return web.json_response({"success": True, "mode": None, "reason": f"형식 확인 실패: {e}"[:200]})
-        mode, copy_audio = mp4cache.mode_from_decision(transcode.decide(info), bool(body.get("safari")))
+        decision = transcode.decide(info)
+        mode, copy_audio = _mp4_mode(decision, body)
         if not mode:
             return web.json_response({"success": True, "mode": None, "reason": "다시 압축해야 하는 형식"})
+        key = mp4cache.variant_key(key, mp4cache.job_variant(decision, mode, copy_audio, bool(body.get("safari"))))
         job = await mp4cache.ensure(key, url, mode, (m.get("duration") or media.get("duration") or 0) / 1000, copy_audio)
     return _mp4_reply(job, size_gb)
+
+
+def _mp4_mode(decision, body):
+    return mp4cache.mode_from_decision(decision, bool(body.get("safari")), bool(body.get("hevc")), bool(body.get("hevc10")))
+
+
+def _mp4_existing(key, body):
+    """이 브라우저가 쓸 수 있는 이미 만든(또는 만드는 중인) MP4 - 없거나 실패했으면 None"""
+    for k in mp4cache.lookup_keys(key, bool(body.get("safari")), bool(body.get("hevc")), bool(body.get("hevc10"))):
+        j = mp4cache.job(k)
+        if j is not None and j.state != "error":
+            return j
+    return None
 
 
 @telegram_api
@@ -2219,12 +2234,13 @@ async def mp4_tg(request, tg):
     if size_gb > mp4cache.max_source_gb():
         return web.json_response({"success": True, "mode": None, "reason": f"파일이 커서({size_gb:.1f}GB) MP4로 만들지 않음"})
     key = mp4cache.make_key("tg", tg.sid, channel, msg, row.get("size") or 0)
-    job = mp4cache.job(key)
-    if job is None or job.state == "error":
+    job = _mp4_existing(key, body)
+    if job is None:
         decision = await _tg_decision(request, tg, channel, msg)
-        mode, copy_audio = mp4cache.mode_from_decision(decision, bool(body.get("safari")))
+        mode, copy_audio = _mp4_mode(decision, body)
         if not mode:
             return web.json_response({"success": True, "mode": None, "reason": decision.get("reason") or ""})
+        key = mp4cache.variant_key(key, mp4cache.job_variant(decision, mode, copy_audio, bool(body.get("safari"))))
         await tg.authorized_client()
         _token, url = _internal_url(request, tg, channel, msg)
         job = await mp4cache.ensure(key, url, mode, float(row.get("duration") or 0), copy_audio)

@@ -86,15 +86,51 @@ def mp4_mode(info, safari=False):
     return None
 
 
-def mode_from_decision(d, safari=False):
-    """transcode.decide()의 결과(또는 텔레그램 재생 판단) -> (방법, 소리 그대로인지). 만들지 않으면 (None, False)"""
+_DOLBY = {"ac3", "eac3"}   # 애플 기기(Safari)는 MP4 안의 돌비(AC3·E-AC3) 소리를 그대로 낸다 - 5.1채널도
+
+
+def mode_from_decision(d, safari=False, hevc=False, hevc10=False):
+    """transcode.decide()의 결과(또는 텔레그램 재생 판단) -> (방법, 소리 그대로인지). 만들지 않으면 (None, False)
+    safari: 아이폰·아이패드·맥 Safari - HEVC를 그대로, 돌비(AC3·E-AC3) 소리도 그대로
+    hevc / hevc10: 그 밖의 브라우저(크롬·엣지)가 HEVC 8비트 / 10비트를 연다고 알려 왔을 때 - HEVC를 그대로 (소리는 AAC만 그대로)"""
     d = d or {}
+    audio = str(d.get("audio") or "").lower()
+    if d.get("mode") == "audio" and safari and audio in _DOLBY:
+        return "remux", True
     if d.get("mode") in ("remux", "audio"):
         return d["mode"], d["mode"] == "remux"
-    video = str(d.get("video") or "").split(" ")[0].lower()
-    if safari and d.get("mode") == "transcode" and video in _HEVC:
-        return "hevc", str(d.get("audio") or "").lower() in ("aac", "")
+    vparts = str(d.get("video") or "").lower().split(" ")
+    video, ten = vparts[0], len(vparts) > 1 and "10" in vparts[1]
+    if d.get("mode") == "transcode" and video in _HEVC:
+        if safari:
+            return "hevc", audio in ("aac", "") or audio in _DOLBY
+        if hevc10 or (hevc and not ten):
+            return "hevc", audio in ("aac", "")
     return None, False
+
+
+def job_variant(d, mode, copy_audio, safari=False):
+    """만든 MP4를 아무 브라우저나 열 수 있으면 "" - 아니면 갈래 ("s" Safari, "h"/"h10" HEVC를 여는 크롬·엣지).
+    같은 원본이라도 갈래마다 따로 만들어 둔다 (Safari용 돌비 소리 MP4를 크롬이 받으면 소리가 안 남)"""
+    audio = str((d or {}).get("audio") or "").lower()
+    if safari and copy_audio and audio in _DOLBY:
+        return "s"
+    if mode == "hevc":
+        if safari:
+            return "s"
+        vparts = str((d or {}).get("video") or "").lower().split(" ")
+        return "h10" if len(vparts) > 1 and "10" in vparts[1] else "h"
+    return ""
+
+
+def variant_key(key, variant):
+    return make_key(key, variant) if variant else key
+
+
+def lookup_keys(key, safari=False, hevc=False, hevc10=False):
+    """이 브라우저가 쓸 수 있는 이미 만든 MP4를 찾을 순서 (자기 갈래 먼저, 끝에 모두가 쓰는 것)"""
+    vs = ["s"] if safari else (["h10"] if hevc10 else []) + (["h"] if hevc or hevc10 else [])
+    return [variant_key(key, v) for v in vs] + [key]
 
 
 def build_args(url, mode, out, copy_audio=False):

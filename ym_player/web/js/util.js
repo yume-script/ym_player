@@ -208,11 +208,25 @@ export async function prepareMp4(path, body = {}, isCurrent = () => true) {
         + ' - 한 번 바꾸면 다음부터는 바로 틉니다')) : null;
 }
 
+/**
+ * 이 브라우저(Safari 말고 - 크롬·엣지 등)가 HEVC를 MP4로 여나: {hevc: 8비트, hevc10: 10비트}.
+ * 그래픽카드가 HEVC를 풀 수 있으면 크롬 107+·엣지가 "probably"라고 답한다 -> 서버가 HEVC를 다시 압축하지 않고 포장만 바꾼다
+ */
+const HEVC_OK = (() => {
+    if (IS_SAFARI || typeof document === 'undefined') return {};
+    try {
+        const v = document.createElement('video');
+        const ok = (c) => v.canPlayType(`video/mp4; codecs="${c}"`) === 'probably'
+            || (typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(`video/mp4; codecs="${c}"`));
+        return { hevc: ok('hvc1.1.6.L120.90'), hevc10: ok('hvc1.2.4.L120.90') };
+    } catch (e) { return {}; }
+})();
+
 /** MP4 만들기를 시작만 하고 바로 돌아온다: {state: 'done'|'running', key, url, mode} 또는 null (만들 수 없는 형식·꺼 둠) */
 export async function startMp4(path, body = {}) {
     if (!preferMp4()) return null;
     try {
-        const j = await api(path, { method: 'POST', json: { ...body, safari: IS_SAFARI } });
+        const j = await api(path, { method: 'POST', json: { ...body, safari: IS_SAFARI, ...HEVC_OK } });
         return j && (j.state === 'running' || (j.state === 'done' && j.url)) ? j : null;
     } catch (e) {
         return null;
