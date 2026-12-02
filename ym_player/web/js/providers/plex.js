@@ -111,6 +111,8 @@ export const QUALITIES = [
     { id: '1000', label: '480p 1Mbps', res: '854x480' },
 ];
 const QUALITY_KEY = 'yp_plex_quality';
+// 끊김이 잦아 재생기가 자동으로 낮춘 화질 - 이 탭에서만 기억 (다음 화도 그 화질로. 화질을 직접 고르면 잊음, 저장한 화질은 그대로)
+let autoQuality = null;
 
 // 브라우저 <video>로 그대로 틀 수 있는 조합이면 트랜스코딩 없이 원본 파일을 바로 준다
 function canDirectPlay(media, audioOnly) {
@@ -440,7 +442,7 @@ export class PlexProvider {
      * opts.audioId    이 음성 트랙으로. 없으면 Plex에 저장된 선택
      * opts.quality    QUALITIES의 id. 없으면 지난번 고른 것
      */
-    async getPlayback(id, { fromStart = false, startAt = null, subtitleId, audioId, quality, plexOnly = false, forceHls = false } = {}) {
+    async getPlayback(id, { fromStart = false, startAt = null, subtitleId, audioId, quality, plexOnly = false, forceHls = false, auto = false } = {}) {
         const mc = await this.req(`/library/metadata/${id}`, { includeGuids: 1 });
         const m = (mc.Metadata || [])[0];
         const media = m && (m.Media || [])[0];
@@ -482,9 +484,12 @@ export class PlexProvider {
         // 브라우저는 파일 안의 다른 음성 트랙을 고를 수 없다 -> 기본 트랙이 아니면 Plex 변환으로
         const otherAudio = !!audio && !audio.def && audios.length > 1;
 
-        if (quality !== undefined) storeSet(QUALITY_KEY, quality);
-        // 화질을 직접 고른 적이 없으면 원본, 데이터 절약이 켜져 있으면 720p 2Mbps
-        const q = QUALITIES.find((x) => x.id === (quality ?? (storeGet(QUALITY_KEY, '') || (dataSaver() ? '2000' : 'original')))) || QUALITIES[0];
+        if (quality !== undefined && auto) autoQuality = quality;   // 자동으로 낮춤: 이 탭에서만
+        else if (quality !== undefined) { storeSet(QUALITY_KEY, quality); autoQuality = null; }
+        // 화질을 직접 고른 적이 없으면 원본, 데이터 절약이 켜져 있으면 720p 2Mbps (자동으로 낮춘 화질이 그보다 낮으면 그것)
+        const pick = quality ?? (storeGet(QUALITY_KEY, '') || (dataSaver() ? '2000' : 'original'));
+        const qi = (x) => QUALITIES.findIndex((y) => y.id === x);
+        const q = QUALITIES[Math.max(qi(pick), autoQuality ? qi(autoQuality) : -1)] || QUALITIES[0];
 
         const session = uuid();
         // 상세 화면의 [이어보기] 버튼과 같은 기준: 30초 넘게 봤고 거의 끝까지 보진 않았을 때만 이어서
@@ -601,6 +606,8 @@ export class PlexProvider {
             // 음성/화질을 바꾸면 그 위치부터 다시 불러온다 (자막 선택은 Plex에 저장돼 있어 그대로)
             selectAudio: async (aid, atSec) => ({ reload: await this.getPlayback(id, { startAt: atSec, audioId: aid }) }),
             selectQuality: async (qid, atSec) => ({ reload: await this.getPlayback(id, { startAt: atSec, quality: qid }) }),
+            // 재생기가 끊김이 잦을 때 부른다: 한 단계 낮은 화질로 그 자리부터 (저장하지 않고 이 탭에서만 기억)
+            lowerQuality: async (qid, atSec) => ({ reload: await this.getPlayback(id, { startAt: atSec, quality: qid, auto: true }) }),
             selectSubtitle: async (subId, atSec) => {
                 const st = subs.find((x) => x.id === subId) || null;
                 const needsBurn = !!st && !st.text;
