@@ -19,25 +19,38 @@ let cloudOn = null;
 const cloudInfo = () => (cloudOn = cloudOn || api('/api/cloud-play').catch(() => ({ enabled: false, why: '서버에 물어보지 못함' })));
 // 크롬 계열(크롬·엣지·삼성 인터넷 등, 아이폰·아이패드 제외 - 거기선 모두 Safari 엔진)은 H.264 영상의 MKV도 그대로 연다
 const IS_CHROMIUM = typeof navigator !== 'undefined' && !IS_SAFARI && !IS_IOS && /Chrome\/|Chromium\//.test(navigator.userAgent);
-/** 클라우드 직접 재생으로 브라우저가 그대로 열 수 있나: MP4(H.264) + 크롬 계열이면 MKV(H.264, 소리 AAC·MP3·Opus·FLAC)도 */
+// 돌비 소리(AC3·EAC3): 브라우저마다 다르다 (크롬은 운영체제 디코더를 빌릴 때만, 엣지(윈도우)·Safari는 대체로 됨) -> 브라우저에 직접 묻는다
+const DOLBY = { ac3: 'ac-3', eac3: 'ec-3' };
+const dolbyCache = {};
+function canDolby(a) {
+    if (!DOLBY[a]) return false;
+    if (!(a in dolbyCache)) {
+        let ok = false;
+        try { ok = !!document.createElement('video').canPlayType(`video/mp4; codecs="${DOLBY[a]}"`); } catch (e) { /* 무시 */ }
+        dolbyCache[a] = ok;
+    }
+    return dolbyCache[a];
+}
+/** 클라우드 직접 재생으로 브라우저가 그대로 열 수 있나: MP4(H.264) + 크롬 계열이면 MKV(H.264, 소리 AAC·MP3·Opus·FLAC)도.
+ *  소리가 AC3·EAC3면 브라우저가 낼 수 있다고 할 때만 (재생기가 실제로 소리가 나는지 확인하고 아니면 Plex로 - checkAudio) */
 function cloudPlayable(media) {
     if (!media) return false;
     const c = (media.container || '').toLowerCase();
-    if (['mp4', 'm4v', 'mov'].includes(c)) return canDirectPlay(media, false);
     const v = (media.videoCodec || '').toLowerCase(), a = (media.audioCodec || '').toLowerCase();
-    return IS_CHROMIUM && c === 'mkv' && v === 'h264' && (!a || ['aac', 'mp3', 'opus', 'flac'].includes(a));
+    if (['mp4', 'm4v', 'mov'].includes(c)) return canDirectPlay(media, false) || (v === 'h264' && canDolby(a));
+    return IS_CHROMIUM && c === 'mkv' && v === 'h264' && (!a || ['aac', 'mp3', 'opus', 'flac'].includes(a) || canDolby(a));
 }
 /** cloudPlayable이 아닐 때 그 이유 (재생할 곳 고르기 창에 보여 줌) */
 function cloudFormatWhy(media) {
     const c = (media.container || '').toLowerCase(), v = (media.videoCodec || '').toLowerCase(), a = (media.audioCodec || '').toLowerCase();
     const what = [c, v, a].filter(Boolean).map((x) => x.toUpperCase()).join(' · ');
     if (['mp4', 'm4v', 'mov'].includes(c)) {
-        return `${what} - MP4지만 이 브라우저가 그대로 못 여는 코덱 (영상 H.264 + 소리 ${IS_SAFARI ? 'AAC만 - Safari' : 'AAC·MP3'}만 됨)`;
+        return `${what} - MP4지만 이 브라우저가 그대로 못 여는 코덱 (영상 H.264 + 소리 ${IS_SAFARI ? 'AAC만 - Safari' : 'AAC·MP3'}, 브라우저가 지원하면 AC3·EAC3도 됨)`;
     }
     if (c === 'mkv') {
         if (v !== 'h264') return `${what} - MKV는 영상이 H.264일 때만 됨 (HEVC 등은 브라우저가 못 엶)`;
         if (!IS_CHROMIUM) return `${what} - MKV는 크롬·엣지 등 크롬 계열 브라우저에서만 됨 (아이폰·아이패드·Safari·파이어폭스는 MP4만)`;
-        return `${what} - MKV의 소리가 ${a.toUpperCase()}라 브라우저가 못 냄 (AAC·MP3·Opus·FLAC만 됨)`;
+        return `${what} - MKV의 소리가 ${a.toUpperCase()}라 이 브라우저가 못 냄 (AAC·MP3·Opus·FLAC, 브라우저가 지원하면 AC3·EAC3도 됨)`;
     }
     return `${what || '형식 모름'} - MP4(H.264) 또는 H.264 영상의 MKV만 됨`;
 }
@@ -564,6 +577,9 @@ export class PlexProvider {
             fallback: cloud ? async (at) => this.getPlayback(id, { startAt: at, plexOnly: true })
                 : kind === 'direct' && !audioOnly ? async (at) => this.getPlayback(id, { startAt: at, plexOnly: true, forceHls: true }) : null,
             ...(cloud ? { engineNote: '구글 드라이브 · 원본 (이 서버를 거치지 않음)' } : {}),
+            // 돌비 소리를 브라우저가 낸다고 해서 드라이브로 틀었으면: 실제로 소리가 안 나면 재생기가 보던 자리에서 Plex로
+            ...(cloud && DOLBY[(media.audioCodec || '').toLowerCase()] ? { checkAudio: true,
+                silenceNote: `이 브라우저가 ${(media.audioCodec || '').toUpperCase()} 소리를 내지 못해 이어서 Plex로 재생합니다.` } : {}),
             ...(mp4 ? { engineNote: `MP4로 바꿔 재생 (${{ remux: '포장만', audio: '음성 AAC', hevc: 'HEVC 그대로' }[mp4.mode] || '다시 압축 안 함'})` } : {}),
             ...(mp4Job ? {
                 altNote: 'MP4 준비 중 - 다 되면 바꿔 재생',

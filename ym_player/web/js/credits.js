@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 222,
+        "version": "1.3.63",
+        "date": "2026-12-02",
+        "title": "구글 드라이브에서 바로 재생: 소리가 AC3·EAC3(돌비)인 MKV·MP4도 브라우저가 낼 수 있다고 하면(크롬이 운영체제 디코더를 빌릴 때, 엣지·Safari 등) 드라이브에서 바로 · 실제로 소리가 안 나면(3초 재생 뒤 풀어낸 소리 0) 보던 자리에서 Plex로"
+    },
+    {
         "pr": 221,
         "version": "1.3.62",
         "date": "2026-12-02",

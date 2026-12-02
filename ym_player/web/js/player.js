@@ -494,6 +494,7 @@ class Player {
         pb.startRetried = false;
         this.engineEl.textContent = pb.engineNote || (pb.altNote ? `${label} · ${pb.altNote}` : label);
         if (pb.upgrade && !pb._upgrading) this._watchUpgrade(pb);   // 뒤에서 MP4를 만드는 중이면 다 됐을 때 갈아타기
+        if (pb.checkAudio && pb.fallback) this._watchSilence(pb);   // 소리를 실제로 내는지 (브라우저가 된다고 했지만 못 낼 수도)
         this.playingSince = this.video.currentTime || 0;
         this._hideMsg();
         if (pb.channel) channelHealth.set(pb.channel.id, 'online');
@@ -1777,6 +1778,37 @@ class Player {
         }
         const size = storeGet('yp_cue_size', 'm');
         this.subSizes.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.dataset.size === size));
+    }
+
+    /**
+     * 브라우저가 소리 형식(EAC3 등)을 낸다고 해서 원본으로 틀었는데 실제로는 영상만 나오는 경우가 있다 (오류가 안 나서 fallback이 안 불림).
+     * 재생이 3초 넘게 진행됐는데 풀어낸 소리가 0바이트면(크롬 계열 webkitAudioDecodedByteCount) 보던 자리에서 fallback(Plex)으로.
+     * 그 값을 모르는 브라우저는 확인하지 않는다.
+     */
+    _watchSilence(pb) {
+        const v = this.video;
+        if (typeof v.webkitAudioDecodedByteCount !== 'number') return;
+        const from = v.currentTime || 0;
+        let tries = 0;
+        const tick = async () => {
+            if (this.pb !== pb) return;
+            if ((v.currentTime || 0) - from < 3) {   // 아직 충분히 안 돌았음 (멈춰 있거나 버퍼링) - 2분까지 기다림
+                if (++tries < 120) setTimeout(tick, 1000);
+                return;
+            }
+            if (v.webkitAudioDecodedByteCount > 0) return;
+            console.warn('[Player] 소리가 안 나와 서버 쪽으로 다시 엽니다 (브라우저가 이 소리 형식을 못 냄)');
+            const paused = v.paused;
+            try {
+                const next = await pb.fallback(this._pos());
+                if (!next || this.pb !== pb) return;
+                next.startTime = this._pos();
+                toast(pb.silenceNote || '이 브라우저가 소리를 내지 못해 이어서 Plex로 재생합니다.', 'info', 6000);
+                await this.start(next, null, { auto: true });
+                if (paused) { try { v.pause(); } catch (e) { /* 무시 */ } }
+            } catch (e) { console.warn('[Player] 소리 확인 후 다시 열기 실패:', e.message); }
+        };
+        setTimeout(tick, 1000);
     }
 
     /** 지금은 Plex(HLS 등)로 틀고 뒤에서 MP4를 만드는 중: 다 되면 보던 자리에서 MP4로 다시 불러온다 (멈춰 있었으면 멈춘 채로) */
