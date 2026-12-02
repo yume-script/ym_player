@@ -40,6 +40,12 @@ function cloudPlayable(media) {
     if (['mp4', 'm4v', 'mov'].includes(c)) return canDirectPlay(media, false) || (v === 'h264' && canDolby(a));
     return IS_CHROMIUM && c === 'mkv' && v === 'h264' && (!a || ['aac', 'mp3', 'opus', 'flac'].includes(a) || canDolby(a));
 }
+/** 그대로는 못 열지만(소리가 EAC3 등, Safari의 MKV) 영상이 H.264면: 서버가 소리만 AAC로 바꾼 MP4를 만들어 드라이브에 올려 두고 그것으로 */
+function cloudAacCandidate(media) {
+    if (!media || cloudPlayable(media)) return false;
+    const c = (media.container || '').toLowerCase(), v = (media.videoCodec || '').toLowerCase();
+    return v === 'h264' && ['mkv', 'mp4', 'm4v', 'mov'].includes(c);
+}
 /** cloudPlayable이 아닐 때 그 이유 (재생할 곳 고르기 창에 보여 줌) */
 function cloudFormatWhy(media) {
     const c = (media.container || '').toLowerCase(), v = (media.videoCodec || '').toLowerCase(), a = (media.audioCodec || '').toLowerCase();
@@ -489,8 +495,10 @@ export class PlexProvider {
         // forceHls: 원본(또는 MP4)을 브라우저가 못 열어 다시 부를 때 - 처음부터 Plex 변환(HLS)으로
         const original = !burn && !otherAudio && q.id === 'original' && !forceHls;
         // 클라우드 직접 재생을 골랐으면: 드라이브 임시 폴더의 복사본을 브라우저가 바로 (못 하면 아래 Plex 재생으로)
-        if (!plexOnly && route && route.via === 'cloud' && original && !audioOnly && cloudPlayable(media)) {
-            const cu = await this._cloudUrl(id);
+        let cloudAac = false;
+        if (!plexOnly && route && route.via === 'cloud' && original && !audioOnly && (cloudPlayable(media) || cloudAacCandidate(media))) {
+            cloudAac = !cloudPlayable(media);
+            const cu = await this._cloudUrl(id, cloudAac);
             if (cu) { url = cu; kind = 'direct'; cloud = true; }
         }
         // 브라우저가 그대로 못 여는 원본(MKV 안의 H.264 등)은 HLS 변환보다 서버가 MP4로 바꿔 둔 파일로
@@ -576,9 +584,9 @@ export class PlexProvider {
             // (클라우드 직접 재생이 안 되면(토큰 거절·복사본 없음) 보던 자리에서 Plex로 - 원본이 되면 원본, 아니면 변환)
             fallback: cloud ? async (at) => this.getPlayback(id, { startAt: at, plexOnly: true })
                 : kind === 'direct' && !audioOnly ? async (at) => this.getPlayback(id, { startAt: at, plexOnly: true, forceHls: true }) : null,
-            ...(cloud ? { engineNote: '구글 드라이브 · 원본 (이 서버를 거치지 않음)' } : {}),
+            ...(cloud ? { engineNote: cloudAac ? '구글 드라이브 · 소리 AAC로 바꾼 MP4 (이 서버를 거치지 않음)' : '구글 드라이브 · 원본 (이 서버를 거치지 않음)' } : {}),
             // 돌비 소리를 브라우저가 낸다고 해서 드라이브로 틀었으면: 실제로 소리가 안 나면 재생기가 보던 자리에서 Plex로
-            ...(cloud && DOLBY[(media.audioCodec || '').toLowerCase()] ? { checkAudio: true,
+            ...(cloud && !cloudAac && DOLBY[(media.audioCodec || '').toLowerCase()] ? { checkAudio: true,
                 silenceNote: `이 브라우저가 ${(media.audioCodec || '').toUpperCase()} 소리를 내지 못해 이어서 Plex로 재생합니다.` } : {}),
             ...(mp4 ? { engineNote: `MP4로 바꿔 재생 (${{ remux: '포장만', audio: '음성 AAC', hevc: 'HEVC 그대로' }[mp4.mode] || '다시 압축 안 함'})` } : {}),
             ...(mp4Job ? {
@@ -651,8 +659,11 @@ export class PlexProvider {
             return tg && tg.kind === 'telegram' ? { kind: 'telegram', pid: tg.id, id: `${x.channel}:${x.msg}`, hit: x,
                 label: tg.channelTitle ? tg.channelTitle(x.channel) : tg.name, sub: [tg.name, x.how].filter(Boolean).join(' · ') || x.title || '' } : null;
         }).filter(Boolean);
-        const cloudPlaces = cloud.ok
-            ? [{ kind: 'cloud', pid: this.id, id: String(id), label: '구글 드라이브', sub: `${(m.Media[0].container || '').toUpperCase()} 원본 · 집 서버·회선을 거치지 않음 (처음엔 복사하느라 몇 초)` }] : [];
+        const md = m.Media[0], C = (md.container || '').toUpperCase(), A = (md.audioCodec || '').toUpperCase();
+        const cloudPlaces = !cloud.ok ? [] : [{ kind: 'cloud', pid: this.id, id: String(id), label: '구글 드라이브',
+            sub: !cloud.aac ? `${C} 원본 · 집 서버·회선을 거치지 않음 (처음엔 복사하느라 몇 초)`
+                : cloud.ready ? `소리를 AAC로 바꾼 MP4 (준비됨) · 집 서버·회선을 거치지 않음`
+                : `${C}·${A} → 소리를 AAC로 바꾼 MP4를 만들어 내 드라이브에 올림 · 이번엔 Plex로, 다 올리면 다음부터 드라이브에서` }];
         const places = [...cloudPlaces, ...tgPlaces, ...others];
         if (!places.length) return id;
         const pref = storeGet(PLEX_TG_CHOICE_KEY, 'ask');
@@ -697,7 +708,8 @@ export class PlexProvider {
         if (!['movie', 'episode', 'clip'].includes(m && m.type) || !media) return { ok: false, why: '' };
         const info = await cloudInfo();
         if (!info.enabled) return { ok: false, why: info.why || '꺼져 있음' };
-        if (!cloudPlayable(media)) return { ok: false, why: cloudFormatWhy(media) };
+        const aac = cloudAacCandidate(media);   // 소리만 AAC로 바꾼 MP4를 올려서 (처음 한 번은 만들고 올리느라 Plex로)
+        if (!cloudPlayable(media) && !aac) return { ok: false, why: cloudFormatWhy(media) };
         // 드라이브에서 바로 재생은 서비스 워커가 받아 준다 - 이 페이지를 서비스 워커가 맡고 있을 때만
         const sw = typeof navigator !== 'undefined' && navigator.serviceWorker;
         if (!sw || !sw.controller) {
@@ -707,17 +719,17 @@ export class PlexProvider {
                 : '서비스 워커가 아직 이 페이지를 맡지 않음 - 새로고침(F5) 후 다시' };
         }
         try {
-            await api(`/api/cloud-play/${encodeURIComponent(this.id)}`, { method: 'POST', json: { id: String(id), check: true } });
-            return { ok: true };
+            const r = await api(`/api/cloud-play/${encodeURIComponent(this.id)}`, { method: 'POST', json: { id: String(id), check: true, ...(aac ? { aac: true } : {}) } });
+            return aac ? { ok: true, aac: true, ready: !!r.ready } : { ok: true };
         } catch (e) {
             return { ok: false, why: e.message };
         }
     }
 
     /** 클라우드 직접 재생 준비 (서버가 드라이브 임시 폴더로 복사) -> 재생 주소, 못 하면 null (Plex로) */
-    async _cloudUrl(id) {
+    async _cloudUrl(id, aac = false) {
         try {
-            const r = await api(`/api/cloud-play/${encodeURIComponent(this.id)}`, { method: 'POST', json: { id: String(id) } });
+            const r = await api(`/api/cloud-play/${encodeURIComponent(this.id)}`, { method: 'POST', json: { id: String(id), ...(aac ? { aac: true } : {}) } });
             return r.url || null;
         } catch (e) {
             console.warn('[Plex] 클라우드 직접 재생 준비 실패, Plex로:', e.message);

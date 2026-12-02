@@ -331,17 +331,10 @@ class CloudPlay:
            - 받는 것은 rclone mount가 하므로 rclone 캐시에도 남는다 (두 곳에). 올리는 동안은 CloudPending (이번엔 Plex로)"""
         self.use(settings)
         key = self.key_of(remote_src, size)
-        keep = settings["keep_hours"] * 3600
         lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:
-            c = self.copies.get(key)
-            if c and time.time() - c["at"] < keep - 3600 and c["temp"] == settings["temp_dir"]:
-                try:   # (드라이브에서 지워졌으면 - 직접 지움·예전 정리 - 다시 복사)
-                    if await self._stat_id(c["path"]) == c["id"]:
-                        return key
-                except CloudError:
-                    pass
-                self.copies.pop(key, None)
+            if await self.ready(settings, key):
+                return key
             up = self.uploads.get(key)
             if up and up["state"] == "올리는 중":
                 raise CloudPending(f"내 드라이브로 올리는 중입니다 ({up['name']}) - 이번에는 Plex로 재생하고, 다 올리면 다음부터 드라이브에서 바로 재생합니다.")
@@ -376,13 +369,61 @@ class CloudPlay:
         asyncio.ensure_future(self.sweep(settings))
         return key
 
+    async def ready(self, settings, key):
+        """임시 폴더에 쓸 수 있는 복사본이 있나 (보관 시간이 1시간 넘게 남았고 드라이브에 그대로 있음)"""
+        self.use(settings)
+        c = self.copies.get(key)
+        if c and time.time() - c["at"] < settings["keep_hours"] * 3600 - 3600 and c["temp"] == settings["temp_dir"]:
+            try:   # (드라이브에서 지워졌으면 - 직접 지움·예전 정리 - 다시)
+                if await self._stat_id(c["path"]) == c["id"]:
+                    return True
+            except CloudError:
+                pass
+            self.copies.pop(key, None)
+        return False
+
+    async def prepare_file(self, settings, key, local_path, name, wait=None, note=""):
+        """이 서버에서 만든 파일(소리를 AAC로 바꾼 MP4 등)을 임시 폴더로 올린다 -> 키 (이미 올라가 있으면 바로).
+        아직이면 뒤에서 (wait가 있으면 파일이 다 만들어지길 기다렸다가) 올리기 시작하고 CloudPending (이번엔 Plex로)"""
+        self.use(settings)
+        lock = self._locks.setdefault(key, asyncio.Lock())
+        async with lock:
+            if await self.ready(settings, key):
+                return key
+            up = self.uploads.get(key)
+            if not (up and up["state"] in ("올리는 중", "만드는 중")):
+                ext = os.path.splitext(local_path)[1].lower() or ".mp4"
+                up = self.uploads[key] = {"state": "만드는 중" if wait else "올리는 중", "name": name, "at": time.time(),
+                                          "note": note, "size": 0}
+                asyncio.ensure_future(self._make_then_upload(settings, key, local_path, f"{settings['temp_dir']}/{key}{ext}", name, wait))
+            what = "만드는 중이고 다 되면 내 드라이브로 올리기" if up["state"] == "만드는 중" else "내 드라이브로 올리는 중"
+            raise CloudPending(f"{note or name}: {what}입니다 - 이번에는 Plex로 재생하고, 다 올리면 다음부터 드라이브에서 바로 재생합니다.")
+
+    async def _make_then_upload(self, settings, key, local_path, dst, name, wait):
+        up = self.uploads[key]
+        if wait is not None:
+            try:
+                ok = await wait()
+            except Exception as e:  # noqa: BLE001
+                ok, up["note"] = False, str(e)[-200:]
+            if not ok or not os.path.isfile(local_path):
+                up.update(state="실패", note=up.get("note") or "파일을 만들지 못함", at=time.time())
+                log.warning("클라우드 재생: 올릴 파일을 만들지 못함: %s", name)
+                return
+            up.update(state="올리는 중", at=time.time())
+        await self._upload(settings, key, local_path, dst, name)
+
     async def _upload(self, settings, key, local_path, dst, remote_src):
         up, t0 = self.uploads[key], time.time()
         try:
             await self._rclone("copyto", "--no-traverse", local_path, dst, timeout=UPLOAD_TIMEOUT)
             fid = await self._stat_id(dst)
+            try:   # (올린 파일의 실제 크기 - AAC로 바꾼 MP4는 원본과 다름. 서비스 워커가 범위 요청에 씀)
+                size = os.path.getsize(local_path)
+            except OSError:
+                size = up.get("size", 0)
             self.copies[key] = {"id": fid, "path": dst, "temp": settings["temp_dir"], "at": time.time(), "src": remote_src,
-                                "size": up.get("size", 0)}
+                                "size": size}
             self.uploads.pop(key, None)
             log.info("클라우드 재생 복사본 준비(이 서버를 거쳐 올림): %s (%.0f초)", up["name"], time.time() - t0)
         except CloudError as e:
