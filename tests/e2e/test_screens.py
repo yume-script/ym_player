@@ -1141,3 +1141,26 @@ def test_player_phone_close_visible(page, server, upstream):
     page.click(".player-top .pbtn.top-close")
     page.wait_for_function("() => !document.querySelector('.player').classList.contains('open') || document.querySelector('.player').classList.contains('hidden')")
     page.set_viewport_size({"width": 1280, "height": 800})
+
+
+def test_auto_lower_quality(page, server):
+    """서버 변환(HLS) 재생이 90초 안에 3번 끊기면 한 단계 낮은 화질로 (원본·MP4 재생이면 손대지 않음, 한 번 낮추는 중엔 더 안 부름)"""
+    page.goto(server + "/#/home")
+    page.wait_for_timeout(500)
+    js_modules(page)
+    r = page.evaluate("""(async () => {
+        const pl = window._pl, v = pl.video, calls = [];
+        const mk = (transcoding) => ({ transcoding, activeQuality: 'original', qualities: [{ id: 'original' }, { id: '20000', label: '1080p 20Mbps' }, { id: '8000' }],
+            lowerQuality: async (qid, at) => { calls.push([transcoding, qid]); return { reload: null }; } });
+        const stall = () => { v.dispatchEvent(new Event('playing')); v.dispatchEvent(new Event('waiting')); };
+        pl.pb = mk(false);                                    // 원본 재생: 낮추지 않음
+        for (let i = 0; i < 4; i++) stall();
+        pl.pb = mk(true);                                     // 변환 재생: 두 번까지는 그대로, 세 번째에 낮춤
+        stall(); stall();
+        const before = calls.length;
+        stall(); stall(); stall();
+        await new Promise((r) => setTimeout(r, 50));
+        pl.pb = null;
+        return { before, calls };
+    })()""")
+    assert r["before"] == 0 and r["calls"] == [[True, "20000"]], r

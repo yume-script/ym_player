@@ -306,6 +306,7 @@ class Player {
             if (!this.pb || !this._played || this._stalled || v.seeking || this.msgEl.classList.contains('error')) return;
             this._stalled = true;
             this._report('stall');
+            this._maybeLowerQuality();
         });
         v.addEventListener('enterpictureinpicture', () => {
             // 라디오를 브라우저 쪽 방법(도구막대 미디어 조작, 오른쪽 클릭 PIP, 탭 전환 자동 PIP, 아이패드 홈 버튼)으로
@@ -1873,6 +1874,30 @@ class Player {
             this.optMenu.appendChild(h('div', { class: 'sub-list' }, pb.qualities.map((q) =>
                 row(q.id === pb.activeQuality, q.label, q.note || '', () => this._reloadWith('selectQuality', q.id, q.id === pb.activeQuality)))));
         }
+    }
+
+    /**
+     * 서버 변환(HLS) 재생이 자꾸 끊기면(90초 안에 3번 버퍼가 바닥남) 한 단계 낮은 화질로 그 자리부터 다시 (한 번 낮추면 60초는 지켜봄).
+     * 변환 부담·보내는 양이 같이 줄어 끊김이 덜하다. 원본·MP4 재생(변환 없음)은 낮추면 오히려 변환이 생겨 손대지 않는다.
+     */
+    _maybeLowerQuality() {
+        const pb = this.pb;
+        if (!pb || !pb.transcoding || pb.live || !pb.lowerQuality || !(pb.qualities || []).length) return;
+        const now = Date.now();
+        pb._stallTimes = (pb._stallTimes || []).filter((t) => now - t < 90000);
+        pb._stallTimes.push(now);
+        if (pb._stallTimes.length < 3 || pb._lowering || now - (pb._startedAt || 0) < 60000) return;
+        const i = pb.qualities.findIndex((q) => q.id === pb.activeQuality);
+        const next = pb.qualities[Math.max(i, 0) + 1];
+        if (!next) return;   // 이미 가장 낮음
+        pb._lowering = true;
+        const at = this._pos();
+        pb.lowerQuality(next.id, at).then(async (res) => {
+            if (this.pb !== pb || !res || !res.reload) return;
+            toast(`끊김이 잦아 화질을 ${next.label}(으)로 낮춥니다 - 화질 메뉴에서 다시 올릴 수 있음`, 'info', 6000);
+            res.reload._startedAt = Date.now();
+            await this.start(res.reload);
+        }).catch((e) => { pb._lowering = false; console.warn('[Player] 화질 자동 낮추기 실패:', e.message); });
     }
 
     async _reloadWith(method, value, same) {

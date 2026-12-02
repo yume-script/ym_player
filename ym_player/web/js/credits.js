@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 224,
+        "version": "1.3.65",
+        "date": "2026-12-02",
+        "title": "Plex 변환(HLS) 재생이 자꾸 끊기면(90초 안에 3번) 화질을 한 단계 낮춰 그 자리부터 이어서 (알림, 낮춘 화질은 이 탭에서만 기억해 다음 화도 그 화질로 · 화질 메뉴에서 직접 고르면 잊음 · 원본·MP4 재생은 낮추면 오히려 변환이 생겨 그대로)"
+    },
+    {
         "pr": 223,
         "version": "1.3.64",
         "date": "2026-12-02",
