@@ -1053,6 +1053,28 @@ def test_cloud_direct_play(page, server, upstream):
     where_ok[0] = False
     w = why()
     assert w["ok"] is False and "경로 대응" in w["why"], w
+    # 브라우저가 EAC3를 낸다고 하면(크롬이 운영체제 디코더를 빌릴 때 등) EAC3 MKV도 드라이브에서 바로.
+    # 그런데 실제로 소리가 안 나면(풀어낸 소리 0바이트) 보던 자리에서 Plex로
+    where_ok[0] = True
+    meta["MediaContainer"]["Metadata"][0]["Media"][0].update(container="mkv", videoCodec="h264", audioCodec="eac3")
+    page.evaluate("""(() => {
+        const orig = HTMLMediaElement.prototype.canPlayType;
+        HTMLMediaElement.prototype.canPlayType = function (t) { return /ec-3/.test(t) ? 'probably' : orig.call(this, t); };
+        Object.defineProperty(HTMLMediaElement.prototype, 'webkitAudioDecodedByteCount', { configurable: true, get() { return 0; } });
+    })()""")
+    js_modules(page)
+    assert why() == {"ok": True}
+    del played[:]
+    page.evaluate("void window._pl.playItem(window._reg.byId('px'), '700')")
+    page.wait_for_selector(".source-pick:has-text('MKV 원본')")
+    page.click(".source-pick:has-text('드라이브에서 바로 재생')")
+    for _ in range(60):
+        if "plex" in played or "plex-hls" in played:
+            break
+        page.wait_for_timeout(250)
+    assert played[0] == "cloud" and ("plex" in played or "plex-hls" in played), played
+    page.wait_for_selector(".toast:has-text('EAC3 소리를 내지 못해')")
+    page.evaluate("window._pl.stop()")
     page.unroute("**/api/**")
     # 설정 > 캐시: 클라우드 직접 재생 칸 (저장하면 서버에 반영)
     page.goto(server + "/#/settings?tab=cache")
