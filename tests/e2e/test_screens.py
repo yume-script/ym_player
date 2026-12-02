@@ -234,33 +234,12 @@ def test_chat_bookmarklet(page, server, upstream):
     page.evaluate("window._pl.stop()")
 
 
-def test_mirror_folder_rule(page, server):
-    """자동 올리기: 규칙을 "rclone 드라이브 · 폴더"로 바꾸면 폴더 칸과 720p 줄이기 칸이 보이고 Plex 칸은 숨는다.
-    설정의 [자동 올리기] 탭은 숨겨 두었다(1.2.21, HIDE_MIRROR - BookOasis Assistant로 옮김). 화면은 주소(?tab=mirror)로 연다"""
+def test_no_mirror_tab(page, server):
+    """텔레그램 자동 올리기는 따로 설치하는 tgup으로 옮겨 가 설정에 [자동 올리기] 탭이 없다 (예전 주소 ?tab=mirror도 다른 탭으로)"""
     page.goto(server + "/#/settings")
     page.wait_for_selector(".src-tabs")
-    assert page.locator(".tabs:not(.src-tabs) > .tab:has-text('자동 올리기')").count() == 0   # 탭은 숨김
-    page.goto(server + "/#/settings?tab=mirror")
-    page.wait_for_selector("button:has-text('규칙 추가')")
-    page.click("button:has-text('규칙 추가')")
-    rule = page.locator(".mirror-rule").last
-    assert rule.locator(".mirror-folder").is_hidden() and rule.locator(".mirror-height").input_value() == "720"   # Plex도 720p로
-    rule.locator(".mirror-kind").select_option("folder")
-    assert rule.locator(".mirror-folder").is_visible() and rule.locator(".mirror-enc").is_visible()
-    assert rule.locator(".mirror-height").input_value() == "720"
-    assert "자막 파일(SRT 등)" in rule.inner_text()
-    # [고르기]: 드라이브 목록(못 찾으면 이 컴퓨터 /mnt, /)에서 하위 폴더로 들어가 [이 폴더로]
-    rule.locator(".mirror-pick-folder").click()
-    page.wait_for_selector(".folder-pick-item:has-text('/')")
-    page.locator(".folder-pick-item").filter(has_text="이 컴퓨터").last.click()      # "/"
-    page.wait_for_selector(".folder-pick-path")
-    assert page.inner_text(".folder-pick-path") == "/"
-    page.locator(".folder-pick-item:has-text('tmp')").first.click()
-    page.wait_for_selector(".folder-pick-path:has-text('/tmp')")
-    page.click(".modal button:has-text('이 폴더로')")
-    assert rule.locator(".mirror-folder").input_value() == "/tmp"
-    rule.locator(".mirror-kind").select_option("plex")
-    assert rule.locator(".mirror-folder").is_hidden()
+    assert page.locator(".tabs:not(.src-tabs) > .tab:has-text('자동 올리기')").count() == 0
+    assert page.evaluate("fetch('/api/admin/plex-tg').then(r => r.status)") == 404
 
 
 def test_brunch_and_recipe_reader(page, server):

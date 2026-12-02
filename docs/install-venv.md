@@ -33,12 +33,11 @@ sudo apt install -y git python3 python3-venv python3-pip ffmpeg fonts-nanum
 |---|---|---|
 | `git` | 내려받기·업데이트 | 설치 불가 |
 | `python3` (3.10 이상), `python3-venv` | 프로그램 실행, 가상환경 | 설치 불가 |
-| `ffmpeg` | 텔레그램의 mkv·HEVC·AC-3 영상 서버 변환, 자동 올리기 인코딩·나눠 올리기 | 그 기능만 안 됨 |
-| `fonts-nanum` | 자동 올리기에서 한글 자막을 화면에 입힐 때 글꼴 | 자막 글자가 네모로 나옴 |
+| `ffmpeg` | 텔레그램의 mkv·HEVC·AC-3 영상 서버 변환, MP4로 바꾸기 | 그 기능만 안 됨 |
 
 파이썬 버전 확인: `python3 --version` → `Python 3.10` 이상이면 됩니다.
 
-(선택) 자동 올리기에서 rclone 원격(`gdrive:영화` 같은 이름)을 쓰려면 rclone도: `sudo -v ; curl https://rclone.org/install.sh | sudo bash`
+(선택) 클라우드 직접 재생(구글 드라이브에서 바로 재생)을 쓰려면 rclone도: `sudo -v ; curl https://rclone.org/install.sh | sudo bash`
 
 ---
 
@@ -208,6 +207,6 @@ ymp.내도메인.com {
 | `MP_DATA_DIR` | `<저장소>/ym_player/data` | 설정·사용자·세션·색인·캐시 폴더 |
 | `MP_FFMPEG` / `MP_FFPROBE` | PATH에서 찾음 | ffmpeg 경로를 따로 줄 때 |
 | `MP_MAX_TRANSCODES` | `3` | 동시에 돌릴 서버 변환 수 (CPU를 많이 씀) |
-| `MP_RCLONE` / `MP_RCLONE_CONFIG` | PATH / rclone 기본 위치 | 자동 올리기 폴더 규칙의 rclone 실행 파일·설정 파일 |
+| `MP_RCLONE` / `MP_RCLONE_CONFIG` | PATH / rclone 기본 위치 | 클라우드 직접 재생의 rclone 실행 파일·설정 파일 |
 | `MP_UPDATE_CHECK` | `1` | `0`이면 GitHub 새 버전 확인 안 함 |
 | `MP_ACTIVITY_TOKEN` | (없음) | 재생 현황 API(`/api/activity`)를 로그인 없이 볼 토큰 (부하 조절 봇용) |
