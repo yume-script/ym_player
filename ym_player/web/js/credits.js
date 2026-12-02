@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 225,
+        "version": "1.3.66",
+        "date": "2026-12-02",
+        "title": "텔레그램 자동 올리기(설정 > 자동 올리기, 숨겨 둔 탭)를 없앰 - 따로 설치하는 tgup(https://github.com/yume-script/tgup)으로 옮겨 감. 텔레그램 채널 영상의 포스터(TMDB) 자동으로 찾기·[목록 새로 고침]은 그대로, Plex 재생 때 텔레그램 사본으로 틀기도 그대로"
+    },
+    {
         "pr": 224,
         "version": "1.3.65",
         "date": "2026-12-02",

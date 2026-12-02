@@ -44,7 +44,7 @@ from urllib.parse import quote, urlencode
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from yarl import URL
 
-from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, folder_watch, iptv, kradio, mcp, media_cache, memtrim, mp4cache, plex_to_tg, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tmdb, transcode, updates
+from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, folder_watch, iptv, kradio, mcp, media_cache, memtrim, mp4cache, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, updates
 
 log = logging.getLogger("ym_player")
 
@@ -193,8 +193,9 @@ DISCORD_TASK = web.AppKey("discord_task", asyncio.Task)
 ACTIVITY = web.AppKey("activity", activity.Activity)   # 지금 재생 중인 스트림 수 (/api/activity)
 MEMTRIM_TASK = web.AppKey("memtrim_task", asyncio.Task)
 CLOUD_TASK = web.AppKey("cloud_task", asyncio.Task)
-MIRROR = web.AppKey("mirror", plex_to_tg.Mirror)   # Plex 새 동영상 -> 텔레그램 채널 자동 올리기
-MIRROR_TASK = web.AppKey("mirror_task", asyncio.Task)
+# 텔레그램 채널 영상의 작품 정보(TMDB 포스터) 찾아 두기 - 자동 올리기는 따로 설치하는 tgup으로 옮겨 갔다
+POSTERS = web.AppKey("tg_posters", tg_posters.TgPosters)
+POSTERS_TASK = web.AppKey("tg_posters_task", asyncio.Task)
 PROBES = web.AppKey("probes", dict)  # (소스id, 채널, 메시지) -> 돌고 있는 ffprobe (같은 영상을 겹쳐 보지 않게)  # 소스 id -> telegram_src.TelegramSource (연결을 계속 유지)
 
 
@@ -2355,7 +2356,7 @@ async def tg_refresh(request, tg):
     # 작품 정보(TMDB)가 없는 영상을 지금 찾는다 (예전에 못 찾은 것도 다시) - 다 찾은 뒤 목록을 그리게 기다린다.
     # 예전엔 뒤에서 돌려 놓고 바로 목록을 그려서 새로 고침해도 포스터가 안 붙은 것처럼 보였다
     tmdb_res = {"found": 0, "tried": 0, "left": 0, "missing": [], "error": ""}
-    mirror = request.app.get(MIRROR)
+    mirror = request.app.get(POSTERS)
     if mirror is not None:
         budget = 50.0 / len(channels)
         for c in channels:
@@ -4166,186 +4167,15 @@ async def admin_cache_clear(request):
 
 
 # ---- Plex 새 동영상 -> 텔레그램 채널 자동 올리기 -------------------------------------
-def _make_mirror(app):
-    def plex_src(sid):
-        cfg = config_store.load()
-        src = config_store.get_source(cfg, sid)
-        return cfg, (src if src and src.get("type") == "plex" else None)
-
+def _make_posters(app):
     def tg_for(sid):
         src = config_store.get_source(config_store.load(), sid)
         if not src or src.get("type") != "telegram":
             raise RuntimeError("텔레그램 소스를 찾을 수 없습니다.")
         return _tg_source(app, src)
-
-    async def plex_json(cfg, src, path, params=None):
-        return await _plex_json(app, cfg, src, path, params)
-    def playing():   # 재생용 서버 변환(스트림·HLS)이 돌고 있나 - 그동안 자동 올리기 인코딩은 멈춘다
-        return any(p.returncode is None for p in app[TRANSCODES].values())
-    return plex_to_tg.Mirror(plex_json, plex_src, tg_for, lambda: app[HTTP], playing)
+    return tg_posters.TgPosters(tg_for, lambda: app[HTTP])
 
 
-def _mirror_state(request):
-    return {"success": True, "settings": plex_to_tg.load_settings(), "status": request.app[MIRROR].status()}
-
-
-@admin_only
-async def admin_mirror_get(request):
-    request.app[MIRROR].prepare_shots()   # 장면이 없는 대기 항목이 있으면 뒤에서 만들기 시작 (화면은 기다리지 않는다)
-    return web.json_response(_mirror_state(request))
-
-
-@admin_only
-async def admin_mirror_put(request):
-    body = await _json_body(request)
-    cfg = config_store.load()
-    try:
-        cfg["plex_to_tg"] = plex_to_tg.clean_settings(body)
-    except ValueError as e:
-        return _json_error(400, str(e))
-    config_store.save(cfg)
-    request.app[MIRROR].wake()   # 새 규칙은 바로 기준을 잡게
-    return web.json_response(_mirror_state(request))
-
-
-@admin_only
-async def admin_mirror_options(request):
-    """규칙 고르기용: Plex 소스마다 영화·TV 라이브러리, 텔레그램 소스 목록 (채널은 /api/tg/{id}/channels)"""
-    cfg = config_store.load()
-    plex, tgs = [], []
-    for src in cfg.get("sources", []):
-        if src.get("type") == "plex":
-            item = {"id": src["id"], "name": src.get("name", ""), "sections": [], "error": ""}
-            try:
-                data = await _plex_json(request.app, cfg, src, "/library/sections")
-                item["sections"] = [{"key": str(d.get("key")), "title": d.get("title", ""), "type": d.get("type")}
-                                    for d in (data.get("MediaContainer") or {}).get("Directory") or [] if d.get("type") in ("movie", "show")]
-            except Exception as e:
-                item["error"] = f"Plex에 연결하지 못했습니다: {e}"
-            plex.append(item)
-        elif src.get("type") == "telegram":
-            tgs.append({"id": src["id"], "name": src.get("name", "")})
-    # 폴더 규칙에 고를 것: rclone mount로 붙인 폴더들 + rclone 원격 이름들 (못 찾으면 왜인지)
-    remotes, note = await folder_watch.list_remotes()
-    mounts = folder_watch.rclone_mounts()
-    # 이 서버에서 되는 그래픽 인코더 (처음 한 번 짧게 시험 인코딩해 보고 기억)
-    encoders = {n: await folder_watch.hw_works(n) for n in ("nvenc", "qsv", "vaapi")}
-    return web.json_response({"success": True, "plex": plex, "telegram": tgs, "rclone": bool(folder_watch.rclone_path()), "encoders": encoders,
-                              "remotes": remotes, "mounts": mounts, "rclone_note": "" if remotes or mounts else note})
-
-
-@admin_only
-async def admin_mirror_folders(request):
-    """폴더 고르기: GET /api/admin/plex-tg/folders?path= (비우면 rclone mount 폴더·원격 목록, 아니면 그 아래 하위 폴더)"""
-    path = request.query.get("path", "").strip()
-    if not path:
-        remotes, note = await folder_watch.list_remotes()
-        mounts = folder_watch.rclone_mounts()
-        return web.json_response({"success": True, "path": "", "mounts": mounts, "remotes": remotes,
-                                  "note": "" if remotes or mounts else note})
-    try:
-        path = folder_watch.clean_folder(path)
-        dirs = await folder_watch.list_dirs(path)
-    except (ValueError, folder_watch.FolderError) as e:
-        return _json_error(400, str(e))
-    return web.json_response({"success": True, "path": path, "dirs": dirs})
-
-
-@admin_only
-async def admin_mirror_check(request):
-    request.app[MIRROR].wake()
-    return web.json_response({"success": True})
-
-
-@admin_only
-async def admin_mirror_item(request):
-    """진행 목록의 항목: {rule, key, action}
-    upload(자막 기다리는 것을 지금 올리기) | drop(자막 기다리는 것 빼기) | cancel(올릴 차례·기다림·다시 시도·올리는 중인 것 하나 취소)
-    | cancel_all(진행 목록 전체 취소 - rule이 있으면 그 규칙만) | move(순서 바꾸기, where) | assign(올릴 계정 고르기, account)"""
-    body = await _json_body(request)
-    mirror, rule, key = request.app[MIRROR], str(body.get("rule") or ""), str(body.get("key") or "")
-    try:
-        if body.get("action") == "upload":
-            title = mirror.force_item(rule, key)
-        elif body.get("action") == "drop":
-            title = mirror.drop_item(rule, key)
-        elif body.get("action") == "cancel":
-            title = mirror.cancel_item(rule, key)
-        elif body.get("action") == "cancel_all":
-            n = mirror.cancel_all(rule or None)
-            return web.json_response({"success": True, "count": n})
-        elif body.get("action") == "move":   # 진행 목록 순서 바꾸기 {where: up|down|top|bottom}
-            title = mirror.move_item(rule, key, str(body.get("where") or ""))
-        elif body.get("action") == "assign":   # 올릴 텔레그램 계정 직접 고르기 {account} ("" = 규칙대로, 놀고 있는 계정)
-            title = mirror.assign_item(rule, key, str(body.get("account") or ""))
-        else:
-            return _json_error(400, "action은 upload, drop, cancel, cancel_all, move, assign 중 하나입니다.")
-    except ValueError as e:
-        return _json_error(400, str(e))
-    return web.json_response({"success": True, "title": title})
-
-
-@admin_only
-async def admin_mirror_shot(request):
-    """자막 기다리는 항목의 10분 지점 장면 GET /api/admin/plex-tg/shot?rule=&key=&v=만든시각 (JPEG).
-    미리 만들어 둔 파일만 준다 (없으면 바로 404 - 여기서 ffmpeg를 돌리지 않는다, Mirror.prepare_shots)"""
-    path = request.app[MIRROR].shot_file(request.query.get("rule", ""), request.query.get("key", ""))
-    if not path:
-        return _json_error(404, "장면을 아직 만들지 않았습니다.")
-    cache = "private, max-age=31536000, immutable" if request.query.get("v") else "private, max-age=300"
-    return web.FileResponse(path, headers={"Cache-Control": cache, "Content-Type": "image/jpeg"})
-
-
-@admin_only
-async def admin_mirror_requeue(request):
-    """취소·건너뛴 항목 다시 올리기 {days: 7 | 30 | 0(전체), rule(비우면 모든 규칙)}
-    -> {queued: [제목], excluded: [{title, reason}]} (이미 올린 같은 파일·같은 회차는 빼고)"""
-    body = await _json_body(request)
-    try:
-        days = int(body.get("days") or 0)
-    except (TypeError, ValueError):
-        days = 0
-    if days not in (0, 7, 30):
-        return _json_error(400, "기간은 7, 30, 0(전체) 중 하나입니다.")
-    res = request.app[MIRROR].requeue_skipped(days or None, str(body.get("rule") or "") or None)
-    return web.json_response({"success": True, **res})
-
-
-@admin_only
-async def admin_mirror_posters(request):
-    """rclone(폴더) 규칙의 TMDB 포스터 {action}
-    backfill(예전에 올린 것 한꺼번에 찾기, rule) | search(tg, kind, q, year) | set(tg, mkey, kind, tmdb_id - 0이면 정보 없음)"""
-    body = await _json_body(request)
-    mirror, action = request.app[MIRROR], body.get("action")
-    try:
-        if action == "backfill":
-            return web.json_response({"success": True, "poster": mirror.start_poster_backfill(str(body.get("rule") or "") or None)})
-        if action == "search":
-            res = await mirror.search_poster(str(body.get("tg") or ""), body.get("kind"), str(body.get("q") or "").strip()[:200],
-                                             str(body.get("year") or "")[:4])
-            return web.json_response({"success": True, "results": res})
-        if action == "set":
-            tg, mkey = str(body.get("tg") or ""), str(body.get("mkey") or "")
-            if not mkey or not config_store.get_source(config_store.load(), tg):
-                return _json_error(400, "작품을 찾을 수 없습니다.")
-            data = await mirror.set_poster(tg, mkey, body.get("kind"), int(body.get("tmdb_id") or 0))
-            return web.json_response({"success": True, "meta": data})
-    except ValueError as e:
-        return _json_error(400, str(e))
-    return _json_error(400, "action은 backfill, search, set 중 하나입니다.")
-
-
-@admin_only
-async def admin_mirror_test(request):
-    body = await _json_body(request)
-    try:
-        title = await request.app[MIRROR].test_latest(str(body.get("rule") or ""))
-    except Exception as e:
-        return _json_error(400, str(e))
-    return web.json_response({"success": True, "title": title})
-
-
-# ---- 재생 현황 (부하 조절 봇용 - 숫자만) --------------------------------------------
 async def activity_get(request):
     """GET /api/activity -> {"success", "playing", "by": {"plex", "telegram", "live"}}
     X-Activity-Token(= MP_ACTIVITY_TOKEN)으로, 또는 관리자 로그인으로"""
@@ -4572,8 +4402,6 @@ async def admin_restore(request):
             cfg["client_id"] = config_store.load()["client_id"]
         if "cache" in raw_cfg:
             cfg["cache"] = media_cache.clean_settings(raw_cfg.get("cache"))
-        if isinstance(raw_cfg.get("plex_to_tg"), dict):
-            cfg["plex_to_tg"] = plex_to_tg.clean_settings(raw_cfg["plex_to_tg"])
         if isinstance(raw_cfg.get("general"), dict):
             cfg["general"] = config_store.clean_general(raw_cfg["general"])
         if isinstance(raw_cfg.get("discord"), dict):
@@ -4803,9 +4631,6 @@ async def _warm_up(app):
             raise
         except Exception as e:
             log.info("미리 준비 실패 (%s): %s", src.get("name"), e)
-    if plex_to_tg.load_settings()["rules"]:
-        for n in ("nvenc", "qsv", "vaapi"):
-            await folder_watch.hw_works(n)
 
 
 async def _on_startup(app):
@@ -4813,8 +4638,7 @@ async def _on_startup(app):
     media_cache.STORE.configure(config_store.load().get("cache"))
     _apply_general(app, config_store.load().get("general"))
     shutil.rmtree(_hls_root(), ignore_errors=True)  # 지난번에 남은 HLS 변환 파일
-    # 서버를 끄거나 죽어서 남은 작업 파일: 만들다 만 MP4(.part), 자동 올리기의 받다 만 원본·나눈 조각·인코딩 결과
-    # (나눠 올리기를 이어 할 때도 원본에서 다시 나누므로 지워도 된다)
+    # 서버를 끄거나 죽어서 남은 작업 파일: 만들다 만 MP4(.part), 예전 자동 올리기(지금은 tgup)의 작업 폴더
     n_part = mp4cache.sweep_partial()
     tg_tmp = os.path.join(config_store.DATA_DIR, "plex_to_tg_tmp")
     n_tg = len(os.listdir(tg_tmp)) if os.path.isdir(tg_tmp) else 0
@@ -4826,7 +4650,7 @@ async def _on_startup(app):
     app[MEMTRIM_TASK] = asyncio.ensure_future(memtrim.loop())   # 10분마다 쓰고 난 메모리를 OS에 (스왑 줄이기)
     app[UPDATE_TASK] = asyncio.ensure_future(app[UPDATES].loop(app[HTTP]))
     app[DISCORD_TASK] = asyncio.ensure_future(app[DISCORD].loop(app[HTTP]))
-    app[MIRROR_TASK] = asyncio.ensure_future(app[MIRROR].loop())
+    app[POSTERS_TASK] = asyncio.ensure_future(app[POSTERS].loop())
     app[WARM_TASK] = asyncio.ensure_future(_warm_up(app))
     if app[REQUIRE_AUTH]:
         made = auth.bootstrap_from_env()
@@ -4863,7 +4687,7 @@ async def iptv_chat_url_send(request):
 
 async def _on_cleanup(app):
     await app[CHAT_FINDER].close()
-    for task in (app.get(HLS_SWEEPER), app.get(UPDATE_TASK), app.get(DISCORD_TASK), app.get(MIRROR_TASK), app.get(WARM_TASK), app.get(MEMTRIM_TASK), app.get(CLOUD_TASK)):
+    for task in (app.get(HLS_SWEEPER), app.get(UPDATE_TASK), app.get(DISCORD_TASK), app.get(POSTERS_TASK), app.get(WARM_TASK), app.get(MEMTRIM_TASK), app.get(CLOUD_TASK)):
         if task:
             task.cancel()
     for job in list(app[HLS_JOBS].values()):
@@ -4913,7 +4737,7 @@ def create_app(require_auth=True):
     app[HLS_JOBS] = {}
     app[UPDATES] = updates.UpdateChecker()
     app[DISCORD] = discord_feed.Feed()
-    app[MIRROR] = _make_mirror(app)
+    app[POSTERS] = _make_posters(app)
     app[RADIO_NOW] = {}
     app[RADIO_JOBS] = {}
     app[RADIO_ART] = {}
@@ -4975,16 +4799,6 @@ def create_app(require_auth=True):
     app.router.add_get("/api/admin/general", admin_general_get)
     app.router.add_get("/api/activity", activity_get)
     app.router.add_post("/api/activity/report", activity_report)
-    app.router.add_get("/api/admin/plex-tg", admin_mirror_get)
-    app.router.add_put("/api/admin/plex-tg", admin_mirror_put)
-    app.router.add_get("/api/admin/plex-tg/options", admin_mirror_options)
-    app.router.add_get("/api/admin/plex-tg/folders", admin_mirror_folders)
-    app.router.add_post("/api/admin/plex-tg/check", admin_mirror_check)
-    app.router.add_post("/api/admin/plex-tg/test", admin_mirror_test)
-    app.router.add_post("/api/admin/plex-tg/item", admin_mirror_item)
-    app.router.add_post("/api/admin/plex-tg/requeue", admin_mirror_requeue)
-    app.router.add_post("/api/admin/plex-tg/posters", admin_mirror_posters)
-    app.router.add_get("/api/admin/plex-tg/shot", admin_mirror_shot)
     app.router.add_put("/api/admin/general", admin_general_put)
     app.router.add_get("/api/admin/discord", admin_discord_get)
     app.router.add_put("/api/admin/discord", admin_discord_put)

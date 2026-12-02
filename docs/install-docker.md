@@ -4,7 +4,7 @@
 > 가상환경으로 설치하려면 → [install-venv.md](install-venv.md) · 설치한 뒤 화면 설정 → [setup-guide.md](setup-guide.md)
 
 도커는 "서버에 파이썬을 따로 깔지 않아도 된다"는 장점이 있지만, **업데이트할 때마다 이미지를 다시 만들어야 하고**
-자동 올리기에서 Plex·rclone 파일을 읽으려면 **경로를 맞춰 마운트**해야 합니다. 특별한 이유가 없으면 가상환경 설치를 권합니다.
+클라우드 직접 재생에서 rclone 드라이브를 쓰려면 **경로를 맞춰 마운트**해야 합니다. 특별한 이유가 없으면 가상환경 설치를 권합니다.
 
 ---
 
@@ -72,10 +72,16 @@ services:
       - "8899:8899"             # 왼쪽(호스트 포트)을 바꾸면 그 포트로 접속
 ```
 
-### 자동 올리기를 쓸 때만 추가하는 것
+### 클라우드 직접 재생(rclone)을 쓸 때만 추가하는 것
 
 | 하려는 것 | `volumes:`에 추가 | 설명 |
 |---|---|---|
+| rclone mount 폴더 (Plex 원본이 있는 곳) | `- /mnt/gdrive:/mnt/gdrive:ro,rslave` | 호스트에서 rclone mount한 폴더. `rslave`는 마운트가 컨테이너보다 늦게 떠도 보이게 |
+| rclone 설정 | `- /root/.config/rclone:/config/rclone:ro` + `environment:`에 `MP_RCLONE_CONFIG: /config/rclone/rclone.conf` | rclone.conf가 든 **폴더째** |
+
+> 텔레그램 자동 올리기는 따로 설치하는 [tgup](https://github.com/yume-script/tgup)으로 옮겨 갔습니다 (Plex 원본·그래픽 인코딩 마운트는 그쪽에서).
+
+---|---|---|
 | Plex 원본 파일을 바로 읽기 | `- /mnt/media:/mnt/media:ro,rslave` | **Plex가 보는 경로와 똑같은 경로**로. 안 맞으면 Plex에서 내려받아 올림(느리고 공간 필요) |
 | rclone mount 폴더를 감시 | `- /mnt/gdrive:/mnt/gdrive:ro,rslave` | 호스트에서 rclone mount한 폴더. `rslave`는 마운트가 컨테이너보다 늦게 떠도 보이게 |
 | rclone 원격(`gdrive:영화`) 직접 | `- /root/.config/rclone:/config/rclone:ro` + `environment:`에 `MP_RCLONE_CONFIG: /config/rclone/rclone.conf` | rclone.conf가 든 **폴더째** |
@@ -171,8 +177,6 @@ ymp.내도메인.com {
 |---|---|
 | `permission denied ... docker.sock` | `sudo`를 붙이거나 `sudo usermod -aG docker $USER` 후 다시 로그인 |
 | 접속이 안 됨 | `docker compose ps`로 `Up` 확인, `docker compose logs`에서 오류 확인, 방화벽 `sudo ufw allow 8899/tcp` |
-| 자동 올리기 폴더 규칙에서 폴더가 비어 보임 | 호스트의 rclone mount가 컨테이너보다 늦게 떴습니다. 볼륨에 `rslave`를 붙였는지 확인하고 `docker compose restart` |
-| 자동 올리기가 Plex 파일을 매번 내려받음 | Plex가 보는 경로(예: `/data/movies`)와 컨테이너 안 경로가 다릅니다. 같은 경로로 마운트하세요 |
 | 시간이 9시간 어긋남 | `environment:`의 `TZ: Asia/Seoul`을 지우지 마세요 |
 | 업데이트했는데 그대로 | `git pull` 후 `--build`를 빼먹었습니다. `docker compose up -d --build` |
 | 데이터가 사라짐 | `./data:/data` 볼륨을 지웠거나 다른 폴더에서 compose를 실행했습니다. `/opt/ym_player`에서 실행하세요 |
@@ -187,7 +191,7 @@ ymp.내도메인.com {
 | `MP_PORT` | `8899` | 컨테이너 안 포트 (보통 그대로 두고 `ports:` 왼쪽만 바꿈) |
 | `MP_DATA_DIR` | `/data` | 바꾸지 마세요 (볼륨 위치) |
 | `MP_MAX_TRANSCODES` | `3` | 동시에 돌릴 서버 변환 수 |
-| `MP_RCLONE_CONFIG` | (rclone 기본 위치) | 자동 올리기의 rclone 원격용 설정 파일 |
+| `MP_RCLONE_CONFIG` | (rclone 기본 위치) | 클라우드 직접 재생의 rclone 설정 파일 |
 | `MP_UPDATE_CHECK` | `1` | `0`이면 GitHub 새 버전 확인 안 함 |
 | `MP_ACTIVITY_TOKEN` | (없음) | 재생 현황 API용 토큰 |
 | `TZ` | `Asia/Seoul` | 시간대 |

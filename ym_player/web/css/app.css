@@ -1245,17 +1245,6 @@ body.ticker-on .main { padding-bottom: calc(2rem + var(--ticker-h)); }
 body.ticker-on .sidebar { bottom: var(--ticker-h); }
 @media (max-width: 600px) { .ticker { font-size: 0.88rem; } .ticker-label { max-width: 26vw; } }
 
-/* 설정 > 자동 올리기 */
-.mirror-rule { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.75rem; margin: 0.75rem 0; display: flex; flex-direction: column; gap: 0.5rem; }
-.mirror-pick { grid-template-columns: 1fr 1fr; }
-.mirror-pick .toolbar { flex-wrap: nowrap; }
-.mirror-pick .toolbar .select { min-width: 0; flex: 1; }
-.mirror-current { margin: 0.5rem 0; }
-.mirror-current .cache-bar { margin-top: 0.35rem; }
-.mirror-history p { margin: 0.2rem 0; font-size: 0.88rem; }
-@media (max-width: 900px) { .mirror-pick { grid-template-columns: 1fr; } }
-.mirror-wait { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
-.mirror-wait .mirror-days { width: 5rem; }
 
 /* Document PiP 창 (player.js _openDocPip) - 영상 + 오른쪽 위 소스·제목 */
 body.docpip { margin: 0; background: #000; overflow: hidden; }
@@ -1268,39 +1257,6 @@ body.docpip { margin: 0; background: #000; overflow: hidden; }
 .docpip-src:empty { display: none; }
 .docpip-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* 자동 올리기 상태 표 (제목 | 상태 | 자막 | 비고) */
-.mirror-table { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin-bottom: 0.5rem; }
-.mirror-row { display: grid; grid-template-columns: minmax(0, 1fr) 7.5rem 5.5rem minmax(0, 0.8fr); gap: 0.75rem; align-items: center;
-    padding: 0.45rem 0.75rem; border-top: 1px solid var(--border); font-size: 0.88rem; }
-.mirror-row:first-child { border-top: none; }
-.mirror-head { background: var(--bg-elev2); color: var(--muted); font-size: 0.78rem; font-weight: 600; }
-.mirror-title, .mirror-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mirror-subs { color: var(--text-soft); }
-.mirror-chip { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; white-space: nowrap; }
-.mirror-chip.run { background: rgba(var(--accent-rgb), 0.2); color: var(--accent); }
-.mirror-chip.queue { background: var(--bg-elev2); color: var(--text-soft); }
-.mirror-chip.wait { background: rgba(120, 140, 255, 0.18); color: #9fb0ff; }
-.mirror-chip.ok { background: rgba(60, 190, 110, 0.18); color: #5fd38d; }
-.mirror-chip.fail { background: rgba(240, 80, 70, 0.18); color: #ff8a80; }
-.mirror-chip.skip { background: rgba(200, 160, 60, 0.18); color: #e0b85a; }
-.mirror-bar { margin-top: 0.3rem; height: 4px; }
-@media (max-width: 700px) {
-    .mirror-row { grid-template-columns: minmax(0, 1fr) auto; }
-    .mirror-row > :nth-child(3), .mirror-row > :nth-child(4) { grid-column: 1 / -1; font-size: 0.8rem; }
-    .mirror-head > :nth-child(3), .mirror-head > :nth-child(4) { display: none; }
-    .mirror-row:not(.mirror-head) > .mirror-subs:not(:empty)::before { content: '자막 '; color: var(--muted); }
-}
-.mirror-actions { display: inline-flex; gap: 0.3rem; margin-left: 0.5rem; vertical-align: middle; }
-.mirror-actions .btn { padding: 0.1rem 0.5rem; font-size: 0.75rem; }
-.mirror-note:has(.mirror-actions) { overflow: visible; white-space: normal; }
-
-/* 자막 기다림 줄의 10분 지점 장면 (하드섭인지 사람이 판단) */
-.mirror-title-shot { display: flex; align-items: center; gap: 0.6rem; min-width: 0; }
-.mirror-shot { flex-shrink: 0; width: 112px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; background: var(--bg-elev2); cursor: zoom-in; }
-.mirror-shot.failed { visibility: hidden; }
-.mirror-shot-wait { display: inline-flex; align-items: center; justify-content: center; cursor: default; color: var(--muted); }
-.mirror-shot-wait.failed { visibility: visible; opacity: 0.5; }
-.mirror-shot-big { display: block; width: 100%; max-height: 75vh; object-fit: contain; border-radius: 6px; background: #000; }
 
 /* 설정 > 팟캐스트: 프로그램 목록 / 찾은 결과 */
 .feed-list, .feed-results { display: flex; flex-direction: column; gap: 0.35rem; }
@@ -1352,8 +1308,6 @@ body.docpip { margin: 0; background: #000; overflow: hidden; }
 .chat-set { max-width: 720px; }
 .chat-set-url { font-family: ui-monospace, monospace; font-size: 0.85rem; word-break: break-all; color: var(--muted); }
 .chat-set-ok { color: var(--ok); }
-.mirror-folder-row { flex-wrap: nowrap; }
-.mirror-folder-row .input { flex: 1; min-width: 0; }
 .folder-pick { display: flex; flex-direction: column; gap: 0.25rem; max-height: 60vh; overflow-y: auto; min-width: min(480px, 80vw); }
 .folder-pick-item { display: flex; align-items: center; gap: 0.5rem; padding: 0.45rem 0.6rem; border: none; border-radius: var(--radius);
     background: none; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
@@ -1473,8 +1427,6 @@ body.nav-editing .nav-group.nav-single .nav-items { display: block; }
 .home-foot { display: flex; justify-content: center; margin: 1.5rem 0 0.5rem; }
 .home-slot-empty { display: none; }
 .home-src-list { display: flex; flex-direction: column; gap: 0.4rem; min-width: min(360px, 80vw); }
-/* 자동 올리기 진행 목록 머리 (제목 + 전체 취소) */
-.mirror-live-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
 .btn.danger:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); }
 
@@ -1495,28 +1447,7 @@ body.nav-editing .nav-group.nav-single .nav-items { display: block; }
     .log-logger { grid-column: 1 / -1; }
     .log-msg { grid-column: 1 / -1; }
 }
-/* 자동 올리기: BookOasis Assistant에도 같은 기능 안내 */
-.mirror-also { margin: 0 0 0.5rem; padding: 0.5rem 0.75rem; border-radius: var(--radius); background: rgba(var(--accent-rgb), 0.1);
-    border: 1px solid rgba(var(--accent-rgb), 0.35); font-size: 0.88rem; }
-.mirror-also a { color: var(--accent); font-weight: 600; }
 
-/* 자동 올리기: 계정별 현황 · 다시 올리기 · 포스터 고르기 */
-.mirror-accounts { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin: 0.4rem 0; font-size: 0.85rem; }
-.mirror-acct { padding: 0.25rem 0.6rem; border-radius: 999px; background: var(--bg-elev2); color: var(--muted); }
-.mirror-acct b { color: var(--text); }
-.mirror-hist-tabs { gap: 0.3rem; }
-.mirror-posters { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.4rem 0; }
-.mirror-excluded { display: flex; flex-direction: column; gap: 0.3rem; max-height: 60vh; overflow: auto; font-size: 0.88rem; }
-.mirror-pick-dlg { display: flex; flex-direction: column; gap: 0.6rem; min-width: min(560px, 86vw); }
-.mirror-pick-dlg .toolbar .input { flex: 1; min-width: 0; }
-.mirror-pick-list { display: flex; flex-direction: column; gap: 0.3rem; max-height: 55vh; overflow: auto; }
-.mirror-pick-item { display: flex; align-items: center; gap: 0.7rem; padding: 0.35rem; border: 1px solid var(--border); border-radius: var(--radius);
-    background: none; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
-.mirror-pick-item:hover { background: var(--bg-elev2); }
-.mirror-pick-item img, .mirror-pick-noimg { width: 46px; height: 69px; object-fit: cover; border-radius: 4px; flex: 0 0 46px; background: var(--bg-elev2);
-    display: flex; align-items: center; justify-content: center; color: var(--muted); }
-.mirror-pick-item span { display: flex; flex-direction: column; min-width: 0; }
-.mirror-pick-dlg .toolbar { flex-wrap: wrap; }
 
 /* 설정 > 상태 > 화면에서 업데이트 */
 .selfupdate-box { margin-top: 0.6rem; }
