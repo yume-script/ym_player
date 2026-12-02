@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 221,
+        "version": "1.3.62",
+        "date": "2026-12-02",
+        "title": "재생할 곳 고르기: 구글 드라이브에서 바로 재생이 안 나올 때 그 이유를 아래에 표시 (꺼져 있음·임시 폴더 없음 / 형식·코덱(HEVC, 이 브라우저에선 MKV 안 됨 등) / 서비스 워커·HTTPS / 드라이브 위치(경로 대응) 모름) · 서버가 미리 확인해 안 되는 파일은 버튼을 내놓지 않음"
+    },
+    {
         "pr": 220,
         "version": "1.3.61",
         "date": "2026-12-01",
