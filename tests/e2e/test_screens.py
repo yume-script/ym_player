@@ -978,7 +978,7 @@ def test_cloud_direct_play(page, server, upstream):
     meta = {"MediaContainer": {"Metadata": [{"ratingKey": "700", "type": "movie", "title": "구름", "year": 2024, "duration": 6000,
                                              "Media": [{"container": "mp4", "videoCodec": "h264", "audioCodec": "aac",
                                                         "Part": [{"id": 7, "key": "/library/parts/7/1/file.mp4", "container": "mp4", "Stream": []}]}]}]}}
-    played, go_ok = [], [True]
+    played, go_ok, where_ok = [], [True], [True]
 
     def route(r):
         u = r.request.url
@@ -993,6 +993,8 @@ def test_cloud_direct_play(page, server, upstream):
             played.append("cloud")
             return r.fulfill(body=wav, content_type="audio/wav") if go_ok[0] else r.fulfill(status=502, json={"success": False, "error": "x"})
         if "/api/cloud-play/px" in u:
+            if not where_ok[0]:
+                return r.fulfill(status=400, json={"success": False, "error": "이 파일의 드라이브 위치를 모릅니다 (/x) - 경로 대응에 적어 주세요."})
             return r.fulfill(json={"success": True, "url": "/api/cloud-play/mock/0123456789abcdef0123"})
         if "/transcode/universal/start.m3u8" in u:
             played.append("plex-hls")
@@ -1041,6 +1043,16 @@ def test_cloud_direct_play(page, server, upstream):
         page.wait_for_timeout(200)
     assert "plex-hls" in played and page.locator(".source-ask").count() == 0                                      # (Plex 변환으로 - 이 시험에선 재생까지는 안 봄)
     page.evaluate("window._pl.stop()")
+    # 드라이브에서 바로 재생이 안 되는 이유 (재생할 곳 고르기 창 아래에 보여 줌)
+    why = lambda: page.evaluate("(async () => { const p = window._reg.byId('px'); const m = (await p.req('/library/metadata/700')).Metadata[0]; return await p._cloudCheck('700', m); })()")
+    assert "소리가 AC3" in why()["why"]
+    meta["MediaContainer"]["Metadata"][0]["Media"][0].update(videoCodec="hevc", audioCodec="aac")
+    assert "H.264일 때만" in why()["why"]
+    meta["MediaContainer"]["Metadata"][0]["Media"][0].update(container="mp4", videoCodec="h264")
+    assert why() == {"ok": True}
+    where_ok[0] = False
+    w = why()
+    assert w["ok"] is False and "경로 대응" in w["why"], w
     page.unroute("**/api/**")
     # 설정 > 캐시: 클라우드 직접 재생 칸 (저장하면 서버에 반영)
     page.goto(server + "/#/settings?tab=cache")

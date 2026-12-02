@@ -16,7 +16,7 @@ export const PLEX_TG_CHOICE_KEY = 'yp_plex_tg_choice';
 const LIB_ICONS = { movie: 'film', show: 'tv', artist: 'music' };
 // 클라우드 직접 재생(설정 > 캐시)이 켜져 있나 - 한 번 물어 기억 (서버 설정을 바꾸면 새로고침해야 반영)
 let cloudOn = null;
-const cloudEnabled = () => (cloudOn = cloudOn || api('/api/cloud-play').then((r) => !!r.enabled).catch(() => false));
+const cloudInfo = () => (cloudOn = cloudOn || api('/api/cloud-play').catch(() => ({ enabled: false, why: '서버에 물어보지 못함' })));
 // 크롬 계열(크롬·엣지·삼성 인터넷 등, 아이폰·아이패드 제외 - 거기선 모두 Safari 엔진)은 H.264 영상의 MKV도 그대로 연다
 const IS_CHROMIUM = typeof navigator !== 'undefined' && !IS_SAFARI && !IS_IOS && /Chrome\/|Chromium\//.test(navigator.userAgent);
 /** 클라우드 직접 재생으로 브라우저가 그대로 열 수 있나: MP4(H.264) + 크롬 계열이면 MKV(H.264, 소리 AAC·MP3·Opus·FLAC)도 */
@@ -27,9 +27,19 @@ function cloudPlayable(media) {
     const v = (media.videoCodec || '').toLowerCase(), a = (media.audioCodec || '').toLowerCase();
     return IS_CHROMIUM && c === 'mkv' && v === 'h264' && (!a || ['aac', 'mp3', 'opus', 'flac'].includes(a));
 }
-function cloudCandidate(m) {
-    const media = m && (m.Media || [])[0];
-    return ['movie', 'episode', 'clip'].includes(m && m.type) && cloudPlayable(media);
+/** cloudPlayable이 아닐 때 그 이유 (재생할 곳 고르기 창에 보여 줌) */
+function cloudFormatWhy(media) {
+    const c = (media.container || '').toLowerCase(), v = (media.videoCodec || '').toLowerCase(), a = (media.audioCodec || '').toLowerCase();
+    const what = [c, v, a].filter(Boolean).map((x) => x.toUpperCase()).join(' · ');
+    if (['mp4', 'm4v', 'mov'].includes(c)) {
+        return `${what} - MP4지만 이 브라우저가 그대로 못 여는 코덱 (영상 H.264 + 소리 ${IS_SAFARI ? 'AAC만 - Safari' : 'AAC·MP3'}만 됨)`;
+    }
+    if (c === 'mkv') {
+        if (v !== 'h264') return `${what} - MKV는 영상이 H.264일 때만 됨 (HEVC 등은 브라우저가 못 엶)`;
+        if (!IS_CHROMIUM) return `${what} - MKV는 크롬·엣지 등 크롬 계열 브라우저에서만 됨 (아이폰·아이패드·Safari·파이어폭스는 MP4만)`;
+        return `${what} - MKV의 소리가 ${a.toUpperCase()}라 브라우저가 못 냄 (AAC·MP3·Opus·FLAC만 됨)`;
+    }
+    return `${what || '형식 모름'} - MP4(H.264) 또는 H.264 영상의 MKV만 됨`;
 }
 const PLAYABLE = new Set(['movie', 'episode', 'track', 'clip']);
 const CONTINUE_HUBS = new Set(['home.continue', 'home.ondeck']);
@@ -619,15 +629,13 @@ export class PlexProvider {
         let m;
         try { m = ((await this.req(`/library/metadata/${id}`, { includeGuids: 1 })).Metadata || [])[0]; } catch (e) { return id; }
         // 텔레그램 사본(자동 올리기 기록 등 - 서버)과 Shyni의 같은 영화·회차를 같이 찾는다
-        const [hit, others] = await Promise.all([this._findCopy(m), this._findOthers(m)]);
+        const [hit, others, cloud] = await Promise.all([this._findCopy(m), this._findOthers(m), this._cloudCheck(id, m)]);
         const tgPlaces = (hit ? (hit.all && hit.all.length ? hit.all : [hit]) : []).map((x) => {
             const tg = registry.byId(x.tg);
             return tg && tg.kind === 'telegram' ? { kind: 'telegram', pid: tg.id, id: `${x.channel}:${x.msg}`, hit: x,
                 label: tg.channelTitle ? tg.channelTitle(x.channel) : tg.name, sub: [tg.name, x.how].filter(Boolean).join(' · ') || x.title || '' } : null;
         }).filter(Boolean);
-        // (드라이브에서 바로 재생은 서비스 워커가 받아 준다 - 이 페이지를 서비스 워커가 맡고 있을 때만)
-        const swReady = typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.controller;
-        const cloudPlaces = cloudCandidate(m) && swReady && await cloudEnabled()
+        const cloudPlaces = cloud.ok
             ? [{ kind: 'cloud', pid: this.id, id: String(id), label: '구글 드라이브', sub: `${(m.Media[0].container || '').toUpperCase()} 원본 · 집 서버·회선을 거치지 않음 (처음엔 복사하느라 몇 초)` }] : [];
         const places = [...cloudPlaces, ...tgPlaces, ...others];
         if (!places.length) return id;
@@ -647,9 +655,13 @@ export class PlexProvider {
         if (!plex && !place) {
             const name = m.type === 'episode' ? `${m.grandparentTitle} S${m.parentIndex} · E${m.index}` : `${m.title}${m.year ? ` (${m.year})` : ''}`;
             const remember = h('input', { type: 'checkbox' });
+            // 드라이브에서 바로 재생이 안 나오면 그 이유를 아래에 (영화·회차만 - 꺼 둔 경우도 알려 줌)
+            const why = !cloud.ok && cloud.why ? h('p', { class: 'field-hint source-why' },
+                h('b', { text: '구글 드라이브에서 바로 재생 안 됨: ' }), cloud.why) : null;
+            const rememberEl = pref === 'telegram' ? null : h('label', { class: 'check' }, remember,
+                ' 다음부터 묻지 않기 (이 브라우저, 사이드바 [테마] 창에서 바꿈 - 텔레그램이 여러 곳이면 그래도 물음)');
             const ans = await askPlace(name, places, { kind: 'plex', name: 'Plex', note: `${this.name} · 음성·화질·자막을 Plex에서 고를 수 있음` },
-                pref === 'telegram' ? null : h('label', { class: 'check' }, remember,
-                    ' 다음부터 묻지 않기 (이 브라우저, 사이드바 [테마] 창에서 바꿈 - 텔레그램이 여러 곳이면 그래도 물음)'));
+                why || rememberEl ? h('div', { class: 'source-extra' }, why, rememberEl) : null);
             if (!ans) return null;
             if (ans.kind === 'self') plex = true; else place = ans;
             if (remember.checked) storeSet(PLEX_TG_CHOICE_KEY, plex ? 'plex' : place.kind);
@@ -658,6 +670,32 @@ export class PlexProvider {
         this._route.set(String(id), plex ? { via: 'plex', hit: null }
             : place.kind === 'telegram' ? { via: 'telegram', hit: place.hit } : place.kind === 'cloud' ? { via: 'cloud' } : { via: 'other', place });
         return id;
+    }
+
+    /**
+     * 이 항목을 구글 드라이브에서 바로 재생할 수 있나 -> {ok} 또는 {ok: false, why: 이유} (영화·회차가 아니면 why 없음).
+     * 순서: 서버 설정(꺼짐·임시 폴더) -> 형식·코덱(이 브라우저) -> 서비스 워커 -> 서버가 파일의 드라이브 위치를 아는지(복사는 안 함)
+     */
+    async _cloudCheck(id, m) {
+        const media = m && (m.Media || [])[0];
+        if (!['movie', 'episode', 'clip'].includes(m && m.type) || !media) return { ok: false, why: '' };
+        const info = await cloudInfo();
+        if (!info.enabled) return { ok: false, why: info.why || '꺼져 있음' };
+        if (!cloudPlayable(media)) return { ok: false, why: cloudFormatWhy(media) };
+        // 드라이브에서 바로 재생은 서비스 워커가 받아 준다 - 이 페이지를 서비스 워커가 맡고 있을 때만
+        const sw = typeof navigator !== 'undefined' && navigator.serviceWorker;
+        if (!sw || !sw.controller) {
+            const secure = typeof window === 'undefined' || window.isSecureContext;
+            return { ok: false, why: !secure ? 'HTTPS 주소(또는 localhost)로 열어야 됨 - 지금 주소에선 서비스 워커를 못 씀'
+                : !sw ? '이 브라우저는 서비스 워커를 지원하지 않음'
+                : '서비스 워커가 아직 이 페이지를 맡지 않음 - 새로고침(F5) 후 다시' };
+        }
+        try {
+            await api(`/api/cloud-play/${encodeURIComponent(this.id)}`, { method: 'POST', json: { id: String(id), check: true } });
+            return { ok: true };
+        } catch (e) {
+            return { ok: false, why: e.message };
+        }
     }
 
     /** 클라우드 직접 재생 준비 (서버가 드라이브 임시 폴더로 복사) -> 재생 주소, 못 하면 null (Plex로) */

@@ -2058,11 +2058,16 @@ async def tg_videos(request, tg):
 async def cloud_play_info(request):
     """GET /api/cloud-play -> {enabled} (Plex 재생 고르기 창에 '클라우드 직접 재생'을 넣을지)"""
     s = cloudplay.load_settings()
-    return web.json_response({"success": True, "enabled": bool(s["enabled"] and s["temp_dir"])})
+    on = bool(s["enabled"] and s["temp_dir"])
+    # why: 꺼져 있는 이유 (재생할 곳 고르기 창에 '드라이브에서 바로 재생이 안 되는 이유'로 보여 줌)
+    why = "" if on else ("설정 > 캐시 > 클라우드 직접 재생이 꺼져 있음" if not s["enabled"]
+                         else "설정 > 캐시 > 클라우드 직접 재생의 임시 폴더가 비어 있음")
+    return web.json_response({"success": True, "enabled": on, "why": why})
 
 
 async def cloud_play_prepare(request):
-    """POST /api/cloud-play/{sid} {id} -> 원본을 임시 폴더로 복사하고 {url: /api/cloud-play/go/<키>}"""
+    """POST /api/cloud-play/{sid} {id} -> 원본을 임시 폴더로 복사하고 {url: /api/cloud-play/go/<키>}
+    {id, check: true}면 복사하지 않고 될지만 본다 -> {ok: true} 또는 오류(이유) - 재생할 곳 고르기 창에 이유를 보여 주려고"""
     s = cloudplay.load_settings()
     if not (s["enabled"] and s["temp_dir"]):
         return _json_error(404, "클라우드 직접 재생이 꺼져 있습니다.")
@@ -2088,6 +2093,8 @@ async def cloud_play_prepare(request):
     remote = cloudplay.to_remote(path, s)
     if not remote:
         return _json_error(400, f"이 파일의 드라이브 위치를 모릅니다 ({os.path.dirname(path)}) - 설정 > 캐시 > 클라우드 직접 재생의 경로 대응에 적어 주세요.")
+    if body.get("check"):
+        return web.json_response({"success": True, "ok": True})
     # 두 곳에: 드라이브 임시 폴더(아래 복사) + (켜 두면) 이 서버의 rclone 캐시 - 드라이브 쪽이 안 돼도 캐시는 채운다
     cloudplay.CLOUD.warm_local(s, path, part.get("size") or 0)
     try:

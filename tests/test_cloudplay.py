@@ -172,7 +172,8 @@ def test_cloud_play_api(data, monkeypatch):
         try:
             assert (await c.get("/api/cloud-play")).status == 401
             await c.post("/api/auth/login", json={"username": "kid", "password": "secret2"})
-            assert (await (await c.get("/api/cloud-play")).json())["enabled"] is False
+            d = await (await c.get("/api/cloud-play")).json()
+            assert d["enabled"] is False and "꺼져 있음" in d["why"]
             assert (await c.post("/api/cloud-play/px", json={"id": "1"})).status == 404      # 꺼져 있음
             assert (await c.get("/api/admin/cloud-play")).status == 403                      # 설정은 관리자만
             await c.post("/api/auth/logout")
@@ -185,7 +186,8 @@ def test_cloud_play_api(data, monkeypatch):
             assert d["remotes"] == ["gds2:", "viewer:"] and isinstance(d["config_candidates"], list)
             r = await c.put("/api/admin/cloud-play", json={"temp_dir": "gds2:YMP_tmp", "rclone_config": "/nope/rclone.conf"})
             assert r.status == 400 and "rclone.conf가 없습니다" in (await r.json())["error"]
-            assert (await (await c.get("/api/cloud-play")).json())["enabled"] is True
+            d = await (await c.get("/api/cloud-play")).json()
+            assert d["enabled"] is True and d["why"] == ""
             r = await c.post("/api/cloud-play/px", json={"id": "1"})
             d = await r.json()
             assert r.status == 200 and d["url"].startswith("/api/cloud-play/sw/")
@@ -200,6 +202,12 @@ def test_cloud_play_api(data, monkeypatch):
             assert (await c.post("/api/cloud-play/px", json={"id": "4"})).status == 200       # H.264 MKV (크롬 계열)
             r = await c.post("/api/cloud-play/px", json={"id": "3"})
             assert r.status == 400 and "경로 대응" in (await r.json())["error"]
+            n = len(cloudplay.CLOUD.copies)                                                 # 미리 보기(check): 복사하지 않음
+            r = await c.post("/api/cloud-play/px", json={"id": "1", "check": True})
+            assert r.status == 200 and (await r.json())["ok"] is True and len(cloudplay.CLOUD.copies) == n
+            r = await c.post("/api/cloud-play/px", json={"id": "3", "check": True})
+            assert r.status == 400 and "경로 대응" in (await r.json())["error"]
+            assert (await c.post("/api/cloud-play/px", json={"id": "2", "check": True})).status == 400
             assert (await c.get("/api/cloud-play/auth/" + "0" * 20)).status == 404
             assert (await c.post("/api/cloud-play/nope", json={"id": "1"})).status == 404
         finally:
