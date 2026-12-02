@@ -451,3 +451,87 @@ def test_reuse_checks_copy_still_there(monkeypatch):
         a = await cp.auth_for(s, key)
         assert a["size"] == 5 and a["type"] == "video/mp4" and "access_token" not in a["url"] and a["token"] == "NEW"
     asyncio.run(main())
+
+
+def test_cloud_play_aac(data, monkeypatch):
+    """소리를 브라우저가 못 내는 H.264 MKV(EAC3): 소리만 AAC로 바꾼 MP4를 만들고(재생용 MP4 캐시와 같은 파일) 드라이브 임시 폴더로 올린다.
+    처음엔 409(만드는·올리는 중 - 이번엔 Plex로), 다 올라가면 그 복사본 주소. 드라이브 위치(경로 대응)를 몰라도 된다"""
+    from aiohttp import CookieJar
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from ym_player import mp4cache, server, transcode
+    monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
+    monkeypatch.setattr(folder_watch, "rclone_config", lambda: "")
+    monkeypatch.setattr(folder_watch, "rclone_mounts", lambda: [])
+    fake = FakeRclone()
+    monkeypatch.setattr(cloudplay, "CLOUD", cloudplay.CloudPlay(run=fake))
+    monkeypatch.setattr(transcode, "available", lambda: True)
+    probes = []
+
+    async def fake_probe(url):
+        probes.append(url)
+        return {}
+    monkeypatch.setattr(transcode, "probe", fake_probe)
+    monkeypatch.setattr(transcode, "decide", lambda info: {"mode": "audio", "audio": "eac3", "video": "h264"})
+    made = []
+
+    async def fake_ensure(key, url, mode, duration=0.0, copy_audio=False):
+        made.append((key, mode, copy_audio))
+        j = mp4cache.Job(key, mode, duration)
+        mp4cache._JOBS[key] = j
+
+        async def finish():
+            await asyncio.sleep(0.2)
+            with open(mp4cache.path_of(key), "wb") as f:
+                f.write(b"x" * 77)
+            j.state = "done"
+        asyncio.ensure_future(finish())
+        return j
+    monkeypatch.setattr(mp4cache, "ensure", fake_ensure)
+    cfg = config_store.load()
+    cfg["sources"] = [{"id": "px", "type": "plex", "name": "P", "url": "http://plex", "token": "T"}]
+    cfg["cloud_play"] = cloudplay.clean_settings({"enabled": True, "temp_dir": "gds2:YMP_tmp"})
+    config_store.save(cfg)
+    files = {"1": ("/nowhere/a.mkv", "mkv", "h264"), "2": ("/nowhere/b.mkv", "mkv", "hevc")}
+
+    async def fake_plex_json(app, cfg, src, path, params=None):
+        rid = path.rsplit("/", 1)[-1]
+        f, c, v = files[rid]
+        return {"MediaContainer": {"Metadata": [{"librarySectionID": "1", "title": "T", "duration": 60000,
+                                                 "Media": [{"container": c, "videoCodec": v, "audioCodec": "eac3",
+                                                            "Part": [{"id": int(rid), "key": f"/library/parts/{rid}/f", "file": f,
+                                                                      "size": 100, "container": c}]}]}]}}
+    monkeypatch.setattr(server, "_plex_json", fake_plex_json)
+
+    async def main():
+        c = TestClient(TestServer(server.create_app(require_auth=True)), cookie_jar=CookieJar(unsafe=True))
+        await c.start_server()
+        try:
+            await c.post("/api/auth/login", json={"username": "kid", "password": "secret2"})
+            d = await (await c.post("/api/cloud-play/px", json={"id": "1", "aac": True, "check": True})).json()
+            assert d["ok"] is True and d["ready"] is False and not made                       # 미리 보기: 만들지 않음
+            r = await c.post("/api/cloud-play/px", json={"id": "1", "aac": True})
+            d = await r.json()
+            assert r.status == 409 and d["pending"] and "만드는 중" in d["error"] and "올리" in d["error"]
+            assert made and made[0][1] == "audio" and probes[0].startswith("http://plex/library/parts/1/f")
+            r = await c.post("/api/cloud-play/px", json={"id": "1", "aac": True})              # 만드는 중에 또: 다시 만들지 않음
+            assert r.status == 409 and len(made) == 1
+            for _ in range(50):
+                if cloudplay.CLOUD.copies:
+                    break
+                await asyncio.sleep(0.1)
+            up = [x for x in fake.calls if x[0] == "copyto"]
+            assert up and up[-1][-2] == mp4cache.path_of(made[0][0]) and up[-1][-1].startswith("gds2:YMP_tmp/") and up[-1][-1].endswith(".mp4")
+            d = await (await c.post("/api/cloud-play/px", json={"id": "1", "aac": True, "check": True})).json()
+            assert d["ready"] is True
+            r = await c.post("/api/cloud-play/px", json={"id": "1", "aac": True})
+            d = await r.json()
+            assert r.status == 200 and d["url"].startswith("/api/cloud-play/sw/")
+            a = await (await c.get("/api/cloud-play/auth/" + d["url"].rsplit("/", 1)[1])).json()
+            assert a["size"] == 77 and a["type"] == "video/mp4"                                # 올린 MP4의 실제 크기
+            r = await c.post("/api/cloud-play/px", json={"id": "2", "aac": True})              # HEVC는 안 됨
+            assert r.status == 400 and "H.264" in (await r.json())["error"]
+        finally:
+            await c.close()
+            mp4cache._JOBS.clear()
+    asyncio.run(main())

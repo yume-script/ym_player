@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 223,
+        "version": "1.3.64",
+        "date": "2026-12-02",
+        "title": "구글 드라이브에서 바로 재생: 브라우저가 못 내는 소리(EAC3·AC3·DTS 등)의 H.264 MKV·MP4도 - 서버가 영상은 그대로, 소리만 AAC로 바꾼 MP4를 만들어 내 드라이브 임시 폴더에 올려 두고 그것으로 (처음 한 번은 만들고 올리느라 Plex로, 다 올리면 다음부터 드라이브에서 · 재생하며 만든 MP4를 그대로 씀 · 드라이브 위치를 몰라도 됨)"
+    },
+    {
         "pr": 222,
         "version": "1.3.63",
         "date": "2026-12-02",

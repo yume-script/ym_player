@@ -993,6 +993,11 @@ def test_cloud_direct_play(page, server, upstream):
             played.append("cloud")
             return r.fulfill(body=wav, content_type="audio/wav") if go_ok[0] else r.fulfill(status=502, json={"success": False, "error": "x"})
         if "/api/cloud-play/px" in u:
+            if "\"aac\":true" in (r.request.post_data or ""):                             # 소리를 AAC로 바꾼 MP4 (처음엔 만들고 올리는 중)
+                if "\"check\":true" in r.request.post_data:
+                    return r.fulfill(json={"success": True, "ok": True, "ready": False})
+                return r.fulfill(status=409, json={"success": False, "pending": True,
+                                                   "error": "c.mkv - 소리를 AAC로 바꾼 MP4: 만드는 중이고 다 되면 내 드라이브로 올리기입니다 - 이번에는 Plex로"})
             if not where_ok[0]:
                 return r.fulfill(status=400, json={"success": False, "error": "이 파일의 드라이브 위치를 모릅니다 (/x) - 경로 대응에 적어 주세요."})
             return r.fulfill(json={"success": True, "url": "/api/cloud-play/mock/0123456789abcdef0123"})
@@ -1035,17 +1040,21 @@ def test_cloud_direct_play(page, server, upstream):
     st = wait_playing(page)
     assert "/api/cloud-play/mock/" in st["src"], st
     page.evaluate("window._pl.stop()")
+    # 소리가 AC3(이 브라우저가 못 냄): 소리를 AAC로 바꾼 MP4를 만들어 올리는 쪽을 내놓는다 - 처음엔 만들고 올리느라 이번엔 Plex(변환)로
     meta["MediaContainer"]["Metadata"][0]["Media"][0].update(audioCodec="ac3")
     page.evaluate("void window._pl.playItem(window._reg.byId('px'), '700')")
+    page.wait_for_selector(".source-pick:has-text('AAC로 바꾼 MP4')")
+    page.click(".source-pick:has-text('드라이브에서 바로 재생')")
+    page.wait_for_selector(".toast:has-text('내 드라이브로 올리기')")
     for _ in range(50):                                                                  # (Plex 변환을 부름 - 브라우저에 따라 hls.js면 src가 blob:)
         if "plex-hls" in played:
             break
         page.wait_for_timeout(200)
-    assert "plex-hls" in played and page.locator(".source-ask").count() == 0                                      # (Plex 변환으로 - 이 시험에선 재생까지는 안 봄)
+    assert "plex-hls" in played                                                          # (Plex 변환으로 - 이 시험에선 재생까지는 안 봄)
     page.evaluate("window._pl.stop()")
     # 드라이브에서 바로 재생이 안 되는 이유 (재생할 곳 고르기 창 아래에 보여 줌)
     why = lambda: page.evaluate("(async () => { const p = window._reg.byId('px'); const m = (await p.req('/library/metadata/700')).Metadata[0]; return await p._cloudCheck('700', m); })()")
-    assert "소리가 AC3" in why()["why"]
+    assert why() == {"ok": True, "aac": True, "ready": False}
     meta["MediaContainer"]["Metadata"][0]["Media"][0].update(videoCodec="hevc", audioCodec="aac")
     assert "H.264일 때만" in why()["why"]
     meta["MediaContainer"]["Metadata"][0]["Media"][0].update(container="mp4", videoCodec="h264")

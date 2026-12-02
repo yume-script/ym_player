@@ -1420,7 +1420,7 @@ async function renderCloudPlay(pane) {
     const keepIn = h('input', { class: 'input', type: 'number', min: '1', max: '72', step: '1', value: String(st.keep_hours) });
     const warmIn = h('input', { type: 'checkbox', checked: !!st.warm_cache });
     const warmMaxIn = h('input', { class: 'input', type: 'number', min: '0.5', max: '500', step: '0.5', value: String(st.warm_max_gb) });
-    const upRows = (d.uploads || []).slice(0, 5).map((u) => h('li', { text: `내 드라이브로 ${u.state} · ${u.name}${u.note ? ` - ${u.note}` : ''}` }));
+    const upRows = (d.uploads || []).slice(0, 5).map((u) => h('li', { text: `${u.state === '만드는 중' ? 'MP4 만드는 중 (다 되면 내 드라이브로)' : `내 드라이브로 ${u.state}`} · ${u.name}${u.note ? ` - ${u.note}` : ''}` }));
     const warmRows = (d.warm || []).slice(0, 5).map((w) => h('li', { text: `${w.state} · ${w.name}${w.state === '받는 중' && w.size ? ` (${Math.round(w.done * 100 / w.size)}%)` : ''}${w.note ? ` - ${w.note}` : ''}` }));
     const auto = (d.mounts || []).map((m) => `${m.path} = ${m.remote}`).join('\n');
     const mapIn = h('textarea', { class: 'input', rows: 3, spellcheck: false, placeholder: auto ? `비우면 이 서버의 rclone mount를 씀:\n${auto}` : '/mnt/gds2 = gds2:' });
@@ -1449,7 +1449,7 @@ async function renderCloudPlay(pane) {
     });
     clear(card).append(
         h('h3', { class: 'pane-title' }, icon('cloud'), ' 클라우드 직접 재생 (Plex MP4·MKV)'),
-        h('p', { class: 'field-hint', text: 'Plex 영상이 구글 드라이브(rclone mount)에 있고 MP4(H.264)면 - 크롬·엣지 등 크롬 계열에서는 H.264 영상의 MKV도(소리 AAC·MP3·Opus·FLAC, 브라우저가 지원하면 AC3·EAC3도 - 실제로 소리가 안 나면 보던 자리에서 Plex로) - 재생할 곳 고르기 창에 [드라이브에서 바로 재생]이 나옵니다. '
+        h('p', { class: 'field-hint', text: 'Plex 영상이 구글 드라이브(rclone mount)에 있고 MP4(H.264)면 - 크롬·엣지 등 크롬 계열에서는 H.264 영상의 MKV도(소리 AAC·MP3·Opus·FLAC, 브라우저가 지원하면 AC3·EAC3도 - 실제로 소리가 안 나면 보던 자리에서 Plex로. 브라우저가 못 내는 소리(EAC3 등)면 이 서버가 소리만 AAC로 바꾼 MP4를 만들어 올려 두고 다음부터 그것으로 - 집 회선으로 한 번 올림) - 재생할 곳 고르기 창에 [드라이브에서 바로 재생]이 나옵니다. '
             + '원본을 아래 임시 폴더로 복사(드라이브 안에서 복사 - 이 서버로 받지 않음)하고, 브라우저가 구글에서 바로 받습니다. 이 서버와 집 회선을 거치지 않습니다.' }),
         h('label', { class: 'check' }, onIn, ' 켜기'),
         confList, remoteList,

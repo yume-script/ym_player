@@ -2087,6 +2087,8 @@ async def cloud_play_prepare(request):
         return _json_error(404, "볼 수 없는 항목입니다.")
     media = (m.get("Media") or [{}])[0]
     part = (media.get("Part") or [{}])[0]
+    if body.get("aac"):   # 브라우저가 소리(EAC3 등)를 못 냄 -> 소리를 AAC로 바꾼 MP4를 만들어 올린 것으로
+        return await _cloud_play_aac(request, s, src, m, media, part, bool(body.get("check")))
     path = str(part.get("file") or "")
     if not cloudplay.cloud_ok(path, part.get("container") or media.get("container"), media.get("videoCodec")):
         return _json_error(400, "MP4 또는 H.264 영상의 MKV만 클라우드에서 바로 재생할 수 있습니다.")
@@ -2108,6 +2110,66 @@ async def cloud_play_prepare(request):
     # 재생기는 이 주소를 연다 -> 브라우저의 서비스 워커(sw.js)가 가로채 토큰을 헤더로 붙여 구글에서 바로 받는다
     # (토큰을 주소에 붙이면 구글이 "automated queries"로 403 - 2026-11 zeeps에서 확인)
     return web.json_response({"success": True, "url": f"/api/cloud-play/sw/{key}"})
+
+
+def _plex_mp4_key(src, m, part):
+    """Plex 항목을 MP4로 바꾼 파일의 키 (mp4_plex와 같은 값 - 재생하며 만든 MP4를 드라이브 올리기에도 그대로 쓴다)"""
+    return mp4cache.make_key("plex", src["id"], part.get("id") or part["key"], part.get("size") or 0,
+                             part.get("updatedAt") or m.get("updatedAt") or "")
+
+
+async def _cloud_play_aac(request, s, src, m, media, part, check):
+    """소리를 브라우저가 못 내는 H.264 영상(EAC3 MKV 등): 영상은 그대로, 소리만 AAC로 바꾼 MP4(재생용 MP4 캐시와 같은 파일)를
+    이 서버에서 만들어 드라이브 임시 폴더로 올린다. 올라가 있으면 재생 주소, 아니면 409(만드는·올리는 중 - 이번엔 Plex로).
+    check면 될지만 -> {ok, ready}. (집 회선으로 한 번 올림 - 원본 복사와 달리 드라이브 위치를 몰라도 됨)"""
+    if not transcode.available():
+        return _json_error(400, "서버에 ffmpeg가 없어 소리를 AAC로 바꿀 수 없습니다.")
+    if str(media.get("videoCodec") or "").lower() != "h264":
+        return _json_error(400, "영상이 H.264일 때만 소리를 AAC로 바꿔 드라이브에서 바로 재생할 수 있습니다.")
+    if not part.get("key"):
+        return _json_error(404, "Plex 항목에 파일이 없습니다.")
+    size_gb = int(part.get("size") or 0) / 1024 ** 3
+    if size_gb > mp4cache.max_source_gb():
+        return _json_error(400, f"파일이 커서({size_gb:.1f}GB) MP4로 만들지 않음 (설정 > 캐시의 MP4 원본 크기 한도)")
+    mkey = _plex_mp4_key(src, m, part)
+    ckey = cloudplay.CloudPlay.key_of(f"aac:{mkey}", part.get("size") or 0)
+    if await cloudplay.CLOUD.ready(s, ckey):
+        if check:
+            return web.json_response({"success": True, "ok": True, "ready": True})
+    elif check:
+        return web.json_response({"success": True, "ok": True, "ready": False})
+    else:
+        url = f"{src['url']}{part['key']}?X-Plex-Token={quote(str(src.get('token') or ''))}"
+        j = mp4cache.job(mkey)
+        if j is None or j.state == "error":
+            try:
+                info = await transcode.probe(url)
+            except Exception as e:  # noqa: BLE001
+                return _json_error(502, f"형식 확인 실패: {e}"[:200])
+            mode, copy_audio = mp4cache.mode_from_decision(transcode.decide(info))
+            if mode not in ("remux", "audio"):
+                return _json_error(400, "다시 압축해야 하는 형식이라 드라이브용 MP4를 만들지 않습니다.")
+            j = await mp4cache.ensure(mkey, url, mode, (m.get("duration") or media.get("duration") or 0) / 1000, copy_audio)
+
+        async def wait():
+            while j.state == "running":
+                await asyncio.sleep(2)
+            return j.state == "done"
+        name = os.path.basename(str(part.get("file") or "")) or m.get("title") or mkey
+        pct = j.public()["progress"]
+        note = f"{name} - 소리를 AAC로 바꾼 MP4" + (f" (만드는 중 {int(pct * 100)}%)" if j.state == "running" else "")
+        try:
+            await cloudplay.CLOUD.prepare_file(s, ckey, mp4cache.path_of(mkey), name, wait=None if j.state == "done" else wait, note=note)
+        except cloudplay.CloudPending as e:
+            return web.json_response({"success": False, "pending": True, "error": str(e)}, status=409)
+        except cloudplay.CloudError as e:
+            return _json_error(502, str(e))
+    try:
+        await cloudplay.CLOUD.auth_for(s, ckey)
+    except cloudplay.CloudError as e:
+        return _json_error(502, str(e))
+    cloudplay.CLOUD.copies[ckey]["sid"] = src["id"]
+    return web.json_response({"success": True, "url": f"/api/cloud-play/sw/{ckey}"})
 
 
 async def cloud_play_sw(request):
@@ -2199,7 +2261,7 @@ async def mp4_plex(request):
     if size_gb > mp4cache.max_source_gb():
         return web.json_response({"success": True, "mode": None, "reason": f"파일이 커서({size_gb:.1f}GB) MP4로 만들지 않음"})
     url = f"{src['url']}{part['key']}?X-Plex-Token={quote(str(src.get('token') or ''))}"
-    key = mp4cache.make_key("plex", src["id"], part.get("id") or part["key"], part.get("size") or 0, part.get("updatedAt") or m.get("updatedAt") or "")
+    key = _plex_mp4_key(src, m, part)
     job = _mp4_existing(key, body)
     if job is None:
         try:
