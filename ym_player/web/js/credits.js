@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 228,
+        "version": "1.3.69",
+        "date": "2026-12-03",
+        "title": "Plex 쇼 설정이 \"최신 회차 먼저\"면 [이전 화]·[다음 화](와 끝난 뒤 다음 화 자동 재생)가 거꾸로 가던 것 - 회차 번호 순으로 다시 정렬"
+    },
+    {
         "pr": 227,
         "version": "1.3.68",
         "date": "2026-12-03",

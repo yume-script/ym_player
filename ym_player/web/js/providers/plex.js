@@ -826,7 +826,10 @@ export class PlexProvider {
     async nextSibling(m, dir = 1) {
         if (!m.parentRatingKey) return null;
         const c = await this.req(`/library/metadata/${m.parentRatingKey}/children`);
-        const list = c.Metadata || [];
+        // 쇼 설정이 "최신 회차 먼저"면 Plex가 거꾸로 준다 -> 회차(곡) 번호 순으로 다시 정렬 (번호가 겹치면(여러 디스크 등) 받은 순서 그대로)
+        let list = c.Metadata || [];
+        const nums = list.map((x) => Number(x.index));
+        if (nums.every((n) => Number.isFinite(n)) && new Set(nums).size === nums.length) list = list.slice().sort((a, b) => a.index - b.index);
         const idx = list.findIndex((x) => String(x.ratingKey) === String(m.ratingKey));
         const next = idx >= 0 ? list[idx + dir] : null;
         return next ? { pid: this.id, id: String(next.ratingKey), title: next.title } : null;
