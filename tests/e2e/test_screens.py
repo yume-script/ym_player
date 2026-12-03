@@ -1202,3 +1202,52 @@ def test_plex_next_sibling_newest_first(page, server):
         return [nx && nx.title, pv && pv.title];
     })()""")
     assert r == ["3화", "1화"], r
+
+
+def test_search_scopes(page, server, upstream):
+    """위쪽 검색창: 홈에서는 모든 소스, 소스 화면에서는 그 소스만. 라이브러리 검색창은 검색을 따로 못 하는 소스에도 (받은 목록을 거름)"""
+    set_sources(page, server, [
+        {"type": "podcast", "name": "E2E 팟캐스트", "enabled": True, "feeds": [{"url": f"{upstream.base}/feed.xml"}]}])
+    page.goto(server + "/#/home")
+    page.wait_for_selector(".home-slot .card:has-text('E2E 팟캐스트')", timeout=15000)
+    assert "영화, 드라마, 채널" in page.get_attribute("#search", "placeholder")
+    pid = page.evaluate("fetch('/api/config').then(r => r.json()).then(c => c.sources.find(s => s.type === 'podcast').id)")
+    page.goto(server + f"/#/library/{pid}/shows")
+    page.wait_for_selector(".page.library .card")
+    assert page.get_attribute("#search", "placeholder").startswith("E2E 팟캐스트에서 검색")
+    # 라이브러리 검색창 (팟캐스트는 따로 검색이 없어 받은 목록을 제목으로 거른다)
+    page.fill(".lib-search", "없는말")
+    page.press(".lib-search", "Enter")
+    page.wait_for_selector(".page.library .empty:has-text('없는말')")
+    page.fill(".lib-search", "e2e")
+    page.press(".lib-search", "Enter")
+    page.wait_for_selector(".page.library .card:has-text('E2E 팟캐스트')")
+    # 위쪽 검색: 이 소스에서만
+    page.fill("#search", "1화")
+    page.press("#search", "Enter")
+    page.wait_for_selector(".search-page .page-head a:has-text('모든 소스에서 찾기')")
+    assert f"src={pid}" in page.url and "E2E 팟캐스트에서" in page.inner_text(".search-page h1")
+    assert page.get_attribute("#search", "placeholder").startswith("E2E 팟캐스트에서 검색")
+    page.click(".search-page .page-head a:has-text('모든 소스에서 찾기')")
+    page.wait_for_function("() => !location.hash.includes('src=') && document.getElementById('search').placeholder.includes('영화, 드라마, 채널')")
+    page.goto(server + "/#/home")
+    page.fill("#search", "1화")
+    page.press("#search", "Enter")
+    page.wait_for_function("() => location.hash.startsWith('#/search')")
+    assert "src=" not in page.url
+
+
+def test_bookoasis_library_search(page, server):
+    """북오아시스 라이브러리 검색창: 검색어를 북오아시스 목록 API의 search로 넘긴다"""
+    page.goto(server + "/#/home")
+    page.wait_for_selector("#search")
+    r = page.evaluate("""(async () => {
+        const base = [...document.scripts].map(s => s.src).find(s => s.includes('/js/app.js')).replace('app.js', '');
+        const { BookOasisProvider } = await import(base + 'providers/bookoasis.js');
+        const seen = [];
+        const fake = { _get: async (path, params) => { seen.push(params); return { series: [], has_more: false }; }, seriesItem: (x) => x };
+        fake._list = BookOasisProvider.prototype._list;
+        await BookOasisProvider.prototype.getLibraryItems.call(fake, 'book:all', { q: '상하이' });
+        return [seen[0].search, BookOasisProvider.prototype.librarySearchHint.call(fake)];
+    })()""")
+    assert r[0] == "상하이" and "찾기" in r[1], r

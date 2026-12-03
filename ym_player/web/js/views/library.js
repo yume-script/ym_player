@@ -7,6 +7,16 @@ import { getViewMode } from '../viewmode.js';
 
 const PAGE = 60;
 
+/** 검색을 따로 못 하는 소스: 받은 항목을 제목·부제·설명에 검색어가 들어 있는지로 거른다 (띄어 쓴 낱말은 모두 들어 있어야) */
+export function localFilter(items, q) {
+    const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return items;
+    return items.filter((it) => {
+        const text = [it.title, it.subtitle, it.summary, it.raw && (it.raw.title || it.raw.name)].filter(Boolean).join(' ').toLowerCase();
+        return words.every((w) => text.includes(w));
+    });
+}
+
 export async function renderLibrary(main, [pid, libId], query, ctx) {
     const p = registry.byId(pid);
     if (!p) return main.appendChild(emptyState('circle-question', '소스를 찾을 수 없습니다'));
@@ -88,7 +98,9 @@ export async function renderLibrary(main, [pid, libId], query, ctx) {
     };
     drawChips();
     // 소스 안에서 찾기 (만개의레시피 등 - 소스가 librarySearchHint를 주면 검색창). 검색어는 주소(?q=)에도 남겨 뒤로 가기로 돌아와도 그대로
-    const searchHint = p.librarySearchHint ? p.librarySearchHint(libId) : '';
+    // 검색을 따로 못 하는 소스(라디오·CCTV·팟캐스트·브런치 등)도 받은 목록을 제목으로 걸러 찾는다 (localFilter)
+    const ownSearch = !!p.librarySearchHint;
+    const searchHint = (ownSearch && p.librarySearchHint(libId)) || '이 라이브러리에서 찾기 (제목)';
     const searchBox = searchHint ? h('input', {
         type: 'search', class: 'input lib-search', placeholder: searchHint, value: query.get('q') || '', enterkeyhint: 'search',
     }) : null;
@@ -169,10 +181,17 @@ export async function renderLibrary(main, [pid, libId], query, ctx) {
         busy = true;
         const myGen = gen;
         try {
+            const q = searchBox ? searchBox.value.trim() : '';
             const res = await p.getLibraryItems(libId, {
                 start, size: PAGE, sort: sortValue(), unwatched: unwatchedChk.checked, kind: kindSel ? kindSel.value : '',
-                q: searchBox ? searchBox.value.trim() : '',
+                q, search: q,
             });
+            if (q && !ownSearch) {   // 다음 쪽 위치는 거르기 전 개수로 (걸러서 0개여도 다음 쪽으로 넘어가게)
+                if (res.nextStart == null) res.nextStart = start + res.items.length;
+                res.items = localFilter(res.items, q);
+                res.count = res.shown = loaded.length + res.items.length;   // 찾은 수 (아직 다 안 봤으면 "N+")
+                res.approx = res.nextStart < res.total;
+            }
             if (myGen !== gen || !ctx.alive()) return;
             total = res.total;
             // nextStart: 다음 쪽을 어디서부터 (텔레그램 - 나눠 올린 조각을 한 카드로 합쳐 카드 수보다 앞으로 더 간다)
@@ -209,15 +228,15 @@ export async function renderLibrary(main, [pid, libId], query, ctx) {
     if (searchBox) {
         // 글자를 칠 때마다가 아니라 잠깐 멈추거나 Enter를 누르면 (원본 사이트에 매번 묻지 않게)
         let timer = 0, last = searchBox.value.trim();
-        if (kindSel) kindSel.disabled = !!last;   // 검색 중에는 분류를 쓰지 않는다
+        if (kindSel) kindSel.disabled = !!last && ownSearch;   // 소스가 찾을 때는 분류를 쓰지 않는다 (받은 목록을 거를 때는 그 분류 안에서)
         const go = () => {
             clearTimeout(timer);
             const q = searchBox.value.trim();
             if (q === last) return;
             last = q;
-            if (kindSel) kindSel.disabled = !!q;
-            if (kindChips) kindChips.classList.toggle('disabled', !!q);
-            if (kindMenu) kindMenu.classList.toggle('disabled', !!q);
+            if (kindSel) kindSel.disabled = !!q && ownSearch;
+            if (kindChips) kindChips.classList.toggle('disabled', !!q && ownSearch);
+            if (kindMenu) kindMenu.classList.toggle('disabled', !!q && ownSearch);
             const params = new URLSearchParams(query);
             if (q) params.set('q', q); else params.delete('q');
             const qs = params.toString();

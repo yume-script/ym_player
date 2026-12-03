@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 229,
+        "version": "1.3.70",
+        "date": "2026-12-03",
+        "title": "검색 범위 - 위쪽 검색창은 홈에서 모든 소스, 소스 화면에서는 그 소스만([모든 소스에서 찾기]로 넓히기). 라이브러리 검색창을 모든 라이브러리에(북오아시스·Shyni는 소스 검색, 라디오·CCTV·팟캐스트·브런치 등은 받은 목록을 제목으로 거름)"
+    },
+    {
         "pr": 228,
         "version": "1.3.69",
         "date": "2026-12-03",
