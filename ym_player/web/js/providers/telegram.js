@@ -1072,6 +1072,7 @@ export class TelegramProvider {
         // 나눠진 파일이면 끝난 뒤 다음 조각을 이어서 재생
         const parts = v.parts || [];
         const nextPart = parts[parts.findIndex((p) => p.msg === v.msg) + 1];
+        const prevPart = parts.findIndex((p) => p.msg === v.msg) > 0 ? parts[parts.findIndex((p) => p.msg === v.msg) - 1] : null;
         if (parts.length && nextPart && parts.some((p) => p.msg === v.msg)) {
             common.getNext = async () => ({ pid: this.id, id: `${channel}:${nextPart.msg}`, title: nextPart.title });
             common.prepareNext = () => this.warm(`${channel}:${nextPart.msg}`, true);
@@ -1081,6 +1082,14 @@ export class TelegramProvider {
             const n = v.series.next;
             common.getNext = async () => ({ pid: this.id, id: `${channel}:${n.msg}`, title: n.title });
             common.prepareNext = () => this.warm(`${channel}:${n.msg}`, true);
+        }
+        // 이전 조각 / 이전 회차 ([이전 화] 단추)
+        if (prevPart && parts.some((p) => p.msg === v.msg)) {
+            common.getPrev = async () => ({ pid: this.id, id: `${channel}:${prevPart.msg}`, title: prevPart.title });
+            common.prevIsPart = true;
+        } else if (v.series && v.series.prev) {
+            const pv = v.series.prev;
+            common.getPrev = async () => ({ pid: this.id, id: `${channel}:${pv.msg}`, title: pv.title });
         }
         const streamed = (at, mode) => withSubs({
             ...common,

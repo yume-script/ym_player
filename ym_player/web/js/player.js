@@ -188,9 +188,12 @@ class Player {
             h('div', { class: 'ctrl-row' },
                 h('div', { class: 'ctrl-group' },
                     btn('backward-step', '이전 채널 (↑)', () => this.switchChannel(-1), 'live-only'),
+                    // 이전 화 / 다음 화 (그 영상에 앞뒤 회차가 있을 때만 - Plex 시즌, 텔레그램 시리즈·나눠진 조각, 북오아시스, 팟캐스트 등)
+                    btn('backward-step', '이전 화 (Shift+P)', () => this.stepEpisode(-1), 'ep-prev'),
                     btn('rotate-left', '10초 뒤로 (←)', () => this.seekBy(-10), 'vod-only'),
                     this.playBtn,
                     btn('rotate-right', '30초 앞으로 (→)', () => this.seekBy(30), 'vod-only'),
+                    btn('forward-step', '다음 화 (Shift+N)', () => this.stepEpisode(1), 'ep-next'),
                     btn('forward-step', '다음 채널 (↓)', () => this.switchChannel(1), 'live-only'),
                     btn('shuffle', '다른 랜덤 영상 (N)', () => this.shuffleNext(), 'shuffle-only on'),
                     // 음악(곡 목록): 이전 곡 / 다음 곡 / 섞어 듣기 / 반복(안 함 -> 전체 -> 한 곡)
@@ -268,7 +271,9 @@ class Player {
             this.miniSlot,
             h('div', { class: 'mini-bar' },
                 h('div', { class: 'mini-info', on: { click: () => this.expand() } }, this.miniTitle, this.miniSub),
+                btn('backward-step', '이전', () => this.step(-1), 'mini-prev'),
                 this.miniPlayBtn,
+                btn('forward-step', '다음', () => this.step(1), 'mini-next'),
                 btn('up-right-and-down-left-from-center', '크게 보기', () => this.expand()),
                 btn('xmark', '닫기', () => this.stop())));
 
@@ -396,6 +401,7 @@ class Player {
         this.root.classList.toggle('is-live', !!pb.live);
         this.root.classList.toggle('is-audio', !!pb.audioOnly);
         this.root.classList.toggle('is-music', !!(pb.queue && pb.queue.length));
+        this._syncStepBtns(pb);
         this._syncMusicBtns();
         this.liveBadge.classList.toggle('hidden', !pb.live);
         this.titleEl.textContent = pb.title || '';
@@ -1274,6 +1280,50 @@ class Player {
         }
     }
 
+    // ------------------------------------------------------------------
+    // 이전 화 / 다음 화 (pb.getPrev / pb.getNext -> {pid, id, title})
+    // ------------------------------------------------------------------
+    _stepKind(pb) {
+        if (!pb) return '';
+        if (pb.live) return pb.playlist && pb.playlist.length > 1 ? 'channel' : '';
+        if (pb.queue && pb.queue.length) return 'music';
+        return 'episode';
+    }
+
+    _syncStepBtns(pb) {
+        const kind = this._stepKind(pb);
+        const ep = kind === 'episode';
+        const prev = kind === 'channel' || kind === 'music' || (ep && !!pb.getPrev);
+        const next = kind === 'channel' || kind === 'music' || (ep && !!pb.getNext);
+        this.root.classList.toggle('has-prev', ep && !!pb.getPrev);
+        this.root.classList.toggle('has-next', ep && !!pb.getNext);
+        this.mini.classList.toggle('has-prev', prev);
+        this.mini.classList.toggle('has-next', next);
+    }
+
+    /** 작은 막대의 이전/다음: 라이브는 채널, 곡 목록은 곡, 그 밖에는 회차 */
+    step(dir) {
+        const kind = this._stepKind(this.pb);
+        if (kind === 'channel') return this.switchChannel(dir);
+        if (kind === 'music') return this.musicStep(dir);
+        if (kind === 'episode') return this.stepEpisode(dir);
+        return undefined;
+    }
+
+    async stepEpisode(dir) {
+        const pb = this.pb;
+        const get = pb && !pb.live && (dir < 0 ? pb.getPrev : pb.getNext);
+        if (!get) return;
+        let target = null;
+        try { target = await get(); } catch (e) { target = null; }
+        if (this.pb !== pb) return;
+        const provider = target && registry.byId(target.pid);
+        if (!provider) { toast(dir < 0 ? '이전 화가 없습니다.' : '다음 화가 없습니다.'); return; }
+        toast(`${dir < 0 ? '이전 화' : '다음 화'}: ${target.title}`);
+        // auto: 이어지는 재생처럼 (어디서 틀지 다시 묻지 않음). 본 위치가 있으면 거기서 이어 본다
+        this.playItem(provider, target.id, { auto: true, shuffle: !!this.shuffle });
+    }
+
     switchChannel(offset) {
         const pb = this.pb;
         if (!pb || !pb.live || !pb.playlist || !pb.playlist.length) return;
@@ -2035,6 +2085,8 @@ class Player {
         else if (k === 'MediaTrackNext' && live) k = 'ArrowDown';
         else if (k === 'MediaTrackPrevious' && live) k = 'ArrowUp';
         if (k === ' ' || k === 'k') { e.preventDefault(); this.togglePlay(); }
+        else if (e.shiftKey && (k === 'N' || k === 'n') && !live && !this.shuffle && this.pb.getNext) { e.preventDefault(); this.stepEpisode(1); }
+        else if (e.shiftKey && (k === 'P' || k === 'p') && !live && this.pb.getPrev) { e.preventDefault(); this.stepEpisode(-1); }
         else if (k === 'ArrowLeft' && !live) { e.preventDefault(); this.seekBy(-10); }
         else if (k === 'ArrowRight' && !live) { e.preventDefault(); this.seekBy(30); }
         else if (k === 'ArrowUp') { e.preventDefault(); if (live) this.switchChannel(-1); else this.video.volume = Math.min(1, this.video.volume + 0.1); }

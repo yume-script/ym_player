@@ -351,6 +351,7 @@ export class BookOasisProvider {
             body: JSON.stringify({ kind: kind === 'a' ? 'audio' : 'video', id: Number(parentId), [kind === 'a' ? 'track' : 'episode']: Number(eid), time: sec, done }),
         }).catch(() => {});
         const next = items[at + 1];
+        const prev = at > 0 ? items[at - 1] : null;
         const stream = kind === 'a' ? `${this.base}/api/media/audiobooks/${parentId}/tracks/${eid}/stream`
             // Safari는 변환이 필요한 영상을 HLS로 받는다 (BookOasis가 브라우저를 보고 정하므로 알려 준다)
             : `${this.base}/api/media/videos/${parentId}/episodes/${eid}/stream${IS_SAFARI ? '?ua=safari' : ''}`;
@@ -365,6 +366,7 @@ export class BookOasisProvider {
             onProgress: (state, sec) => report(sec, state === 'stopped' && duration > 0 && sec >= duration - Math.min(30, duration * 0.05)),
             onStop: (sec) => report(sec),
             getNext: next ? async () => ({ pid: this.id, id: next.id, title: next.title }) : null,
+            getPrev: prev ? async () => ({ pid: this.id, id: prev.id, title: prev.title }) : null,
             provider: this,
         };
     }
