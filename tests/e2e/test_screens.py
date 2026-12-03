@@ -1186,3 +1186,19 @@ def test_prev_next_episode_buttons(page, server, upstream):
     page.click(".mini .mini-prev" if first else ".mini .mini-next")
     page.wait_for_function("(t) => document.querySelector('.mini-info b').textContent === t", arg=title, timeout=15000)
     page.evaluate("window._pl.stop()")
+
+
+def test_plex_next_sibling_newest_first(page, server):
+    """쇼 설정이 "최신 회차 먼저"라 Plex가 회차를 거꾸로 줘도 [이전 화]는 앞 회차, [다음 화]는 뒤 회차"""
+    page.goto(server + "/#/home")
+    page.wait_for_selector(".app-header, header", timeout=15000)
+    r = page.evaluate("""(async () => {
+        const base = [...document.scripts].map(s => s.src).find(s => s.includes('/js/app.js')).replace('app.js', '');
+        const { PlexProvider } = await import(base + 'providers/plex.js');
+        const fake = { id: 'px', req: async () => ({ Metadata: [3, 2, 1].map(i => ({ ratingKey: String(10 + i), index: i, title: i + '화' })) }) };
+        const m = { parentRatingKey: '9', ratingKey: '12' };
+        const nx = await PlexProvider.prototype.nextSibling.call(fake, m);
+        const pv = await PlexProvider.prototype.nextSibling.call(fake, m, -1);
+        return [nx && nx.title, pv && pv.title];
+    })()""")
+    assert r == ["3화", "1화"], r
