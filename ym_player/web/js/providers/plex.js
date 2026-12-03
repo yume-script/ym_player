@@ -589,6 +589,7 @@ export class PlexProvider {
             // (클라우드 직접 재생이 안 되면(토큰 거절·복사본 없음) 보던 자리에서 Plex로 - 원본이 되면 원본, 아니면 변환)
             fallback: cloud ? async (at) => this.getPlayback(id, { startAt: at, plexOnly: true })
                 : kind === 'direct' && !audioOnly ? async (at) => this.getPlayback(id, { startAt: at, plexOnly: true, forceHls: true }) : null,
+            cloud,   // (구글 드라이브 직접 재생 - 아이패드에서 화면 속 화면이 거절되면 재생기가 Plex로 바꾼다)
             ...(cloud ? { engineNote: cloudAac ? '구글 드라이브 · 소리 AAC로 바꾼 MP4 (이 서버를 거치지 않음)' : '구글 드라이브 · 원본 (이 서버를 거치지 않음)' } : {}),
             // 돌비 소리를 브라우저가 낸다고 해서 드라이브로 틀었으면: 실제로 소리가 안 나면 재생기가 보던 자리에서 Plex로
             ...(cloud && !cloudAac && DOLBY[(media.audioCodec || '').toLowerCase()] ? { checkAudio: true,

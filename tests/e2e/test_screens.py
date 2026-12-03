@@ -1001,6 +1001,18 @@ def test_cloud_direct_play(page, server, upstream):
     page.click(".source-pick:has-text('드라이브에서 바로 재생')")
     st = wait_playing(page)
     assert "/api/cloud-play/mock/0123456789abcdef0123" in st["src"] and st["engine"].startswith("구글 드라이브"), st
+    # 아이패드 Safari처럼 화면 속 화면을 거절하면 -> 보던 자리에서 Plex로 바꾸고 다시 누르라고 알린다
+    page.evaluate("""(() => {
+        window._origPip = HTMLVideoElement.prototype.requestPictureInPicture;
+        window._origDocPip = window.documentPictureInPicture;
+        try { Object.defineProperty(window, 'documentPictureInPicture', { value: undefined, configurable: true }); } catch (e) {}
+        HTMLVideoElement.prototype.requestPictureInPicture = function () { return Promise.reject(Object.assign(new Error('no'), { name: 'NotSupportedError' })); };
+    })()""")
+    page.evaluate("void window._pl.enterPip()")
+    page.wait_for_selector(".toast:has-text('보던 자리에서 Plex로 바꿨습니다')")
+    st = wait_playing(page)
+    assert "/api/plex/px/library/parts/7/" in st["src"], st
+    page.evaluate("HTMLVideoElement.prototype.requestPictureInPicture = window._origPip; Object.defineProperty(window, 'documentPictureInPicture', { value: window._origDocPip, configurable: true })")
     page.evaluate("window._pl.stop()")
     # 드라이브가 안 열림 -> Plex 원본으로
     go_ok[0] = False
