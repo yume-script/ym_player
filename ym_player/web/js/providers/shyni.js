@@ -223,6 +223,8 @@ export class ShyniProvider {
         return order;
     }
 
+    librarySearchHint() { return '이 라이브러리에서 찾기 (제목)'; }
+
     async getLibraryItems(libId, { start = 0, size = 60, sort = 'added', search = '' } = {}) {
         let items = await this._list(libId);
         const q = String(search || '').trim().toLowerCase();

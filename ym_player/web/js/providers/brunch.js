@@ -6,6 +6,8 @@ const openArticle = (...a) => import('../article.js').then((m) => m.openArticle(
 
 const DAYS = [['MONDAY', '월'], ['TUESDAY', '화'], ['WEDNESDAY', '수'], ['THURSDAY', '목'], ['FRIDAY', '금'], ['SATURDAY', '토'], ['SUNDAY', '일']];
 const HOME_MAX = 12;
+const SEARCH_PAGES = 3;              // 찾을 때 요일·완결마다 받을 쪽 수 (20개씩)
+const SEARCH_TTL = 10 * 60 * 1000;   // 찾기용 전체 목록을 이만큼 재사용
 
 function today() { return DAYS[(new Date().getDay() + 6) % 7][0]; }
 
@@ -24,6 +26,7 @@ export class BrunchProvider {
         this.kind = 'brunch';
         this.base = `/api/brunch/${encodeURIComponent(src.id)}`;
         this._pages = new Map();   // "요일|정렬" -> 다음 페이지 주소 (더 불러오기)
+        this._all = null;          // 찾기용: 모든 요일 + 완결 목록 {at, items}
     }
 
     async getLibraries() {
@@ -35,6 +38,36 @@ export class BrunchProvider {
     libraryKinds() { return [['', `오늘 (${DAYS.find(([d]) => d === today())[1]})`], ...DAYS, ['COMPLETE', '완결']]; }
 
     libraryKindLabel() { return '요일'; }
+
+    librarySearchHint() { return '브런치 연재 전체에서 찾기 (제목·작가)'; }
+
+    /** 브런치는 검색 API가 없어서 모든 요일(월~일)과 완결 목록을 받아(요일마다 SEARCH_PAGES쪽) 그 안에서 찾는다 */
+    async _everything() {
+        if (this._all && Date.now() - this._all.at < SEARCH_TTL) return this._all.items;
+        const lists = await Promise.all([...DAYS.map(([d]) => d), 'COMPLETE'].map(async (day) => {
+            const out = [];
+            let next = '';
+            for (let i = 0; i < SEARCH_PAGES; i++) {
+                const qs = new URLSearchParams({ day, sort: 'PUBLISH_TIME', ...(next ? { next } : {}) });
+                const d = await api(`${this.base}/list?${qs}`).catch(() => null);
+                if (!d) break;
+                out.push(...(d.items || []));
+                if (!d.more || !d.next_url) break;
+                next = d.next_url;
+            }
+            return out;
+        }));
+        const seen = new Set();
+        const items = lists.flat().filter((x) => x.user_id && !seen.has(`${x.user_id}/${x.article_no}`) && seen.add(`${x.user_id}/${x.article_no}`));
+        this._all = { at: Date.now(), items };
+        return items;
+    }
+
+    async _find(query) {
+        const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+        const all = await this._everything();
+        return all.filter((x) => { const t = `${x.book_title} ${x.title} ${x.author}`.toLowerCase(); return words.every((w) => t.includes(w)); });
+    }
 
     toItem(it) {
         const id = `${it.user_id}/${it.article_no}`;
@@ -49,7 +82,12 @@ export class BrunchProvider {
         };
     }
 
-    async getLibraryItems(_libId, { start = 0, kind = '', sort = 'PUBLISH_TIME' } = {}) {
+    async getLibraryItems(_libId, { start = 0, kind = '', sort = 'PUBLISH_TIME', q = '' } = {}) {
+        if (String(q).trim()) {   // 찾기: 요일과 상관없이 전체에서 (한 번에 다)
+            if (start > 0) return { items: [], total: start };
+            const items = (await this._find(q)).map((x) => this.toItem(x));
+            return { items, total: items.length };
+        }
         const day = kind || today();
         const key = `${day}|${sort}`;
         let url = `${this.base}/list?${new URLSearchParams({ day, sort })}`;
@@ -72,11 +110,9 @@ export class BrunchProvider {
             items, more: `#/library/${this.id}/serial` }] : [];
     }
 
-    /** 브런치는 검색 API가 없어서 오늘 연재 안에서만 찾는다 */
+    /** 모든 요일·완결 연재에서 찾는다 (_everything) */
     async search(query) {
-        const q = query.toLowerCase();
-        const d = await api(`${this.base}/list?${new URLSearchParams({ day: today(), sort: 'PUBLISH_TIME' })}`).catch(() => ({ items: [] }));
-        const hits = d.items.filter((x) => `${x.book_title} ${x.title} ${x.author}`.toLowerCase().includes(q));
+        const hits = await this._find(query);
         return hits.length ? [{ title: `브런치 연재 · ${this.name}`, items: hits.map((x) => this.toItem(x)) }] : [];
     }
 

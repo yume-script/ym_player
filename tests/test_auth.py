@@ -113,7 +113,9 @@ def test_setup_login_and_permissions(data):
 
         # 설정은 볼 수 있는 것만: 주소/키/API ID 없음
         cfg = await (await c.get("/api/config")).json()
-        text = str(cfg)
+        # (client_id는 무작위 UUID라 "111" 같은 글자가 우연히 들어 있을 수 있어 빼고 본다 - 실제로 CI가 그렇게 한 번 실패)
+        text = str({k: v for k, v in cfg.items() if k != "client_id"})
+        assert "api_id" not in text and "api_hash" not in text
         for secret in ("KEY", "nas", "plex:32400", "111", "TOK"):
             assert secret not in text
         by_id = {s["id"]: s for s in cfg["sources"]}

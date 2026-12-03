@@ -96,9 +96,11 @@ export class BookOasisProvider {
         return { items, more: !!d.has_more };
     }
 
+    librarySearchHint() { return '이 라이브러리에서 찾기 (제목)'; }
+
     async getLibraryItems(libId, opts = {}) {
         const [sess, lib] = String(libId).split(':');
-        const { items, more } = await this._list(sess, lib || 'all', opts);
+        const { items, more } = await this._list(sess, lib || 'all', { ...opts, search: opts.q || opts.search || '' });
         const shown = (opts.start || 0) + items.length;
         return { items, total: more ? shown + 1 : shown, approx: more, shown };
     }

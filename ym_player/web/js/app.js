@@ -56,6 +56,7 @@ async function render() {
     main.scrollTop = 0;
     document.body.classList.remove('nav-open');
     if (path === '/search') searchInput.value = query.get('q') || '';
+    scopeSearch(path, query);
 
     for (const [re, view, name] of ROUTES) {
         const m = path.match(re);
@@ -75,6 +76,20 @@ async function render() {
         return;
     }
     main.appendChild(emptyState('circle-question', '없는 페이지입니다', null, h('a', { class: 'btn', href: '#/home', text: '홈으로' })));
+}
+
+/** 위쪽 검색창의 범위: 홈 등에서는 모든 소스, 한 소스의 화면(라이브러리·항목·IPTV)에서는 그 소스만 (검색 결과 화면은 그 범위 그대로) */
+const SEARCH_ALL = '영화, 드라마, 채널 검색  ( / )';
+function searchScope(path, query) {
+    const m = path.match(/^\/(?:library|item)\/([^/]+)\//) || path.match(/^\/live\/([^/]+)$/);
+    const pid = m ? decodeURIComponent(m[1]) : (path === '/search' ? query.get('src') || '' : '');
+    return pid && registry.byId(pid) ? registry.byId(pid) : null;
+}
+function scopeSearch(path, query) {
+    const p = searchScope(path, query);
+    searchInput.dataset.src = p ? p.id : '';
+    searchInput.placeholder = p ? `${p.name}에서 검색  ( / )` : SEARCH_ALL;
+    searchInput.title = p ? `${p.name} 안에서만 찾습니다 (홈에서는 모든 소스)` : '모든 소스에서 찾습니다';
 }
 
 function highlightNav() {
@@ -346,7 +361,8 @@ async function boot() {
     document.getElementById('searchForm').addEventListener('submit', (e) => {
         e.preventDefault();
         const q = searchInput.value.trim();
-        if (q) location.hash = `#/search?q=${encodeURIComponent(q)}`;
+        const src = searchInput.dataset.src || '';
+        if (q) location.hash = `#/search?q=${encodeURIComponent(q)}${src ? `&src=${encodeURIComponent(src)}` : ''}`;
     });
     document.addEventListener('keydown', (e) => {
         // "/" 로 검색창 바로가기 (재생기가 떠 있을 땐 재생기 단축키가 우선)
