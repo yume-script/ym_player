@@ -582,6 +582,9 @@ body.player-open { overflow: hidden; }
 .player:not(.is-shuffle) .shuffle-only, .player.is-live .shuffle-only { display: none !important; }
 /* 음악(곡 목록): 이전·다음 곡, 섞어 듣기, 반복 (한 곡 반복은 1 표시) */
 .player:not(.is-music) .music-only { display: none !important; }
+/* 이전 화 / 다음 화: 앞뒤 회차가 있을 때만 (작은 막대는 라이브 채널·곡 목록에도) */
+.player:not(.has-prev) .ep-prev, .player:not(.has-next) .ep-next { display: none !important; }
+.mini:not(.has-prev) .mini-prev, .mini:not(.has-next) .mini-next { display: none !important; }
 .pbtn.repeat-one { position: relative; }
 .pbtn.repeat-one::after { content: '1'; position: absolute; right: 4px; bottom: 3px; font-size: 0.6rem; font-weight: 800; line-height: 1; }
 

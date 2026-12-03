@@ -1143,3 +1143,34 @@ def test_auto_lower_quality(page, server):
         return { before, calls };
     })()""")
     assert r["before"] == 0 and r["calls"] == [[True, "20000"]], r
+
+
+def test_prev_next_episode_buttons(page, server, upstream):
+    """앞뒤 회차가 있으면 재생기와 작은 막대에 [이전 화]/[다음 화] - 없는 쪽은 숨긴다"""
+    set_sources(page, server, [
+        {"type": "podcast", "name": "E2E 팟캐스트", "enabled": True, "feeds": [{"url": f"{upstream.base}/feed.xml"}]}])
+    page.goto(server + "/#/home")
+    page.wait_for_selector(".home-slot .card:has-text('E2E 팟캐스트')", timeout=15000)
+    js_modules(page)
+    page.click(".card:has(.card-title:text-is('E2E 팟캐스트'))")
+    page.wait_for_selector(".detail-actions .btn-accent")
+    page.click(".detail-actions .btn-accent")
+    wait_playing(page)
+    title = page.inner_text(".player-titles h2")
+    first = "1화" in title
+    # 1화면 다음 화만, 2화(최신)면 이전 화만
+    page.wait_for_selector(".player .ep-next" if first else ".player .ep-prev", state="visible")
+    assert page.locator(".player .ep-prev" if first else ".player .ep-next").is_hidden()
+    page.click(".player .ep-next" if first else ".player .ep-prev")
+    page.wait_for_function("(t) => document.querySelector('.player-titles h2').textContent !== t", arg=title, timeout=15000)
+    wait_playing(page)
+    other = page.inner_text(".player-titles h2")
+    assert ("2화" in other) if first else ("1화" in other)
+    page.wait_for_selector(".player .ep-prev" if first else ".player .ep-next", state="visible")
+    # 작은 막대에도
+    page.evaluate("window._pl.minimize()")
+    page.wait_for_selector(".mini .mini-prev" if first else ".mini .mini-next", state="visible")
+    assert page.locator(".mini .mini-next" if first else ".mini .mini-prev").is_hidden()
+    page.click(".mini .mini-prev" if first else ".mini .mini-next")
+    page.wait_for_function("(t) => document.querySelector('.mini-info b').textContent === t", arg=title, timeout=15000)
+    page.evaluate("window._pl.stop()")

@@ -447,7 +447,7 @@ export class ShyniProvider {
         const item = kind === 'm' ? a : b;
         if (!['m', 'e', 't'].includes(kind) || !item) throw new Error('재생할 수 없는 항목입니다.');
         const audio = kind === 't';
-        let title = '', sub = '', poster = '', duration = 0, getNext = null, resume = 0;
+        let title = '', sub = '', poster = '', duration = 0, getNext = null, getPrev = null, resume = 0;
         if (kind === 'm') {
             const d = await this.getDetail(id);
             ({ title } = d); poster = d.art || d.poster; duration = d.duration / 1000; resume = d.viewOffset / 1000;
@@ -461,6 +461,8 @@ export class ShyniProvider {
             if (!fromStart && startAt == null) resume = (await this._position(b)).pos / 1000;
             const next = at >= 0 ? items[at + 1] : null;
             if (next) getNext = async () => ({ pid: this.id, id: next.id, title: next.title });
+            const prev = at > 0 ? items[at - 1] : null;
+            if (prev) getPrev = async () => ({ pid: this.id, id: prev.id, title: prev.title });
         } else {
             const [, , album] = String(id).split(':');
             if (album && album !== '0') {
@@ -471,6 +473,8 @@ export class ShyniProvider {
                     title = it.title || ''; sub = it.subtitle || d.title; poster = d.poster; duration = (it.raw && it.raw.duration || 0) / 1000;
                     const next = at >= 0 ? d.children[at + 1] : null;
                     if (next) getNext = async () => ({ pid: this.id, id: next.id, title: next.title });
+                    const prev = at > 0 ? d.children[at - 1] : null;
+                    if (prev) getPrev = async () => ({ pid: this.id, id: prev.id, title: prev.title });
                 } catch (e) { /* 곡만 */ }
             }
         }
@@ -490,7 +494,7 @@ export class ShyniProvider {
             live: false, audioOnly: audio, allowRate: true, title, subtitle: sub, poster, durationHint: duration || undefined,
             onProgress: (state, sec) => report(sec, state === 'stopped' ? (duration && sec >= duration - Math.min(30, duration * 0.05) ? 'completed' : 'stopped') : 'playing'),
             onStop: (sec) => report(sec, 'stopped'),
-            getNext, provider: this,
+            getNext, getPrev, provider: this,
         };
         const withSubs = (pb, r, offsetSec) => {
             const subs = (r.subtitles || []);

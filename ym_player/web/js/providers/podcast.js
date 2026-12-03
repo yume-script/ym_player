@@ -243,6 +243,8 @@ export class PodcastProvider {
             },
             onStop: (sec) => report(sec),
             getNext: newer ? async () => ({ pid: this.id, id: `${fid}:${newer.id}`, title: newer.title }) : null,
+            // 이전 화 = 그 전에 나온 에피소드
+            getPrev: d.older ? async () => ({ pid: this.id, id: `${fid}:${d.older.id}`, title: d.older.title }) : null,
             provider: this,
         };
     }

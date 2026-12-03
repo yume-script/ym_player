@@ -623,6 +623,7 @@ export class PlexProvider {
                 if (kind === 'hls') this.ping('/video/:/transcode/universal/stop', { session });
             },
             getNext: (m.type === 'episode' || m.type === 'track') ? () => this.nextSibling(m) : null,
+            getPrev: (m.type === 'episode' || m.type === 'track') ? () => this.nextSibling(m, -1) : null,
         };
     }
 
@@ -813,19 +814,20 @@ export class PlexProvider {
             onStop: (sec) => { if (p.onStop) p.onStop(sec); plexProgress(sec); },
             // 나눠 올린 파일의 다음 조각은 텔레그램에서, 그 밖에는 Plex의 다음 화 (다시 텔레그램 사본이 있으면 그쪽으로)
             getNext: p.nextIsPart ? p.getNext : (m.type === 'episode' ? () => this.nextSibling(m) : null),
+            getPrev: p.prevIsPart ? p.getPrev : (m.type === 'episode' ? () => this.nextSibling(m, -1) : null),
             reloadAt: p.reloadAt ? async (sec) => wrap(await p.reloadAt(sec)) : undefined,
             fallback: p.fallback ? async (at) => wrap(await p.fallback(at)) : null,
         });
         return wrap(pb);
     }
 
-    // 다음 화/다음 곡 - 같은 시즌(앨범) 안에서만 찾는다
-    async nextSibling(m) {
+    // 다음 화/다음 곡 (dir -1이면 이전) - 같은 시즌(앨범) 안에서만 찾는다
+    async nextSibling(m, dir = 1) {
         if (!m.parentRatingKey) return null;
         const c = await this.req(`/library/metadata/${m.parentRatingKey}/children`);
         const list = c.Metadata || [];
         const idx = list.findIndex((x) => String(x.ratingKey) === String(m.ratingKey));
-        const next = idx >= 0 ? list[idx + 1] : null;
+        const next = idx >= 0 ? list[idx + dir] : null;
         return next ? { pid: this.id, id: String(next.ratingKey), title: next.title } : null;
     }
 }

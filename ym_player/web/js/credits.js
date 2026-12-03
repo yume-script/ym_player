@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 226,
+        "version": "1.3.67",
+        "date": "2026-12-03",
+        "title": "재생기에 [이전 화]·[다음 화] 단추 - 앞뒤 회차가 있을 때만 보임(Plex 시즌, 텔레그램 시리즈·나눠진 조각, 북오아시스, 팟캐스트, shyni), Shift+P / Shift+N. 작은 막대(축소창)에도 이전·다음(라이브는 채널, 곡 목록은 곡)"
+    },
+    {
         "pr": 225,
         "version": "1.3.66",
         "date": "2026-12-02",
