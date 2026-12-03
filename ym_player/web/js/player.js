@@ -1128,7 +1128,24 @@ class Player {
             // Chrome·Edge(PC): 창 안에 영상과 함께 오른쪽 위 "소스 · 제목"을 넣을 수 있는 Document PiP. 안 되면 기본 PiP
             if (!this.pb.audioOnly && window.documentPictureInPicture && await this._openDocPip()) return;
             await requestPip(this.video);
-        } catch (e) { toast(`이 브라우저는 화면 속 화면을 지원하지 않습니다. (${e.name || ''} ${e.message || e})`, 'error', 6000); }
+        } catch (e) {
+            // 구글 드라이브 직접 재생(서비스 워커로 받는 영상)은 아이패드·아이폰 Safari가 화면 속 화면을 거절한다 ->
+            // 보던 자리에서 Plex로 바꾸고 다시 누르게 한다 (브라우저가 누른 그 순간에만 화면 속 화면을 열어 줘서 자동으로는 못 함)
+            const pb = this.pb;
+            if (pb && pb.cloud && pb.fallback) {
+                console.warn('[Player] 구글 드라이브 직접 재생의 화면 속 화면 실패 -> Plex로:', e);
+                try {
+                    const next = await pb.fallback(this._pos());
+                    if (next && this.pb === pb) {
+                        next.startTime = this._pos();
+                        await this.start(next, null, { auto: true });
+                        toast('구글 드라이브 직접 재생은 이 브라우저에서 화면 속 화면이 안 돼 보던 자리에서 Plex로 바꿨습니다. 화면 속 화면 단추를 다시 눌러 주세요.', 'info', 8000);
+                        return;
+                    }
+                } catch (err) { console.warn('[Player] Plex로 바꾸기 실패:', err); }
+            }
+            toast(`이 브라우저는 화면 속 화면을 지원하지 않습니다. (${e.name || ''} ${e.message || e})`, 'error', 6000);
+        }
     }
 
     // ------------------------------------------------------------------

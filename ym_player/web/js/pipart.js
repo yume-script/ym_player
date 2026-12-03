@@ -149,12 +149,21 @@ function pipAvailable() {
 }
 
 export async function requestPip(video) {
-    if (document.pictureInPictureEnabled && video.requestPictureInPicture) return video.requestPictureInPicture();
-    if (video.webkitSupportsPresentationMode && video.webkitSupportsPresentationMode('picture-in-picture')) {
-        video.webkitSetPresentationMode('picture-in-picture');
-        return undefined;
+    // 표준 PiP가 거절하면(아이패드 Safari 등) Safari 전용 방식으로 한 번 더 - 반대도. 둘 다 안 되면 처음 오류를
+    let first = null;
+    if (document.pictureInPictureEnabled && video.requestPictureInPicture) {
+        try { return await video.requestPictureInPicture(); } catch (e) { first = e; }
     }
-    throw new Error('화면 속 화면 기능이 없습니다');
+    if (typeof video.webkitSetPresentationMode === 'function') {
+        const ok = !video.webkitSupportsPresentationMode || video.webkitSupportsPresentationMode('picture-in-picture');
+        if (ok || first) {
+            video.webkitSetPresentationMode('picture-in-picture');
+            // (Safari는 못 하면 오류 없이 그대로 - 잠깐 뒤 실제로 바뀌었는지 본다)
+            await new Promise((r) => setTimeout(r, 300));
+            if (video.webkitPresentationMode === 'picture-in-picture') return undefined;
+        }
+    }
+    throw first || Object.assign(new Error('화면 속 화면 기능이 없습니다'), { name: 'NotSupportedError' });
 }
 
 /** Safari 전용 PiP의 들어감/나옴 (표준 PiP를 쓰는 브라우저는 표준 이벤트가 따로 온다) */

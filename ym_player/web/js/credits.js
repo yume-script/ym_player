@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 227,
+        "version": "1.3.68",
+        "date": "2026-12-03",
+        "title": "아이패드에서 구글 드라이브 직접 재생 중 화면 속 화면이 \"지원하지 않음\"으로 안 되던 것 - Safari 방식(webkitSetPresentationMode)도 시도하고, 그래도 거절되면 보던 자리에서 Plex로 바꾼 뒤 다시 누르라고 알림"
+    },
+    {
         "pr": 226,
         "version": "1.3.67",
         "date": "2026-12-03",
