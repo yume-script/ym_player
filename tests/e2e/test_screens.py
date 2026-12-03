@@ -1251,3 +1251,27 @@ def test_bookoasis_library_search(page, server):
         return [seen[0].search, BookOasisProvider.prototype.librarySearchHint.call(fake)];
     })()""")
     assert r[0] == "상하이" and "찾기" in r[1], r
+
+
+def test_brunch_search_all_days(page, server):
+    """브런치는 검색 API가 없어 모든 요일과 완결 목록에서 찾는다 (위쪽 검색·라이브러리 검색창 모두)"""
+    set_sources(page, server, [{"type": "brunch", "name": "브런치 연재", "enabled": True}])
+    asked = []
+    page.on("request", lambda r: asked.append(r.url) if "/api/brunch/" in r.url and "/list" in r.url else None)
+    page.goto(server + "/#/home")
+    page.wait_for_selector(".card:has-text('고양이와 살기')", timeout=15000)
+    pid = page.evaluate("fetch('/api/config').then(r => r.json()).then(c => c.sources.find(s => s.type === 'brunch').id)")
+    page.goto(server + f"/#/library/{pid}/serial")
+    page.wait_for_selector(".page.library .card")
+    assert "전체에서" in page.get_attribute(".lib-search", "placeholder")
+    asked.clear()
+    page.fill(".lib-search", "고양이")
+    page.press(".lib-search", "Enter")
+    page.wait_for_selector(".page.library .card:has-text('고양이와 살기')")
+    days = {u.split("day=")[1].split("&")[0] for u in asked if "day=" in u}
+    assert {"MONDAY", "SUNDAY", "COMPLETE"} <= days, days
+    page.fill(".lib-search", "없는연재")
+    page.press(".lib-search", "Enter")
+    page.wait_for_selector(".page.library .empty:has-text('없는연재')")
+    page.goto(server + "/#/search?q=" + "고양이")
+    page.wait_for_selector(".search-page .card:has-text('고양이와 살기')")
