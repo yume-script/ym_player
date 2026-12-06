@@ -81,7 +81,10 @@ export function toast(message, type = 'info', ms = 3500) {
     const t = h('div', { class: `toast toast-${type}`, text: message });
     toastBox.appendChild(t);
     ms = Math.max(ms, Math.min(15000, String(message).length * 70));   // 긴 안내는 읽을 시간만큼 더
-    setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, ms);
+    let gone = false;
+    const close = () => { if (gone) return; gone = true; t.classList.add('out'); setTimeout(() => t.remove(), 300); };
+    setTimeout(close, ms);
+    return { close };   // (먼저 닫을 때 - "재생 준비 중" 같은 안내)
 }
 
 export function storeGet(key, fallback) {

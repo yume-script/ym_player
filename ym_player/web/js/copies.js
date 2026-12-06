@@ -90,9 +90,11 @@ const KIND = { telegram: ['paper-plane', '텔레그램', '텔레그램으로 재
 /** 재생할 곳 고르기 창 -> 고른 place, 이 소스로 틀면 {kind: 'self'}, 취소하면 null.
  *  here: {kind, name, note} (지금 소스 - 맨 아래 단추), extra: 창 아래에 붙일 것(예: 다음부터 묻지 않기) */
 export function askPlace(name, places, here, extra = null) {
+    // 이미 떠 있는 고르기 창은 닫는다 (같은 영상을 두 번 눌러 창이 겹치면, 하나를 골라도 밑의 창이 남아 안 닫히는 것처럼 보였다)
+    document.querySelectorAll('.modal .source-ask').forEach((el) => { const m = el.closest('.modal'); if (m) m.remove(); });
     return new Promise((resolve) => {
         let answer = null;
-        const pick = (x) => { answer = x; dlg.close(); };
+        const pick = (x) => { if (answer) return; answer = x; dlg.close(); };
         const btn = (x, ic, label, sub, accent) => h('button', { class: `btn source-pick${accent ? ' btn-accent' : ''}`, on: { click: () => pick(x) } },
             icon(ic), h('span', { class: 'source-pick-text' }, h('b', { text: label }), h('small', { text: sub || '' })));
         const where = [...new Set(places.map((x) => KIND[x.kind][1]))].join('·');
@@ -103,6 +105,7 @@ export function askPlace(name, places, here, extra = null) {
                 btn({ kind: 'self' }, KIND[here.kind][0], KIND[here.kind][2], here.note || '', false)),
             extra);
         const dlg = modal('재생할 곳 고르기', body);
+        document.dispatchEvent(new Event('yp-ask-open'));   // ("재생 준비 중" 안내를 닫게 - player.js)
         new MutationObserver((_, obs) => { if (!dlg.el.isConnected) { obs.disconnect(); resolve(answer); } })
             .observe(document.body, { childList: true });
         const first = dlg.el.querySelector('.btn-accent');
