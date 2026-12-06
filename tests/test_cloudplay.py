@@ -691,3 +691,47 @@ def test_prefetch_copies_while_choosing(monkeypatch):
         assert await cp.prepare(s, "gds2:b.mp4", 7) == key and len(fake.calls) == n
         assert len([c for c in fake.calls if c[0] == "copyto"]) == 1
     asyncio.run(main())
+
+
+def test_api_copy_then_rclone_fallback(monkeypatch):
+    """드라이브 안 복사는 드라이브 API(files.copy)로 바로 - 새 ID를 바로 받아 rclone을 덜 띄운다. 실패하면 rclone copyto로"""
+    monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
+    monkeypatch.setattr(folder_watch, "rclone_config", lambda: "")
+    s = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp"})
+
+    class Resp:
+        def __init__(self, status, body):
+            self.status, self.body = status, body
+        async def read(self):
+            return self.body
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *a):
+            return False
+
+    class Http:
+        def __init__(self, status, body):
+            self.status, self.body, self.calls = status, body, []
+        def post(self, url, params=None, json=None, headers=None, timeout=0):
+            self.calls.append((url, params, json, headers))
+            return Resp(self.status, self.body)
+
+    async def main():
+        fake = FakeRclone()
+        cp = cloudplay.CloudPlay(run=fake)
+        cp.api_copy, cp.http = True, Http(200, b'{"id": "NEWCOPY"}')
+        key = await cp.prepare(s, "gds2:영화/x.mp4", 3)
+        url, params, body, headers = cp.http.calls[0]
+        assert url.endswith("/copy") and params["supportsAllDrives"] == "true" and body["name"] == f"{key}.mp4"
+        assert headers["Authorization"] == "Bearer NEW" and len(body["parents"]) == 1
+        assert cp.copies[key]["id"] == "NEWCOPY" and not [c for c in fake.calls if c[0] == "copyto"]
+        n = len([c for c in fake.calls if c[0] == "lsjson"])
+        await cp.prepare(s, "gds2:영화/y.mp4", 4)                     # 임시 폴더 ID는 기억 -> 원본 ID만 새로
+        assert len([c for c in fake.calls if c[0] == "lsjson"]) == n + 1
+
+        fake2 = FakeRclone()
+        cp2 = cloudplay.CloudPlay(run=fake2)
+        cp2.api_copy, cp2.http = True, Http(403, b'{"error": {"errors": [{"reason": "cannotCopyFile"}], "message": "no"}}')
+        key2 = await cp2.prepare(s, "gds2:영화/z.mp4", 5)
+        assert [c for c in fake2.calls if c[0] == "copyto"] and cp2.copies[key2]["id"].startswith("FILEID_")
+    asyncio.run(main())

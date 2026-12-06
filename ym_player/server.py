@@ -2732,6 +2732,24 @@ async def tg_meta(request, tg):
                               "target": {k: target[k] for k in ("kind", "season", "ep")} if target else None})
 
 
+# 텔레그램 사본 찾기는 영상 채널에서만 (사진·웹툰·책·음악 채널은 건너뜀 - 색인이 커서 찾기가 느려지고 맞을 일도 없다)
+_TG_VIDEO_KINDS = ("video", "videolink", "")   # "" = 종류를 안 정한 채널(영상+사진)
+
+
+def _tg_video_channels(cfg, user):
+    """{텔레그램 소스 id: {이 사람이 볼 수 있는 영상 채널}} - 켜진 소스만, 채널이 없으면 빼고"""
+    allowed = {}
+    for s in cfg.get("sources", []):
+        if s.get("type") != "telegram" or not s.get("enabled", True) or not auth.can_source(user, s["id"]):
+            continue
+        libs = auth.allowed_libraries(user, s["id"])
+        chans = {int(c["id"]) for c in s.get("channels") or []
+                 if (c.get("kind") or "") in _TG_VIDEO_KINDS and (libs is None or str(c["id"]) in libs)}
+        if chans:
+            allowed[s["id"]] = chans
+    return allowed
+
+
 async def plex_tg_copy(request):
     """GET /api/plex-tg/{sid}/{key}?type=movie|episode&title=&original=&year=&show=&show_original=&season=&ep=&tmdb=&show_tmdb=&duration=
     -> 이 Plex 항목과 같은 영상이 텔레그램(볼 수 있는 채널 아무 데서나)에 있으면 {"found": true, "tg", "channel", "msg", "title", "how"}
@@ -2740,13 +2758,7 @@ async def plex_tg_copy(request):
     cfg = config_store.load()
     if not config_store.clean_general(cfg.get("general"))["prefer_tg"]:
         return web.json_response({"success": True, "found": False})
-    user = request.get("user")
-    allowed = {}
-    for s in cfg.get("sources", []):
-        if s.get("type") != "telegram" or not s.get("enabled", True) or not auth.can_source(user, s["id"]):
-            continue
-        libs = auth.allowed_libraries(user, s["id"])
-        allowed[s["id"]] = {int(c["id"]) for c in s.get("channels") or [] if libs is None or str(c["id"]) in libs}
+    allowed = _tg_video_channels(cfg, request.get("user"))
     q = request.query
     info = {"kind": q.get("type", ""), **{k: q.get(k, "")[:300] for k in (
         "title", "original", "year", "show", "show_original", "season", "ep", "tmdb", "show_tmdb", "duration")}}
@@ -2755,10 +2767,24 @@ async def plex_tg_copy(request):
     except ValueError:
         info["duration"] = 0
     t0 = time.monotonic()
-    hit = await asyncio.to_thread(telegram_src.find_plex_copy, allowed, src["id"], request.match_info["key"], info)
-    if time.monotonic() - t0 > 1:
-        log.info("텔레그램 사본 찾기에 %.1f초 걸림 (%s)", time.monotonic() - t0, info.get("title") or info.get("show") or "")
-    return web.json_response({"success": True, "found": bool(hit), **(hit or {})})
+    # 같은 항목을 잠깐 사이에 다시 찾으면(재생할 곳 고르기 -> 재생, 다음 화 미리 보기 등) 기억한 것으로 - 색인이 크면 몇 초 걸린다
+    ck = (src["id"], request.match_info["key"], json.dumps(sorted((k, sorted(v)) for k, v in allowed.items())),
+          json.dumps(info, sort_keys=True, ensure_ascii=False))
+    got = _PLEX_TG_HITS.get(ck)
+    if got and time.monotonic() - got[0] < 600:
+        hit = got[1]
+    else:
+        hit = await asyncio.to_thread(telegram_src.find_plex_copy, allowed, src["id"], request.match_info["key"], info)
+        _PLEX_TG_HITS[ck] = (time.monotonic(), hit)
+        while len(_PLEX_TG_HITS) > 500:
+            _PLEX_TG_HITS.pop(next(iter(_PLEX_TG_HITS)))
+    ms = round((time.monotonic() - t0) * 1000)
+    if ms > 1000:
+        log.info("텔레그램 사본 찾기에 %.1f초 걸림 (%s)", ms / 1000, info.get("title") or info.get("show") or "")
+    return web.json_response({"success": True, "found": bool(hit), "ms": ms, **(hit or {})})
+
+
+_PLEX_TG_HITS = {}   # (Plex 소스, 항목, 볼 수 있는 채널, 찾는 정보) -> (시각, 찾은 것) - 10분
 
 
 async def copies_tg(request):
@@ -2770,13 +2796,7 @@ async def copies_tg(request):
         return web.json_response({"success": True, "enabled": False, "found": False})
     if request.query.get("only_enabled"):      # (켜져 있는지만 - Plex·Shyni끼리 찾을 때)
         return web.json_response({"success": True, "enabled": True, "found": False})
-    user = request.get("user")
-    allowed = {}
-    for s in cfg.get("sources", []):
-        if s.get("type") != "telegram" or not s.get("enabled", True) or not auth.can_source(user, s["id"]):
-            continue
-        libs = auth.allowed_libraries(user, s["id"])
-        allowed[s["id"]] = {int(c["id"]) for c in s.get("channels") or [] if libs is None or str(c["id"]) in libs}
+    allowed = _tg_video_channels(cfg, request.get("user"))
     q = request.query
     info = {"kind": q.get("type", ""), **{k: q.get(k, "")[:300] for k in (
         "title", "original", "year", "show", "show_original", "season", "ep", "tmdb", "show_tmdb", "duration")}}
@@ -4812,6 +4832,7 @@ async def _on_startup(app):
     if n_part or n_tg:
         log.info("지난번에 남은 작업 파일 정리: 만들다 만 MP4 %d개, 자동 올리기 임시 폴더 %d개", n_part, n_tg)
     app[HLS_SWEEPER] = asyncio.ensure_future(_hls_sweeper(app))
+    cloudplay.CLOUD.http = app[HTTP]   # 드라이브 안 복사를 드라이브 API로 바로
     app[CLOUD_TASK] = asyncio.ensure_future(cloudplay.CLOUD.loop())   # 30분마다 지난 클라우드 재생 복사본 정리
     app[MEMTRIM_TASK] = asyncio.ensure_future(memtrim.loop())   # 10분마다 쓰고 난 메모리를 OS에 (스왑 줄이기)
     app[UPDATE_TASK] = asyncio.ensure_future(app[UPDATES].loop(app[HTTP]))

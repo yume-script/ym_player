@@ -2390,3 +2390,30 @@ def test_skip_gzip_for_big_requests():
     small = b"a" * 4000
     assert len(GzipPacked.gzip_if_smaller(True, small)) < len(small)
     assert GzipPacked.gzip_if_smaller(False, small) == small
+
+
+def test_find_plex_copy_only_allowed_video_channels(monkeypatch, tmp_path):
+    """Plex 항목의 텔레그램 사본 찾기: 자동 올리기 번호 / TMDB / 이름. 넘겨준(볼 수 있는 영상) 채널에서만 찾는다"""
+    from ym_player import server
+    monkeypatch.setattr(config_store, "DATA_DIR", str(tmp_path))
+
+    def vid(msg, title, file_name="", duration=6000):
+        return {"msg": msg, "title": title, "caption": "", "file_name": file_name, "mime": "video/mp4", "duration": duration,
+                "size": 1, "width": 1, "height": 1, "date": "", "has_thumb": 0, "kind": "video"}
+    telegram_src.upsert_videos("tg", 10, [vid(1, "올린 영화")])
+    telegram_src.plex_meta_put("tg", 10, [1], {"kind": "movie", "title": "올린 영화", "plex_src": "px", "plex_key": "77"})
+    telegram_src.upsert_videos("tg", 20, [vid(5, "기생충 2019", "Parasite.2019.1080p.mkv")])
+    telegram_src.upsert_videos("tg", 30, [vid(9, "기생충 2019", "Parasite.2019.mkv")])     # 음악 채널(넘겨주지 않음)
+    movie = {"kind": "movie", "title": "기생충", "original": "Parasite", "year": "2019", "duration": 6000}
+    hit = telegram_src.find_plex_copy({"tg": {10, 20}}, "px", "77", {**movie, "title": "아무거나"})
+    assert (hit["channel"], hit["msg"], hit["how"]) == (10, 1, "자동 올리기 사본")
+    hit = telegram_src.find_plex_copy({"tg": {10, 20}}, "px", "1", movie)
+    assert (hit["channel"], hit["msg"]) == (20, 5) and [x["channel"] for x in hit["all"]] == [20]
+    assert telegram_src.find_plex_copy({"tg": {30}}, "px", "1", movie)["channel"] == 30
+    assert telegram_src.find_plex_copy({"tg": set()}, "px", "1", movie) is None
+    cfg = {"sources": [{"id": "tg", "type": "telegram", "channels": [{"id": 10, "kind": "video"}, {"id": 20},
+                                                                     {"id": 30, "kind": "music"}, {"id": 40, "kind": "image"},
+                                                                     {"id": 50, "kind": "videolink"}]},
+                       {"id": "off", "type": "telegram", "enabled": False, "channels": [{"id": 60}]},
+                       {"id": "pics", "type": "telegram", "channels": [{"id": 70, "kind": "doc"}]}]}
+    assert server._tg_video_channels(cfg, None) == {"tg": {10, 20, 50}}
