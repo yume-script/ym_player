@@ -2417,3 +2417,31 @@ def test_find_plex_copy_only_allowed_video_channels(monkeypatch, tmp_path):
                        {"id": "off", "type": "telegram", "enabled": False, "channels": [{"id": 60}]},
                        {"id": "pics", "type": "telegram", "channels": [{"id": 70, "kind": "doc"}]}]}
     assert server._tg_video_channels(cfg, None) == {"tg": {10, 20, 50}}
+
+
+def test_copy_index_grows_and_rebuilds(monkeypatch, tmp_path):
+    """사본 찾기 색인: 새 영상만 늘면 그것만 더하고, 바뀌면(바꿔 넣기·지우기) 뒤에서 다시 만든다"""
+    import threading
+    monkeypatch.setattr(config_store, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(telegram_src, "_COPY_INDEX", {})
+
+    def vid(msg, title, file_name=""):
+        return {"msg": msg, "title": title, "caption": "", "file_name": file_name, "mime": "video/mp4", "duration": 0,
+                "size": 1, "width": 1, "height": 1, "date": "", "has_thumb": 0, "kind": "video"}
+    ep3 = {"kind": "episode", "title": "x", "show": "무빙", "season": "1", "ep": "3", "duration": 0}
+    movie = {"kind": "movie", "title": "기생충", "year": "2019", "duration": 0}
+    telegram_src.upsert_videos("tg", 20, [vid(5, "기생충 2019 part1", "Parasite.2019.CD1.mkv"), vid(6, "무빙 E02")])
+    al = {"tg": {20}}
+    assert telegram_src.find_plex_copy(al, "", "", movie)["msg"] == 5          # 조각 표시는 떼고 이름으로
+    assert telegram_src.find_plex_copy(al, "", "", ep3) is None
+    telegram_src.upsert_videos("tg", 20, [vid(7, "무빙 3화", "Moving.E03.mkv")])
+    hit = telegram_src.find_plex_copy(al, "", "", ep3)                         # 새 영상만 늘었음 -> 바로 더함
+    assert hit and hit["msg"] == 7
+    built = threading.Event()
+    real = telegram_src._copy_index_build
+    monkeypatch.setattr(telegram_src, "_copy_index_build", lambda p: (real(p), built.set())[0])
+    with telegram_src.db() as conn:
+        conn.execute("DELETE FROM videos WHERE msg=7")
+    assert telegram_src.find_plex_copy(al, "", "", ep3)["msg"] == 7           # 지워졌어도 다시 만드는 동안은 예전 것
+    assert built.wait(5)
+    assert telegram_src.find_plex_copy(al, "", "", ep3) is None

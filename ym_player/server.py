@@ -4832,6 +4832,9 @@ async def _on_startup(app):
     if n_part or n_tg:
         log.info("지난번에 남은 작업 파일 정리: 만들다 만 MP4 %d개, 자동 올리기 임시 폴더 %d개", n_part, n_tg)
     app[HLS_SWEEPER] = asyncio.ensure_future(_hls_sweeper(app))
+    # 텔레그램 사본 찾기 색인을 뒤에서 미리 (색인이 크면 몇 초 - 첫 재생이 기다리지 않게)
+    if any(s.get("type") == "telegram" for s in config_store.load().get("sources", [])):
+        asyncio.get_running_loop().run_in_executor(None, telegram_src.warm_copy_index)
     cloudplay.CLOUD.http = app[HTTP]   # 드라이브 안 복사를 드라이브 API로 바로
     app[CLOUD_TASK] = asyncio.ensure_future(cloudplay.CLOUD.loop())   # 30분마다 지난 클라우드 재생 복사본 정리
     app[MEMTRIM_TASK] = asyncio.ensure_future(memtrim.loop())   # 10분마다 쓰고 난 메모리를 OS에 (스왑 줄이기)

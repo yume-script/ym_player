@@ -1661,6 +1661,93 @@ def _same_length(tg_sec, plex_sec, part=False):
     return abs(tg_sec - plex_sec) <= max(120, plex_sec * 0.1)
 
 
+_COPY_INDEX = {}             # 데이터베이스 경로 -> {"sig", "at", "max", "eps", "movies"}
+_COPY_INDEX_LOCK = threading.Lock()
+_COPY_INDEX_BUILDING = set()
+COPY_INDEX_TTL = 3600
+_COPY_SQL = "SELECT rowid, source, channel, msg, title, file_name, duration FROM videos WHERE kind='video'"
+
+
+def _copy_index_add(eps, movies, rows):
+    for r in rows:
+        title, fname = r["title"] or "", r["file_name"] or ""
+        part = bool(_PIECE_RE.search(f"{title} {fname}"))
+        row = (r["source"], int(r["channel"]), int(r["msg"]), r["title"])
+        # (_episode_info와 같은 판단 - 이름 분석을 영상마다 한 번만 하려고 풀어 씀. 기억(lru_cache)은 거치지 않는다: 다 훑으면 밀려나기만 함)
+        name, ep_no, year = _media_key.__wrapped__(r["title"], r["file_name"])
+        if name and ep_no is not None:
+            season = 1
+            for text in (title, fname):
+                m = _SEASON_RE.search(text)
+                if m:
+                    season = int(m.group(1) or m.group(2)) % 100
+                    break
+            eps.setdefault((str(season), str(ep_no)), []).append((*row, name, r["duration"], part, r["rowid"]))
+        # "영화 part1" / "Movie.2020.CD2.mkv" -> 조각 표시는 떼고 이름을 본다 (조각 표시가 없으면 위와 같은 결과)
+        if part:
+            name, ep_no, year = _media_key.__wrapped__(_PIECE_RE.sub(" ", title), _PIECE_RE.sub(" ", fname))
+        if name and ep_no is None:
+            movies.setdefault(name, []).append((*row, year, r["duration"], part, r["rowid"]))
+
+
+def _copy_index_build(path):
+    t0 = time.time()
+    with db() as conn:
+        sig = tuple(conn.execute("SELECT COUNT(*), MAX(rowid) FROM videos WHERE kind='video'").fetchone())
+        eps, movies = {}, {}
+        _copy_index_add(eps, movies, conn.execute(_COPY_SQL))
+    got = {"sig": sig, "at": time.time(), "eps": eps, "movies": movies}
+    with _COPY_INDEX_LOCK:
+        _COPY_INDEX[path] = got
+        _COPY_INDEX_BUILDING.discard(path)
+    if time.time() - t0 > 1:
+        log.info("텔레그램 사본 찾기 색인 만듦: 영상 %d개, %.1f초", sig[0], time.time() - t0)
+    return got
+
+
+def warm_copy_index():
+    """서버를 켤 때 뒤에서 미리 만들어 둔다 (첫 재생이 기다리지 않게)"""
+    path = config_store.DATA_DIR
+    with _COPY_INDEX_LOCK:
+        if path in _COPY_INDEX or path in _COPY_INDEX_BUILDING:
+            return
+        _COPY_INDEX_BUILDING.add(path)
+    try:
+        _copy_index_build(path)
+    except Exception as e:  # noqa: BLE001
+        _COPY_INDEX_BUILDING.discard(path)
+        log.warning("텔레그램 사본 찾기 색인을 만들지 못함: %s", e)
+
+
+def _copy_index(conn):
+    """사본 찾기용으로 영상(kind=video)마다 파일 이름·캡션에서 뽑은 작품 이름을 미리 만들어 둔다:
+      eps:    (시즌, 회차) -> [(소스, 채널, 메시지, 제목, 작품 키, 길이, 조각인가, rowid)]
+      movies: 영화 이름 키 -> [(소스, 채널, 메시지, 제목, 연도, 길이, 조각인가, rowid)]
+    예전엔 찾을 때마다 모든 영상을 정규식으로 훑어서 (이름 분석 기억이 10만 개라 그보다 큰 색인은 기억이 계속 밀려남)
+    30만 개에 몇 초씩 걸렸다. 새 영상만 늘었으면 그것만 더하고, 바뀌거나 지워졌으면(또는 1시간) 뒤에서 다시 만들며
+    그동안은 있던 것을 쓴다 (사본 찾기는 제안일 뿐이라 잠깐 예전 것이어도 된다). 처음 한 번만 다 만들 때까지 기다린다"""
+    path = config_store.DATA_DIR
+    sig = tuple(conn.execute("SELECT COUNT(*), MAX(rowid) FROM videos WHERE kind='video'").fetchone())
+    with _COPY_INDEX_LOCK:
+        got = _COPY_INDEX.get(path)
+        if got and got["sig"] == sig and time.time() - got["at"] < COPY_INDEX_TTL:
+            return got
+        if got and sig[0] > got["sig"][0] and (got["sig"][1] or 0) <= (sig[1] or 0) and sig[0] - got["sig"][0] <= 20000:
+            # 새 영상만 늘었는지 (마지막 번호 뒤의 개수가 늘어난 개수와 같음) -> 그것만 더한다
+            new = conn.execute(_COPY_SQL + " AND rowid > ?", (got["sig"][1] or 0,)).fetchall()
+            if len(new) == sig[0] - got["sig"][0]:
+                _copy_index_add(got["eps"], got["movies"], new)
+                got["sig"] = sig
+                return got
+        if got:
+            if path not in _COPY_INDEX_BUILDING:
+                _COPY_INDEX_BUILDING.add(path)
+                threading.Thread(target=_copy_index_build, args=(path,), daemon=True, name="tg-copy-index").start()
+            return got
+        _COPY_INDEX_BUILDING.add(path)
+    return _copy_index_build(path)
+
+
 def find_plex_copy(allowed, plex_src, key, info):
     """Plex 항목과 같은 영상을 텔레그램(볼 수 있는 채널 아무 데서나)에서 찾는다.
     allowed: {텔레그램 소스 id: {볼 수 있는 채널}}
@@ -1747,30 +1834,31 @@ def find_plex_copy(allowed, plex_src, key, info):
                 elif r["skey"] in want_show_keys and _same_length(r["duration"], duration):
                     tiers[4].append(hit)
         if not (tiers[3] or tiers[4]):
-            for r in conn.execute(f"SELECT source, channel, msg, title, file_name, duration FROM videos "
-                                  f"WHERE source IN ({marks}) AND kind='video'", sids):
-                if not ok_channel(r) or (r["source"], int(r["channel"]), int(r["msg"])) in mirrored:
-                    continue
-                part = bool(_PIECE_RE.search(f"{r['title']} {r['file_name']}"))
-                hit = (r["source"], int(r["channel"]), int(r["msg"]), r["title"])
-                if kind == "episode":
-                    got = _episode_info(r["title"], r["file_name"])
-                    if not got or str(got[1]) != (season or "1") or str(got[2]) != ep:
+            # 파일 이름·캡션에서 뽑은 작품 이름 (영상마다 정규식이라, 색인이 크면 한 번 훑는 데 몇 초 -> 미리 만들어 둔 것으로)
+            idx = _copy_index(conn)
+            found = {3: [], 4: []}
+            want_ok = lambda src, ch, msg: int(ch) in allowed.get(src, ()) and (src, ch, msg) not in mirrored  # noqa: E731
+            if kind == "episode":
+                for src, ch, msg, title, show_key, dur, part, rid in idx["eps"].get((season or "1", ep), ()):
+                    if not want_ok(src, ch, msg):
                         continue
-                    if (r["source"], f"tv:{got[0]}") in tmdb_keys:
-                        tiers[3].append(hit)
-                    elif got[0] in want_show_keys and _same_length(r["duration"], duration, part):
-                        tiers[4].append(hit)
-                    continue
-                # "영화 part1" / "Movie.2020.CD2.mkv" -> 조각 표시는 떼고 이름을 본다
-                name, got_ep, got_year = _media_key(_PIECE_RE.sub(" ", r["title"] or ""), _PIECE_RE.sub(" ", r["file_name"] or ""))
-                if not name or got_ep is not None:
-                    continue
-                if (r["source"], f"movie:{name}:{got_year}") in tmdb_keys:
-                    tiers[3].append(hit)
-                elif name in want_keys and (not year or not got_year or year == got_year) \
-                        and _same_length(r["duration"], duration, part):
-                    tiers[4].append(hit)
+                    if (src, f"tv:{show_key}") in tmdb_keys:
+                        found[3].append((rid, (src, ch, msg, title)))
+                    elif show_key in want_show_keys and _same_length(dur, duration, part):
+                        found[4].append((rid, (src, ch, msg, title)))
+            else:
+                names = set(want_keys) | {k.split(":", 1)[1].rsplit(":", 1)[0] for _s, k in tmdb_keys if k.startswith("movie:")}
+                for name in names:
+                    for src, ch, msg, title, got_year, dur, part, rid in idx["movies"].get(name, ()):
+                        if not want_ok(src, ch, msg):
+                            continue
+                        if (src, f"movie:{name}:{got_year}") in tmdb_keys:
+                            found[3].append((rid, (src, ch, msg, title)))
+                        elif name in want_keys and (not year or not got_year or year == got_year) \
+                                and _same_length(dur, duration, part):
+                            found[4].append((rid, (src, ch, msg, title)))
+            for t in (3, 4):   # (예전처럼 색인 순서대로 - 여러 채널에 있으면 먼저 색인한 채널이 앞)
+                tiers[t] = [h for _rid, h in sorted(found[t])]
     if tiers[3]:
         return _first_part(tiers[3], "작품 정보(TMDB)가 같음")
     if tiers[4]:
