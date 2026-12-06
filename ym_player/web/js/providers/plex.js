@@ -128,6 +128,12 @@ function canDirectPlay(media, audioOnly) {
     return false;
 }
 
+// 재생 전 찾아보기(텔레그램·Shyni 사본, 드라이브 확인)가 늦으면 기다리지 않고 없던 것으로 - 재생 시작이 그만큼 늦어지지 않게
+function within(p, ms, fallback) {
+    let t;
+    return Promise.race([p, new Promise((r) => { t = setTimeout(() => r(fallback), ms); })]).finally(() => clearTimeout(t));
+}
+
 export class PlexProvider {
     constructor(src, clientId) {
         this.id = src.id;
@@ -139,6 +145,8 @@ export class PlexProvider {
         // 새로 시작할 때 보던 곳의 트랜스코드를 끊는다. 서버의 ID 뒤에 이 기기 꼬리표를 붙인다.
         this.clientId = `${clientId}-${deviceTag()}`;
         this.base = `/api/plex/${encodeURIComponent(src.id)}`;
+        this._meta = new Map();    // confirmPlay가 받은 항목 정보 -> 바로 뒤 getPlayback이 한 번 쓰고 지움 (Plex에 두 번 묻지 않게)
+        this._shows = new Map();   // 작품(시리즈) 정보 - 텔레그램·Shyni 사본 찾기가 같이 쓴다 (잠깐만)
         this._route = new Map();   // Plex 항목 id -> 재생 전에 고른 곳 {via: 'telegram'|'plex', hit} (getPlayback이 한 번 쓰고 지움)
     }
 
@@ -445,8 +453,11 @@ export class PlexProvider {
      * opts.quality    QUALITIES의 id. 없으면 지난번 고른 것
      */
     async getPlayback(id, { fromStart = false, startAt = null, subtitleId, audioId, quality, plexOnly = false, forceHls = false, auto = false } = {}) {
-        const mc = await this.req(`/library/metadata/${id}`, { includeGuids: 1 });
-        const m = (mc.Metadata || [])[0];
+        const t0 = performance.now();
+        const pre = this._meta.get(String(id));
+        this._meta.delete(String(id));
+        const m = pre && performance.now() - pre.at < 30000 ? pre.m
+            : ((await this.req(`/library/metadata/${id}`, { includeGuids: 1 })).Metadata || [])[0];
         const media = m && (m.Media || [])[0];
         const part = media && (media.Part || [])[0];
         if (!part) throw new Error('재생할 파일이 없습니다.');
@@ -569,6 +580,7 @@ export class PlexProvider {
         let title = m.title, subtitle = m.year ? String(m.year) : '';
         if (m.type === 'episode') { title = m.grandparentTitle; subtitle = `S${m.parentIndex} · E${m.index}  ${m.title}`; }
         if (m.type === 'track') { subtitle = [m.grandparentTitle, m.parentTitle].filter(Boolean).join(' — '); }
+        console.info(`[재생 준비] Plex ${cloud ? '드라이브' : mp4 ? 'MP4' : kind} 주소까지 ${Math.round(performance.now() - t0)}ms`);
 
         return {
             url, kind, live: false, startTime, title, subtitle, audioOnly,
@@ -631,6 +643,16 @@ export class PlexProvider {
         };
     }
 
+    /** 작품(시리즈) 정보 (원제·TMDB 번호) - 1분 동안 기억 (텔레그램·Shyni 사본 찾기가 동시에 물어도 한 번만) */
+    _show(key) {
+        const c = this._shows.get(key);
+        if (c && performance.now() - c.at < 60000) return c.p;
+        const p = this.req(`/library/metadata/${key}`, { includeGuids: 1 }).then((x) => (x.Metadata || [])[0] || null).catch(() => null);
+        this._shows.set(key, { p, at: performance.now() });
+        if (this._shows.size > 50) this._shows.delete(this._shows.keys().next().value);
+        return p;
+    }
+
     /** 이 Plex 항목과 같은 영상이 텔레그램에 있는지 ({tg, channel, msg, title, how} 또는 null). 설정 > 공통에서 끄면 늘 null */
     async _findCopy(m) {
         if (!m || (m.type !== 'movie' && m.type !== 'episode')) return null;
@@ -640,7 +662,7 @@ export class PlexProvider {
             // TV는 작품(시리즈)의 원제·TMDB 번호로 찾는다 - 회차 정보에는 없어서 작품 정보를 한 번 더 받는다
             let show = null;
             if (m.type === 'episode' && m.grandparentRatingKey) {
-                show = await this.req(`/library/metadata/${m.grandparentRatingKey}`, { includeGuids: 1 }).then((c) => (c.Metadata || [])[0]).catch(() => null);
+                show = await this._show(m.grandparentRatingKey);
             }
             const q = new URLSearchParams({ type: m.type, title: m.title || '', original: m.originalTitle || '', year: m.year || '',
                 show: m.grandparentTitle || '', show_original: (show && show.originalTitle) || '',
@@ -663,9 +685,16 @@ export class PlexProvider {
         this._route.delete(String(id));
         if (opts.plexOnly) return id;
         let m;
+        const t0 = performance.now();
         try { m = ((await this.req(`/library/metadata/${id}`, { includeGuids: 1 })).Metadata || [])[0]; } catch (e) { return id; }
-        // 텔레그램 사본(자동 올리기 기록 등 - 서버)과 Shyni의 같은 영화·회차를 같이 찾는다
-        const [hit, others, cloud] = await Promise.all([this._findCopy(m), this._findOthers(m), this._cloudCheck(id, m)]);
+        if (m) this._meta.set(String(id), { m, at: performance.now() });
+        // 텔레그램 사본(자동 올리기 기록 등 - 서버)과 Shyni의 같은 영화·회차, 드라이브에서 바로 재생을 같이 찾는다.
+        // 늦게 답하는 쪽(바깥 Shyni 서버, 드라이브 확인)은 몇 초만 기다린다 - 재생 시작이 그 뒤로 밀리지 않게
+        const [hit, others, cloud] = await Promise.all([
+            within(this._findCopy(m), 3000, null),
+            within(this._findOthers(m).catch(() => []), 3000, []),
+            within(this._cloudCheck(id, m), 4000, { ok: false, why: '확인이 오래 걸려 이번엔 건너뜀' })]);
+        console.info(`[재생 준비] 사본·드라이브 찾기 ${Math.round(performance.now() - t0)}ms`);
         const tgPlaces = (hit ? (hit.all && hit.all.length ? hit.all : [hit]) : []).map((x) => {
             const tg = registry.byId(x.tg);
             return tg && tg.kind === 'telegram' ? { kind: 'telegram', pid: tg.id, id: `${x.channel}:${x.msg}`, hit: x,
@@ -761,7 +790,7 @@ export class PlexProvider {
         if (!registry.providers.some((p) => p.kind === 'shyni')) return [];
         let show = null;
         if (m.type === 'episode' && m.grandparentRatingKey) {
-            show = await this.req(`/library/metadata/${m.grandparentRatingKey}`).then((c) => (c.Metadata || [])[0]).catch(() => null);
+            show = await this._show(m.grandparentRatingKey);
         }
         return findCopies({ type: m.type, title: m.title, original: m.originalTitle, year: m.year, show: m.grandparentTitle,
             showOriginal: show && show.originalTitle, season: m.parentIndex, ep: m.index, duration: (m.duration || 0) / 1000 }, ['shyni'], this.id);

@@ -642,3 +642,28 @@ def test_cloud_play_ios_api(data, monkeypatch):
         finally:
             await c.close()
     asyncio.run(main())
+
+
+def test_plex_probe_is_remembered(monkeypatch):
+    """Plex 원본 형식 확인(ffprobe)은 원격 파일이면 몇 초~수십 초 - 같은 파일(키)은 한 번만"""
+    from ym_player import server, transcode
+    calls = []
+
+    async def fake_probe(url, timeout=45):
+        calls.append(url)
+        if "bad" in url:
+            raise RuntimeError("시간 초과")
+        return {"streams": [{"codec_type": "video", "codec_name": "hevc"}]}
+    monkeypatch.setattr(transcode, "probe", fake_probe)
+    monkeypatch.setattr(server, "_PLEX_PROBES", __import__("collections").OrderedDict())
+
+    async def main():
+        a = await server._plex_probe("k1", "http://plex/a")
+        assert await server._plex_probe("k1", "http://plex/a") == a and len(calls) == 1
+        await server._plex_probe("k2", "http://plex/b")
+        assert len(calls) == 2
+        for _ in range(2):                                  # 실패는 기억하지 않는다
+            with pytest.raises(RuntimeError):
+                await server._plex_probe("k3", "http://plex/bad")
+        assert len(calls) == 4
+    asyncio.run(main())
