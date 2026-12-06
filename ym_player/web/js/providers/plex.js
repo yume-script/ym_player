@@ -717,6 +717,8 @@ export class PlexProvider {
         if (!['movie', 'episode', 'clip'].includes(m && m.type) || !media) return { ok: false, why: '' };
         const info = await cloudInfo();
         if (!info.enabled) return { ok: false, why: info.why || '꺼져 있음' };
+        // 아이패드·아이폰 Safari는 서비스 워커가 받아 주는 영상에서 화면 속 화면(단추·홈 화면으로 갈 때 자동)을 거절한다 -> Plex로
+        if (IS_IOS) return { ok: false, why: '아이패드·아이폰에서는 드라이브에서 바로 재생하면 화면 속 화면이 안 돼 Plex로 재생함' };
         const aac = cloudAacCandidate(media);   // 소리만 AAC로 바꾼 MP4를 올려서 (처음 한 번은 만들고 올리느라 Plex로)
         if (!cloudPlayable(media) && !aac) return { ok: false, why: cloudFormatWhy(media) };
         // 드라이브에서 바로 재생은 서비스 워커가 받아 준다 - 이 페이지를 서비스 워커가 맡고 있을 때만
