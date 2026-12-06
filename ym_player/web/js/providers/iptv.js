@@ -76,6 +76,7 @@ export class IptvProvider {
         this.chatAuto = !!src.chat_auto || !!src.chat_host;   // (북마크로 보내 온 주소도 이 길로)
         this.channels = null;
         this.epg = null;
+        this.api = `/api/iptv/${encodeURIComponent(this.id)}`;   // (멀티캐스트 IPTV 소스는 /api/udp/… - providers/udp.js)
         this._channelsPromise = null;
         this._epgPromise = null;
     }
@@ -83,7 +84,7 @@ export class IptvProvider {
     loadChannels(refresh = false) {
         if (refresh) { this._channelsPromise = null; this._epgPromise = null; this.epg = null; }
         if (!this._channelsPromise) {
-            this._channelsPromise = api(`/api/iptv/${encodeURIComponent(this.id)}/channels${refresh ? '?refresh=1' : ''}`)
+            this._channelsPromise = api(`${this.api}/channels${refresh ? '?refresh=1' : ''}`)
                 .then((j) => {
                     // 여러 M3U 중 일부만 못 받았으면 나머지로 보여 주고 콘솔에만 남긴다 (설정 > 상태에서도 보임)
                     for (const err of j.errors || []) console.warn(`[IPTV] ${this.name} M3U 일부 실패:`, err);
@@ -98,7 +99,7 @@ export class IptvProvider {
     loadEpg() {
         if (!this.hasEpg) return Promise.resolve(null);
         if (!this._epgPromise) {
-            this._epgPromise = api(`/api/iptv/${encodeURIComponent(this.id)}/epg`)
+            this._epgPromise = api(`${this.api}/epg`)
                 .then((j) => { this.epg = j; return j; })
                 .catch((e) => { console.warn(`[IPTV] ${this.name} EPG 실패:`, e.message); this._epgPromise = null; return null; });
         }

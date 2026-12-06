@@ -34,6 +34,12 @@ export async function renderSettings(main, _params, query, ctx) {
             h('button', { class: 'btn', on: { click: () => add({ type: 'iptv', name: 'IPTV', m3u: '', epg: '', enabled: true }) } },
                 icon('tower-broadcast'), ' IPTV 추가')],
         'M3U·EPG 주소는 한 줄에 하나씩 여러 개를 넣으면 하나로 합쳐집니다.'],
+        ['udp', 'network-wired', '멀티캐스트', () => [
+            h('button', { class: 'btn', on: { click: () => add({ type: 'udp', name: '멀티캐스트 IPTV', m3u: '', epg: '', iface: '', transcode: 'off',
+                hwaccel: 'none', height: 720, device: '/dev/dri/renderD128', enabled: true }) } },
+                icon('network-wired'), ' 멀티캐스트 IPTV 추가')],
+        '집 안 IPTV(셋톱박스) 망의 멀티캐스트 방송(udp:// · rtp://)을 이 서버가 받아 재생기로 보내 줍니다 (예전 uproxy). '
+            + '이 서버가 IPTV 망에 연결되어 있어야 하고, 채널 목록·주소는 관리자에게만 보입니다.'],
         ['telegram', 'paper-plane', '텔레그램', () => [
             h('button', {
                 class: 'btn',
@@ -716,7 +722,7 @@ export async function renderSettings(main, _params, query, ctx) {
             const isReading = src.type === 'brunch' || src.type === 'recipe';
             const isKr = src.type === 'kradio';
             const isBo = src.type === 'bookoasis';
-            const fields = src.type === 'shyni' ? shyniFields(src) : isBo ? bookoasisFields(src) : isKr ? [kradioLogos(src)] : isReading ? [h('p', { class: 'field-hint', text: src.type === 'brunch'
+            const fields = src.type === 'udp' ? udpFields(src) : src.type === 'shyni' ? shyniFields(src) : isBo ? bookoasisFields(src) : isKr ? [kradioLogos(src)] : isReading ? [h('p', { class: 'field-hint', text: src.type === 'brunch'
                 ? '설정할 것이 없습니다. 브런치 연재 목록과 글은 서버가 brunch.co.kr에서 받아 보여 줍니다 (서버에서 인터넷 연결 필요).'
                 : '설정할 것이 없습니다. 레시피는 서버가 www.10000recipe.com에서 받아 보여 줍니다 (서버에서 인터넷 연결 필요).' })]
                 : isCctv ? [cctvEditor(src)] : isPod ? [feedEditor(src)] : isRadio ? [stationEditor(src)] : isTg ? [
@@ -777,8 +783,8 @@ export async function renderSettings(main, _params, query, ctx) {
             list.appendChild(h('div', { class: `src-card${src.enabled ? '' : ' disabled'}` },
                 h('div', { class: 'src-head' },
                     h('span', { class: `src-type ${src.type}` },
-                        icon(src.type === 'recipe' ? 'utensils' : src.type === 'brunch' ? 'mug-hot' : isKr ? 'tower-cell' : isBo ? 'book' : isCctv ? 'video' : isPod ? 'podcast' : isRadio ? 'radio' : isTg ? 'paper-plane' : isPlex ? 'server' : 'tower-broadcast'),
-                        src.type === 'recipe' ? ' 레시피' : src.type === 'brunch' ? ' 브런치' : isKr ? ' 공중파 라디오' : isBo ? ' BookOasis' : isCctv ? ' CCTV' : isPod ? ' 팟캐스트' : isRadio ? ' 라디오' : isTg ? ' 텔레그램' : isPlex ? ' Plex' : ' IPTV'),
+                        icon(src.type === 'udp' ? 'network-wired' : src.type === 'recipe' ? 'utensils' : src.type === 'brunch' ? 'mug-hot' : isKr ? 'tower-cell' : isBo ? 'book' : isCctv ? 'video' : isPod ? 'podcast' : isRadio ? 'radio' : isTg ? 'paper-plane' : isPlex ? 'server' : 'tower-broadcast'),
+                        src.type === 'udp' ? ' 멀티캐스트' : src.type === 'recipe' ? ' 레시피' : src.type === 'brunch' ? ' 브런치' : isKr ? ' 공중파 라디오' : isBo ? ' BookOasis' : isCctv ? ' CCTV' : isPod ? ' 팟캐스트' : isRadio ? ' 라디오' : isTg ? ' 텔레그램' : isPlex ? ' Plex' : ' IPTV'),
                     bindInput(src, 'name', h('input', { class: 'input src-name', value: src.name || '', placeholder: '이름' })),
                     sourceLook(src),
                     h('label', { class: 'check' }, bindInput(src, 'enabled', h('input', { type: 'checkbox', checked: !!src.enabled }), 'checked'), ' 사용'),
@@ -883,6 +889,37 @@ export async function renderSettings(main, _params, query, ctx) {
     }
 
     /** Shyni 소스: 주소·계정·재생 방식 + 연결 확인 */
+    /** 멀티캐스트 IPTV: 채널 M3U(붙여 넣기), 편성표, 받을 네트워크 카드, 변환 (udpcast.py) */
+    function udpFields(src) {
+        const sel = (key, opts, def) => bindInput(src, key, h('select', { class: 'select' },
+            opts.map(([v, label]) => h('option', { value: v, text: label, selected: String(src[key] ?? def) === v }))));
+        const hw = h('div', { class: 'row-2' },
+            field('영상 변환 가속', sel('hwaccel', [['none', 'CPU (libx264)'], ['vaapi', 'VA-API (Intel·AMD 그래픽)'], ['qsv', 'Intel Quick Sync (QSV)']], 'none')),
+            field('영상 크기', sel('height', [['720', '720p'], ['1080', '1080p'], ['480', '480p'], ['0', '원본 크기']], '720')));
+        const dev = field('그래픽 장치', bindInput(src, 'device', h('input', { class: 'input', value: src.device || '/dev/dri/renderD128', spellcheck: false })),
+            'VA-API·QSV를 쓸 때만. 도커는 이 장치를 컨테이너에 넘겨야 합니다 (devices: /dev/dri).');
+        const mode = sel('transcode', [['off', '그대로 보내기 (변환 안 함)'], ['audio', '소리만 AAC로 (AC-3·MPEG 오디오가 안 들릴 때)'],
+            ['video', '영상까지 H.264로 (MPEG-2·HEVC 채널, CPU/GPU 많이 씀)']], 'off');
+        const sync = () => { hw.classList.toggle('hidden', mode.value !== 'video'); dev.classList.toggle('hidden', mode.value !== 'video'); };
+        mode.addEventListener('change', sync);
+        sync();
+        return [
+            field('채널 목록 (M3U 내용)', bindInput(src, 'm3u', h('textarea', {
+                class: 'input url-list', rows: Math.min(14, Math.max(4, (src.m3u || '').split('\n').length)), spellcheck: false, text: src.m3u || '',
+                placeholder: '#EXTM3U\n#EXTINF:-1 tvg-id="KBS1" group-title="지상파",KBS1\nudp://@239.192.67.100:49220\n#EXTINF:-1,YTN\nrtp://@239.192.47.7:49220',
+            })), 'M3U 파일 내용을 그대로 붙여 넣으세요. udp:// · rtp://(앞의 @는 있어도 없어도 됨) 멀티캐스트 주소 줄만 채널이 됩니다. '
+                + 'tvg-id·tvg-logo·group-title도 읽습니다.'),
+            field('EPG(XMLTV) 주소', bindInput(src, 'epg', h('textarea', {
+                class: 'input url-list', rows: Math.max(1, (src.epg || '').split('\n').length), spellcheck: false, text: src.epg || '',
+                placeholder: '선택 - .xml 또는 .xml.gz (여러 개면 한 줄에 하나씩)',
+            })), '편성표 채널 매칭: tvg-id → 채널 이름 순서로 찾습니다.'),
+            field('받을 네트워크 카드 IP (선택)', bindInput(src, 'iface', h('input', { class: 'input', value: src.iface || '', placeholder: '예: 192.168.0.20 (비우면 기본 경로)', spellcheck: false })),
+                'IPTV 셋톱박스 쪽 망에 붙은 이 서버의 IP. 랜카드가 여러 개면 넣으세요. 도커는 network_mode: host여야 멀티캐스트를 받습니다.'),
+            field('변환', mode, '브라우저(mpegts.js)는 H.264 영상 + AAC·MP3 소리만 엽니다. 변환은 서버에 ffmpeg가 있어야 합니다.'),
+            hw, dev,
+        ];
+    }
+
     function shyniFields(src) {
         const result = h('span', { class: 'field-hint' });
         const KIND = { movie: '영화', tv: 'TV', music: '음악', book: '책' };
@@ -1082,7 +1119,7 @@ function chatIdTag(id) {
     return el;
 }
 
-const TYPE_ICON = { plex: 'server', iptv: 'tower-broadcast', telegram: 'paper-plane', radio: 'radio', podcast: 'podcast', cctv: 'video', brunch: 'mug-hot', recipe: 'utensils', bookoasis: 'book', kradio: 'tower-cell', shyni: 'star' };
+const TYPE_ICON = { plex: 'server', iptv: 'tower-broadcast', telegram: 'paper-plane', radio: 'radio', podcast: 'podcast', cctv: 'video', brunch: 'mug-hot', recipe: 'utensils', bookoasis: 'book', kradio: 'tower-cell', shyni: 'star', udp: 'network-wired' };
 
 function fmtUptime(sec) {
     const d = Math.floor(sec / 86400), hh = Math.floor((sec % 86400) / 3600), mm = Math.floor((sec % 3600) / 60);
