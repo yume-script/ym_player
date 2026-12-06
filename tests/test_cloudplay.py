@@ -63,7 +63,7 @@ class FakeRclone:
     async def __call__(self, *args, timeout=0):
         args = [a for a in args if a not in ("--config",)]
         self.argv = list(args)
-        i = next(i for i, a in enumerate(args) if a in ("copyto", "lsjson", "config", "delete", "mkdir", "listremotes"))
+        i = next(i for i, a in enumerate(args) if a in ("copyto", "lsjson", "config", "delete", "mkdir", "listremotes", "link"))
         cmd = args[i:]
         self.calls.append(cmd)
         if cmd[0] == "listremotes":
@@ -86,6 +86,8 @@ class FakeRclone:
         if cmd[0] == "lsjson":
             self.refreshed = True
             return 0, b"[]", ""
+        if cmd[0] == "link":
+            return 0, b"https://drive.google.com/open?id=X\n", ""
         if cmd[0] == "copyto" and "fail" in cmd[-2]:
             return 1, b"", "copy failed: quota"
         return 0, b"", ""
@@ -534,4 +536,109 @@ def test_cloud_play_aac(data, monkeypatch):
         finally:
             await c.close()
             mp4cache._JOBS.clear()
+    asyncio.run(main())
+
+
+def test_ios_direct_urls(monkeypatch):
+    """아이패드·아이폰: 서비스 워커 없이 열 주소 - ① 토큰을 주소에 ② 공개 링크 (rclone link, API 키가 있으면 drive API)"""
+    monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
+    monkeypatch.setattr(folder_watch, "rclone_config", lambda: "")
+    fake = FakeRclone()
+    cp = cloudplay.CloudPlay(run=fake)
+    assert cloudplay.clean_settings({"ios_mode": "bogus"})["ios_mode"] == "off"
+    with pytest.raises(ValueError, match="API 키"):
+        cloudplay.clean_settings({"api_key": "short"})
+
+    async def main():
+        s = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp", "ios_mode": "token"})
+        key = await cp.prepare(s, "gds2:영화/x.mp4", 1)
+        url = await cp.direct_url(s, key)
+        assert url.startswith(cloudplay.DRIVE_FILE) and "access_token=NEW" in url
+        s = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp", "ios_mode": "public"})
+        url = await cp.direct_url(s, key)
+        assert url.startswith(cloudplay.USERCONTENT) and "id=FILEID_" in url and "confirm=t" in url and "token" not in url
+        links = [c for c in fake.calls if c[0] == "link"]
+        assert len(links) == 1 and links[0][-1] == f"gds2:YMP_tmp/{key}.mp4"
+        s = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp", "ios_mode": "public", "api_key": "AIza" + "x" * 35})
+        url = await cp.direct_url(s, key)
+        assert "alt=media" in url and url.endswith("key=AIza" + "x" * 35)
+        assert len([c for c in fake.calls if c[0] == "link"]) == 1          # 한 번 공유하면 그대로
+        with pytest.raises(cloudplay.CloudError):
+            await cp.direct_url(s, "0" * 20)
+
+        class Resp:
+            def __init__(self, status, ctype, body=b""):
+                self.status, self.headers, self.body = status, {"Content-Type": ctype}, body
+            async def read(self):
+                return self.body
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+
+        class Http:
+            def __init__(self, resp):
+                self.resp, self.urls = resp, []
+            def get(self, url, timeout=0, headers=None):
+                self.urls.append((url, headers or {}))
+                return self.resp
+        ok = await cp._test_ios(s, Http(Resp(206, "video/mp4")))
+        assert ok[0][1] and "공개 링크 + API 키" in ok[0][0]
+        st = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp", "ios_mode": "token"})
+        http = Http(Resp(403, "text/html", b"<html>Our systems have detected unusual traffic ... automated queries</html>"))
+        bad = await cp._test_ios(st, http)
+        assert not bad[0][1] and "공개 링크" in bad[0][2] and "Authorization" not in http.urls[0][1]
+        page = await cp._test_ios(s, Http(Resp(200, "text/html; charset=utf-8", b"<html>virus scan</html>")))
+        assert not page[0][1]                                              # 바이러스 검사 안내 페이지 등은 실패
+    asyncio.run(main())
+
+
+def test_cloud_play_ios_api(data, monkeypatch):
+    from aiohttp import CookieJar
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from ym_player import server
+    monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
+    monkeypatch.setattr(folder_watch, "rclone_config", lambda: "")
+    monkeypatch.setattr(folder_watch, "rclone_mounts", lambda: [{"remote": "gds2:", "path": "/mnt/gds2"}])
+    monkeypatch.setattr(cloudplay, "CLOUD", cloudplay.CloudPlay(run=FakeRclone()))
+    cfg = config_store.load()
+    cfg["sources"] = [{"id": "px", "type": "plex", "name": "P", "url": "http://plex", "token": "T"}]
+    config_store.save(cfg)
+
+    async def fake_plex_json(app, cfg, src, path, params=None):
+        return {"MediaContainer": {"Metadata": [{"librarySectionID": "1", "Media": [{"container": "mp4", "videoCodec": "h264",
+                                                                                   "Part": [{"file": "/mnt/gds2/a.mp4", "size": 10}]}]}]}}
+    monkeypatch.setattr(server, "_plex_json", fake_plex_json)
+
+    async def main():
+        c = TestClient(TestServer(server.create_app(require_auth=True)), cookie_jar=CookieJar(unsafe=True))
+        await c.start_server()
+        try:
+            await c.post("/api/auth/login", json={"username": "boss", "password": "secret1"})
+            key_ = "AIza" + "k" * 35
+            r = await c.put("/api/admin/cloud-play", json={"enabled": True, "temp_dir": "gds2:YMP_tmp", "api_key": key_})
+            d = await r.json()
+            assert d["settings"]["api_key"] == "" and d["settings"]["has_api_key"] and key_ not in await r.text()
+            assert (await (await c.get("/api/cloud-play")).json())["ios"] is False
+            d = await (await c.post("/api/cloud-play/px", json={"id": "1", "direct": True})).json()
+            assert d["url"].startswith("/api/cloud-play/sw/")                       # 아이패드 방식이 꺼져 있으면 예전 주소
+            key = d["url"].rsplit("/", 1)[1]
+            assert (await c.get(f"/api/cloud-play/go/{key}", allow_redirects=False)).status == 409
+            await c.put("/api/admin/cloud-play", json={"enabled": True, "temp_dir": "gds2:YMP_tmp", "ios_mode": "public"})
+            assert config_store.load()["cloud_play"]["api_key"] == key_              # 비워 두고 저장하면 그대로
+            assert (await (await c.get("/api/cloud-play")).json())["ios"] is True
+            d = await (await c.post("/api/cloud-play/px", json={"id": "1", "direct": True})).json()
+            assert d["url"] == f"/api/cloud-play/go/{key}"
+            assert (await (await c.post("/api/cloud-play/px", json={"id": "1"})).json())["url"].startswith("/api/cloud-play/sw/")
+            r = await c.get(d["url"], allow_redirects=False)
+            assert r.status == 302 and r.headers["Location"].endswith("key=" + key_) and r.headers["Cache-Control"] == "no-store"
+            await c.put("/api/admin/cloud-play", json={"enabled": True, "temp_dir": "gds2:YMP_tmp", "ios_mode": "token"})
+            r = await c.get(d["url"], allow_redirects=False)
+            assert r.status == 302 and "access_token=NEW" in r.headers["Location"]
+            assert (await c.get("/api/cloud-play/go/" + "0" * 20, allow_redirects=False)).status == 404
+            await c.post("/api/auth/logout")
+            assert (await c.get(d["url"], allow_redirects=False)).status == 401
+        finally:
+            await c.close()
     asyncio.run(main())

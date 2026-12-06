@@ -1453,6 +1453,15 @@ async function renderCloudPlay(pane) {
     const keepIn = h('input', { class: 'input', type: 'number', min: '1', max: '72', step: '1', value: String(st.keep_hours) });
     const warmIn = h('input', { type: 'checkbox', checked: !!st.warm_cache });
     const warmMaxIn = h('input', { class: 'input', type: 'number', min: '0.5', max: '500', step: '0.5', value: String(st.warm_max_gb) });
+    // 아이패드·아이폰: 서비스 워커로 받으면 Safari가 화면 속 화면을 거절해서 - 서버가 구글 주소로 넘기는 방식 (cloudplay.py ios_mode)
+    const iosIn = h('select', { class: 'select' }, [['off', '쓰지 않음 - Plex로 재생 (기본)'], ['token', '① 토큰을 주소에 붙여서'],
+        ['public', '② 복사본을 공개 링크로']].map(([v, label]) => h('option', { value: v, text: label, selected: (st.ios_mode || 'off') === v })));
+    const keyIn = h('input', { class: 'input', type: 'password', autocomplete: 'off', spellcheck: false,
+        placeholder: st.has_api_key ? '저장된 키 사용 중 (바꿀 때만 입력)' : '선택 - AIza… (비우면 drive.usercontent.google.com)' });
+    const keyRow = field('구글 API 키 (② 공개 링크일 때, 선택)', keyIn, 'Google Cloud 콘솔에서 Drive API를 켜고 만든 API 키. 넣으면 공개 링크를 Drive API로 받고(범위 요청이 확실함), 비우면 drive.usercontent.google.com 다운로드 주소로.');
+    const syncIos = () => keyRow.classList.toggle('hidden', iosIn.value !== 'public');
+    iosIn.addEventListener('change', syncIos);
+    syncIos();
     const upRows = (d.uploads || []).slice(0, 5).map((u) => h('li', { text: `${u.state === '만드는 중' ? 'MP4 만드는 중 (다 되면 내 드라이브로)' : `내 드라이브로 ${u.state}`} · ${u.name}${u.note ? ` - ${u.note}` : ''}` }));
     const warmRows = (d.warm || []).slice(0, 5).map((w) => h('li', { text: `${w.state} · ${w.name}${w.state === '받는 중' && w.size ? ` (${Math.round(w.done * 100 / w.size)}%)` : ''}${w.note ? ` - ${w.note}` : ''}` }));
     const auto = (d.mounts || []).map((m) => `${m.path} = ${m.remote}`).join('\n');
@@ -1460,7 +1469,7 @@ async function renderCloudPlay(pane) {
     mapIn.value = st.path_map || '';
     const out = h('div', { class: 'cloud-test' });
     const body = () => ({ enabled: onIn.checked, rclone_config: confIn.value.trim(), temp_dir: tempIn.value.trim(), viewer_remote: viewerIn.value.trim(), path_map: mapIn.value, keep_hours: Number(keepIn.value),
-        warm_cache: warmIn.checked, warm_max_gb: Number(warmMaxIn.value) });
+        warm_cache: warmIn.checked, warm_max_gb: Number(warmMaxIn.value), ios_mode: iosIn.value, api_key: keyIn.value.trim() });
     const save = h('button', { class: 'btn btn-accent' }, icon('check'), ' 저장');
     const test = h('button', { class: 'btn' }, icon('plug'), ' 연결 시험');
     save.addEventListener('click', async () => {
@@ -1497,6 +1506,12 @@ async function renderCloudPlay(pane) {
         field('로컬 캐시에 받을 최대 크기 (GB)', warmMaxIn, '드라이브에서 바로 재생을 고르면 같은 원본을 rclone mount 경로로 뒤에서 끝까지 읽어 rclone 캐시(--vfs-cache-mode full)에 남깁니다. '
             + '그 뒤 Plex 재생(드라이브가 안 될 때·다른 기기)과 텔레그램 인코딩이 캐시에서 바로 읽습니다. 집 회선의 받기만 쓰고 올리기는 쓰지 않습니다. '
             + 'rclone의 --vfs-cache-max-size보다 크면 받은 뒤 밀려날 수 있습니다.'),
+        field('아이패드·아이폰 재생 방식', iosIn, '아이패드·아이폰 Safari는 위 방식(서비스 워커)으로 받은 영상에서 화면 속 화면이 안 돼서, 이 기기들은 따로 정합니다. '
+            + '①·②는 이 서버가 범위 요청마다 구글 주소로 넘겨 주고 영상은 구글에서 바로 받습니다 (화면 속 화면 됨). '
+            + '① 토큰을 주소에: 재생용 계정의 1시간 토큰이 주소에 들어감 - 구글이 "automated queries"로 막을 수 있음. '
+            + '② 공개 링크: 복사본만 "링크가 있는 모든 사용자"로 공유 - 보관 시간 동안 그 링크(무작위 이름)를 아는 사람은 누구나 받을 수 있음. '
+            + '[연결 시험]이 마지막 복사본으로 고른 방식을 시험합니다 (이 서버에서 받아 보는 것이라 아이패드와 다를 수 있음).'),
+        keyRow,
         ...(warmRows.length || upRows.length ? [h('ul', { class: 'cloud-warm' }, ...upRows, ...warmRows)] : []),
         h('div', { class: 'row-gap' }, save, test), out);
 }

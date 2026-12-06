@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 232,
+        "version": "1.3.73",
+        "date": "2026-12-06",
+        "title": "아이패드·아이폰에서도 구글 드라이브 직접 재생 - ① 토큰을 주소에 붙이거나 ② 임시 복사본을 공개 링크로 (설정 > 캐시 > 클라우드 직접 재생)"
+    },
+    {
         "pr": 231,
         "version": "1.3.72",
         "date": "2026-12-06",

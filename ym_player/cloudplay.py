@@ -10,6 +10,13 @@
    토큰이 만료되어 401이면 서비스 워커가 새 토큰을 받아 한 번 더.
 4. 보관 시간이 지난 복사본은 지운다 (휴지통에 넣지 않음 - 용량을 바로 돌려받게).
 
+아이패드·아이폰 (ios_mode): Safari는 서비스 워커가 받아 준 영상에서 화면 속 화면을 거절해서, 서비스 워커 없이
+재생기가 /api/cloud-play/go/{키}를 바로 연다 -> 이 서버가 구글 주소로 넘긴다(302, 요청마다 - 영상은 이 서버를 안 거침):
+    token  : 토큰을 주소에 (access_token=). 구글이 "automated queries" 403을 줄 수 있다 (2026-11 서비스 워커에서는 그랬음) - 연결 시험으로 확인
+    public : 복사본만 "링크가 있는 모든 사용자"로 공유하고(rclone link) 토큰 없이 받는다 (API 키를 넣으면 drive API, 아니면
+             drive.usercontent.google.com). 보관 시간 동안 링크를 아는 사람은 누구나 받을 수 있다 (복사본 이름은 무작위 키)
+    off    : 아이패드·아이폰에서는 드라이브 직접 재생을 쓰지 않음 (Plex로)
+
 재생용 계정(viewer_remote)을 따로 두면(임시 폴더만 공유받은 계정) 브라우저에 가는 토큰으로는 그 폴더만 볼 수 있다.
 비우면 임시 폴더 원격의 토큰을 쓴다 - 그 계정의 드라이브 전체에 1시간 동안 쓸 수 있는 토큰이므로 믿는 사람만 쓰는 서버에서만.
 """
@@ -28,7 +35,9 @@ from . import config_store, folder_watch
 log = logging.getLogger("ym_player.cloudplay")
 
 DEFAULTS = {"enabled": False, "rclone_config": "", "temp_dir": "", "viewer_remote": "", "path_map": "", "keep_hours": 6,
-            "warm_cache": False, "warm_max_gb": 30.0}
+            "warm_cache": False, "warm_max_gb": 30.0, "ios_mode": "off", "api_key": ""}
+IOS_MODES = ("off", "token", "public")
+USERCONTENT = "https://drive.usercontent.google.com/download"
 WARM_CHUNK = 4 * 1024 * 1024
 WARM_KEEP = 50                # 기억해 둘 로컬 캐시 채우기 기록 수
 MP4_EXT = (".mp4", ".m4v", ".mov")
@@ -143,6 +152,12 @@ def clean_settings(raw):
         out["warm_max_gb"] = max(0.5, min(500.0, float(raw.get("warm_max_gb") or DEFAULTS["warm_max_gb"])))
     except (TypeError, ValueError):
         out["warm_max_gb"] = DEFAULTS["warm_max_gb"]
+    mode = str(raw.get("ios_mode") or "off")
+    out["ios_mode"] = mode if mode in IOS_MODES else "off"
+    key = str(raw.get("api_key") or "").strip()
+    if key and not re.fullmatch(r"[A-Za-z0-9_\-]{20,100}", key):
+        raise ValueError("구글 API 키는 AIza…로 시작하는 영문·숫자 키를 그대로 넣어 주세요.")
+    out["api_key"] = key
     if out["enabled"] and not temp:
         raise ValueError("클라우드 직접 재생을 켜려면 임시 폴더를 적어 주세요.")
     return out
@@ -457,6 +472,26 @@ class CloudPlay:
         viewer = settings["viewer_remote"] or _remote_name(c["temp"])
         return drive_url(c["id"], await self.token(viewer))
 
+    async def direct_url(self, settings, key):
+        """아이패드·아이폰용: 서비스 워커 없이 브라우저가 바로 열 구글 주소 (ios_mode에 따라)"""
+        self.use(settings)
+        c = self.copies.get(key)
+        if not c:
+            raise CloudError("복사본이 없습니다 (정리됐거나 서버가 다시 시작됨). 다시 재생해 주세요.")
+        if settings.get("ios_mode") == "public":
+            return await self.public_url(settings, c)
+        return await self.url_for(settings, key)
+
+    async def public_url(self, settings, c):
+        if not c.get("public"):
+            # "링크가 있는 모든 사용자 - 뷰어"로 공유 (rclone link). 복사본은 보관 시간이 지나면 지워진다
+            await self._rclone("link", c["path"], timeout=60)
+            c["public"] = True
+        fid = quote(c["id"], safe="")
+        if settings.get("api_key"):
+            return f"{DRIVE_FILE}{fid}?alt=media&supportsAllDrives=true&key={quote(settings['api_key'], safe='')}"
+        return f"{USERCONTENT}?id={fid}&export=download&confirm=t"
+
     # -- 정리 --
     async def sweep(self, settings, force=False):
         if not settings.get("temp_dir") or (not force and time.time() - self._last_sweep < SWEEP_EVERY):
@@ -520,7 +555,37 @@ class CloudPlay:
         except Exception as e:  # noqa: BLE001
             steps.append(("임시 폴더 보기", False, f"구글에 연결하지 못했습니다: {e}"))
         steps += await self._test_media(settings, http, tok)
+        if settings.get("ios_mode") in ("token", "public"):
+            steps += await self._test_ios(settings, http)
         return steps
+
+    async def _test_ios(self, settings, http):
+        """아이패드·아이폰 방식으로 마지막 복사본 앞 1KB를 받아 본다 (헤더 없이 주소만 - 재생기가 넘겨받는 주소와 같게).
+        이 서버에서 받아 보는 것이라 브라우저와 다를 수 있다 (구글은 받는 쪽 IP 등으로 자동 요청을 거른다)"""
+        mode = settings["ios_mode"]
+        name = f"아이패드·아이폰 ({'토큰을 주소에' if mode == 'token' else '공개 링크' + (' + API 키' if settings.get('api_key') else '')})"
+        latest = max((c for c in self.copies.values() if c.get("temp") == settings["temp_dir"]), key=lambda c: c["at"], default=None)
+        if not latest:
+            return [(name, True, "아직 복사본이 없어 건너뜀 - 드라이브에서 바로 재생을 한 번 고른 뒤 다시 시험하세요.")]
+        try:
+            url = await self.public_url(settings, latest) if mode == "public" else drive_url(
+                latest["id"], await self.token(settings["viewer_remote"] or _remote_name(latest["temp"])))
+        except CloudError as e:
+            return [(name, False, str(e))]
+        try:
+            async with http.get(url, headers={"Range": "bytes=0-1023"}, timeout=20) as r:
+                st, ctype, body = r.status, r.headers.get("Content-Type", ""), (await r.read())[:1500]
+        except Exception as e:  # noqa: BLE001
+            return [(name, False, f"구글에 연결하지 못했습니다: {e}")]
+        if st in (200, 206) and "json" not in ctype and "html" not in ctype:
+            note = f"HTTP {st} · {ctype or '형식 모름'} - 받을 수 있습니다."
+            if "video" not in ctype and "mp4" not in ctype:
+                note += " (영상 형식으로 오지 않아 Safari가 못 열 수도 있음 - 아이패드에서 직접 틀어 확인)"
+            return [(name, True, note)]
+        why = google_error(body)
+        if "automated" in why.lower() or "unusual traffic" in why.lower():
+            why += " - 구글이 자동 요청으로 막음. 다른 방식(공개 링크)을 써 보세요." if mode == "token" else " - 구글이 자동 요청으로 막음."
+        return [(name, False, f"HTTP {st}: {why}")]
 
     async def _test_media(self, settings, http, tok):
         """마지막 복사본의 앞부분(1KB)을 재생과 같은 방식(토큰을 Authorization 헤더로 - 브라우저의 서비스 워커가 이렇게 받는다)으로
