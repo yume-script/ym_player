@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 233,
+        "version": "1.3.74",
+        "date": "2026-12-06",
+        "title": "여러 기기에서 동시에 보면 보던 영상이 끊기던 문제 - Plex 클라이언트 ID와 텔레그램 서버 변환을 기기마다 따로"
+    },
+    {
         "pr": 232,
         "version": "1.3.73",
         "date": "2026-12-06",

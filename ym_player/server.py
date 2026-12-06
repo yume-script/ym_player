@@ -1721,6 +1721,11 @@ async def _plex_upstream(request, cfg, src, accept=None):
         url += "?" + request.rel_url.raw_query_string
 
     headers = plex_headers(cfg, src.get("token"))
+    # 브라우저가 기기별 ID(서버 ID-기기 꼬리표)를 주소에 실어 보내면 머리에도 같은 것을 - 머리는 서버 ID,
+    # 주소는 기기 ID로 갈리면 Plex가 어느 쪽을 볼지 모르고, 같은 ID면 다른 기기의 트랜스코드를 끊는다
+    dev = request.rel_url.query.get("X-Plex-Client-Identifier", "")
+    if re.fullmatch(re.escape(str(cfg["client_id"])) + r"-[0-9a-f]{12}", dev):
+        headers["X-Plex-Client-Identifier"] = dev
     for k in _PASS_REQ_HEADERS:
         if k in request.headers:
             headers[k] = request.headers[k]
@@ -3298,9 +3303,21 @@ HLS_IDLE_SEC = 120
 _HLS_NAME_RE = re.compile(r"^(index\.m3u8|init\.mp4|seg\d{5}\.m4s)$")
 
 
+_DEV_RE = re.compile(r"[0-9a-f]{12}")
+
+
+def _viewer(request):
+    """서버 변환을 한 묶음으로 보는 단위 - 사람 + 기기 (?dev=기기 꼬리표). 같은 계정이라도 다른 기기에서
+    틀면 따로 돈다 (예전에는 사람마다 하나라, 다른 기기에서 틀면 보던 기기의 변환이 끊겼다)."""
+    me = username(request) or "-"
+    dev = request.query.get("dev", "")
+    return f"{me}#{dev}" if _DEV_RE.fullmatch(dev) else me
+
+
 class HlsJob:
-    def __init__(self, job_id, owner, proc, folder, token, label):
+    def __init__(self, job_id, owner, proc, folder, token, label, viewer=None):
         self.id, self.owner, self.proc, self.dir, self.token, self.label = job_id, owner, proc, folder, token, label
+        self.viewer = viewer or owner
         self.last = time.monotonic()
         self.errors = []
         self.err_task = None
@@ -3369,12 +3386,12 @@ async def tg_hls_start(request, tg):
         start = 0.0
     await tg.authorized_client()
 
-    app, me = request.app, username(request) or "-"
-    # 한 사람이 보는 영상은 하나 - 이전 변환(스트림이든 HLS든)은 끈다
-    old = app[TRANSCODES].pop(me, None)
+    app, me, viewer = request.app, username(request) or "-", _viewer(request)
+    # 한 기기에서 보는 영상은 하나 - 그 기기의 이전 변환(스트림이든 HLS든)은 끈다
+    old = app[TRANSCODES].pop(viewer, None)
     if old is not None and old.returncode is None:
         old.kill()
-    for job in [j for j in app[HLS_JOBS].values() if j.owner == me]:
+    for job in [j for j in app[HLS_JOBS].values() if j.viewer == viewer]:
         await _hls_stop(app, job)
     if sum(p.returncode is None for p in app[TRANSCODES].values()) >= transcode.max_jobs():
         return _json_error(503, "서버 변환이 이미 여러 개 돌고 있습니다. 잠시 뒤에 다시 시도하세요.")
@@ -3392,8 +3409,8 @@ async def tg_hls_start(request, tg):
     proc = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.DEVNULL,
                                                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
     label = f"telegram {channel}/{msg}"
-    job = HlsJob(job_id, me, proc, folder, token, label)
-    app[TRANSCODES][me] = proc
+    job = HlsJob(job_id, me, proc, folder, token, label, viewer)
+    app[TRANSCODES][viewer] = proc
     app[HLS_JOBS][job_id] = job
 
     async def read_err():
@@ -3461,8 +3478,8 @@ async def tg_transcode(request, tg):
     await tg.authorized_client()
 
     jobs = request.app[TRANSCODES]
-    me = username(request) or "-"
-    old = jobs.pop(me, None)  # 한 사람이 보는 영상은 하나 - 탐색하면 이전 변환은 끈다
+    me = _viewer(request)
+    old = jobs.pop(me, None)  # 한 기기에서 보는 영상은 하나 - 탐색하면 이전 변환은 끈다
     if old is not None and old.returncode is None:
         old.kill()
     if sum(p.returncode is None for p in jobs.values()) >= transcode.max_jobs():

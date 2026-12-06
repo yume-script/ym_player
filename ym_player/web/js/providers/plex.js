@@ -6,7 +6,7 @@
 //              playable, viewOffset, duration, children[], childrenTitle, childrenStyle, parent }
 //   playback = { url, kind, live, startTime, title, subtitle, poster, audioOnly,
 //                onProgress(state, sec), onStop(sec), getNext() }
-import { api, h, toast, fmtDuration, uuid, storeGet, storeSet, IS_SAFARI, IS_IOS, dataSaver, startMp4, waitMp4 } from '../util.js';
+import { api, h, toast, fmtDuration, uuid, storeGet, storeSet, deviceTag, IS_SAFARI, IS_IOS, dataSaver, startMp4, waitMp4 } from '../util.js';
 import { registry } from './index.js';
 import { findCopies, askPlace, playElsewhere } from '../copies.js';
 
@@ -135,7 +135,9 @@ export class PlexProvider {
         this.kind = 'plex';
         // 설정에서 체크를 끈(가져오지 않을) 라이브러리 섹션 key
         this.hidden = new Set((src.hidden_libraries || []).map(String));
-        this.clientId = clientId;
+        // 기기마다 다른 Plex 클라이언트 ID - 모두 같은 ID면 Plex는 한 기기로 보고, 다른 곳에서 트랜스코드를
+        // 새로 시작할 때 보던 곳의 트랜스코드를 끊는다. 서버의 ID 뒤에 이 기기 꼬리표를 붙인다.
+        this.clientId = `${clientId}-${deviceTag()}`;
         this.base = `/api/plex/${encodeURIComponent(src.id)}`;
         this._route = new Map();   // Plex 항목 id -> 재생 전에 고른 곳 {via: 'telegram'|'plex', hit} (getPlayback이 한 번 쓰고 지움)
     }
@@ -561,6 +563,7 @@ export class PlexProvider {
             ratingKey: id, key: `/library/metadata/${id}`, state,
             time: Math.round((sec || 0) * 1000), duration: m.duration || 0, hasMDE: 1,
             'X-Plex-Session-Identifier': session,
+            'X-Plex-Client-Identifier': this.clientId,
         });
 
         let title = m.title, subtitle = m.year ? String(m.year) : '';
@@ -621,7 +624,7 @@ export class PlexProvider {
             onProgress: (state, sec) => timeline(state, sec),
             onStop: (sec) => {
                 timeline('stopped', sec);
-                if (kind === 'hls') this.ping('/video/:/transcode/universal/stop', { session });
+                if (kind === 'hls') this.ping('/video/:/transcode/universal/stop', { session, 'X-Plex-Client-Identifier': this.clientId });
             },
             getNext: (m.type === 'episode' || m.type === 'track') ? () => this.nextSibling(m) : null,
             getPrev: (m.type === 'episode' || m.type === 'track') ? () => this.nextSibling(m, -1) : null,
