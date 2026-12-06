@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 235,
+        "version": "1.3.76",
+        "date": "2026-12-06",
+        "title": "드라이브에서 바로 재생: 재생할 곳을 고르는 동안 미리 복사 (처음 트는 영상이 20초 넘게 걸리던 것), 찾기 단계별 시간 기록"
+    },
+    {
         "pr": 234,
         "version": "1.3.75",
         "date": "2026-12-06",
