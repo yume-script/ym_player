@@ -448,6 +448,7 @@ def test_reuse_checks_copy_still_there(monkeypatch):
         await cp.prepare(s, "gds2:a.mp4", 5)
         assert len([c for c in fake.calls if c[0] == "copyto"]) == n          # 그대로 있음 -> 복사 안 함
         cp.copies[key]["id"] = "GONE"                                        # 드라이브의 것과 다름(지워지고 없음)
+        cp.copies[key]["checked"] = 0                                        # (1분 안에 확인한 것은 다시 묻지 않으므로)
         await cp.prepare(s, "gds2:a.mp4", 5)
         assert len([c for c in fake.calls if c[0] == "copyto"]) == n + 1
         a = await cp.auth_for(s, key)
@@ -666,4 +667,27 @@ def test_plex_probe_is_remembered(monkeypatch):
             with pytest.raises(RuntimeError):
                 await server._plex_probe("k3", "http://plex/bad")
         assert len(calls) == 4
+    asyncio.run(main())
+
+
+def test_prefetch_copies_while_choosing(monkeypatch):
+    """재생할 곳을 고르는 동안 미리 복사 - 고른 뒤 prepare는 그 복사본을 쓰고(다시 복사·확인 안 함), 두 번 미리 해도 한 번만"""
+    monkeypatch.setattr(folder_watch, "rclone_path", lambda: "/usr/bin/rclone")
+    monkeypatch.setattr(folder_watch, "rclone_config", lambda: "")
+    fake = FakeRclone()
+    cp = cloudplay.CloudPlay(run=fake)
+    s = cloudplay.clean_settings({"temp_dir": "gds2:YMP_tmp"})
+
+    async def main():
+        cp.prefetch(s, "gds2:b.mp4", 7, "px")
+        cp.prefetch(s, "gds2:b.mp4", 7, "px")
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+            if cp.copies:
+                break
+        key = cloudplay.CloudPlay.key_of("gds2:b.mp4", 7)
+        assert cp.copies[key]["sid"] == "px"
+        n = len(fake.calls)
+        assert await cp.prepare(s, "gds2:b.mp4", 7) == key and len(fake.calls) == n
+        assert len([c for c in fake.calls if c[0] == "copyto"]) == 1
     asyncio.run(main())

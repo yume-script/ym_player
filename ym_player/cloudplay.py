@@ -372,7 +372,7 @@ class CloudPlay:
                 fid = await self._stat_id(dst)
                 log.info("클라우드 재생 복사본 준비(드라이브 안 복사): %s (%.1f초)", os.path.basename(remote_src), time.time() - t0)
                 self.copies[key] = {"id": fid, "path": dst, "temp": settings["temp_dir"], "at": time.time(), "src": remote_src,
-                                    "size": int(size or 0)}
+                                    "size": int(size or 0), "checked": time.time()}
             elif local_path and os.path.isfile(local_path):
                 self.uploads[key] = {"state": "올리는 중", "name": os.path.basename(local_path), "at": time.time(), "note": "",
                                      "size": int(size or 0)}
@@ -384,13 +384,34 @@ class CloudPlay:
         asyncio.ensure_future(self.sweep(settings))
         return key
 
+    def prefetch(self, settings, remote_src, size=0, sid=""):
+        """재생할 곳을 고르는 동안 미리 복사를 시작한다 (드라이브 안의 복사 - 큰 파일은 수십 초). 고르고 나서 prepare를 부르면
+        같은 잠금을 기다렸다가 그 복사본을 쓴다. 드라이브 안에서 복사가 안 되는 원본(이 서버를 거쳐 올려야 함)은 하지 않는다"""
+        self.use(settings)
+        key = self.key_of(remote_src, size)
+        if key in self.copies or (_remote_name(remote_src), _remote_name(settings["temp_dir"])) in self._no_server_copy:
+            return
+        lock = self._locks.get(key)
+        if lock is not None and lock.locked():
+            return
+
+        async def run():
+            try:
+                k = await self.prepare(settings, remote_src, size)
+                if sid and k in self.copies:
+                    self.copies[k].setdefault("sid", sid)
+            except Exception as e:  # noqa: BLE001 - 미리 하는 것이라 실패해도 그만 (재생할 때 다시)
+                log.info("클라우드 재생 미리 복사 실패 (재생할 때 다시): %s", str(e)[-200:])
+        asyncio.ensure_future(run())
+
     async def ready(self, settings, key, quick=False):
         """임시 폴더에 쓸 수 있는 복사본이 있나 (보관 시간이 1시간 넘게 남았고 드라이브에 그대로 있음).
-        quick: 재생할 곳 고르기 창용 - 10분 안에 드라이브에서 확인했으면 다시 묻지 않는다 (실제 재생 전에는 늘 확인)"""
+        드라이브에 그대로 있는지는 rclone으로 묻는데(1~2초), 1분 안에 확인했으면 다시 묻지 않는다 (quick: 고르기 창용 - 10분)"""
         self.use(settings)
         c = self.copies.get(key)
         if c and time.time() - c["at"] < settings["keep_hours"] * 3600 - 3600 and c["temp"] == settings["temp_dir"]:
-            if quick and time.time() - c.get("checked", 0) < 600:
+            # 방금 확인했으면(만든 직후 포함) 다시 묻지 않는다 - 고르기 창용(quick)은 10분, 실제 재생 전에는 1분
+            if time.time() - c.get("checked", 0) < (600 if quick else 60):
                 return True
             try:   # (드라이브에서 지워졌으면 - 직접 지움·예전 정리 - 다시)
                 if await self._stat_id(c["path"]) == c["id"]:

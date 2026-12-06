@@ -2200,6 +2200,9 @@ async def cloud_play_prepare(request):
     if not remote:
         return _json_error(400, f"이 파일의 드라이브 위치를 모릅니다 ({os.path.dirname(path)}) - 설정 > 캐시 > 클라우드 직접 재생의 경로 대응에 적어 주세요.")
     if body.get("check"):
+        # 고르는 동안 미리 복사 (드라이브 안의 복사라 집 회선은 안 씀 - 안 고르면 보관 시간 뒤 정리)
+        if body.get("prefetch"):
+            cloudplay.CLOUD.prefetch(s, remote, part.get("size") or 0, src["id"])
         return web.json_response({"success": True, "ok": True})
     # 두 곳에: 드라이브 임시 폴더(아래 복사) + (켜 두면) 이 서버의 rclone 캐시 - 드라이브 쪽이 안 돼도 캐시는 채운다
     cloudplay.CLOUD.warm_local(s, path, part.get("size") or 0)
@@ -2751,7 +2754,10 @@ async def plex_tg_copy(request):
         info["duration"] = float(info["duration"] or 0)
     except ValueError:
         info["duration"] = 0
+    t0 = time.monotonic()
     hit = await asyncio.to_thread(telegram_src.find_plex_copy, allowed, src["id"], request.match_info["key"], info)
+    if time.monotonic() - t0 > 1:
+        log.info("텔레그램 사본 찾기에 %.1f초 걸림 (%s)", time.monotonic() - t0, info.get("title") or info.get("show") or "")
     return web.json_response({"success": True, "found": bool(hit), **(hit or {})})
 
 

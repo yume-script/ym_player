@@ -690,11 +690,14 @@ export class PlexProvider {
         if (m) this._meta.set(String(id), { m, at: performance.now() });
         // 텔레그램 사본(자동 올리기 기록 등 - 서버)과 Shyni의 같은 영화·회차, 드라이브에서 바로 재생을 같이 찾는다.
         // 늦게 답하는 쪽(바깥 Shyni 서버, 드라이브 확인)은 몇 초만 기다린다 - 재생 시작이 그 뒤로 밀리지 않게
+        const took = {};
+        const timed = (name, p) => p.finally(() => { took[name] = Math.round(performance.now() - t0); });
         const [hit, others, cloud] = await Promise.all([
-            within(this._findCopy(m), 3000, null),
-            within(this._findOthers(m).catch(() => []), 3000, []),
-            within(this._cloudCheck(id, m), 4000, { ok: false, why: '확인이 오래 걸려 이번엔 건너뜀' })]);
-        console.info(`[재생 준비] 사본·드라이브 찾기 ${Math.round(performance.now() - t0)}ms`);
+            within(timed('텔레그램', this._findCopy(m)), 3000, null),
+            within(timed('Shyni', this._findOthers(m).catch(() => [])), 3000, []),
+            within(timed('드라이브', this._cloudCheck(id, m)), 4000, { ok: false, why: '확인이 오래 걸려 이번엔 건너뜀' })]);
+        const parts = ['텔레그램', 'Shyni', '드라이브'].map((k) => `${k} ${took[k] ?? '>제한'}ms`).join(', ');
+        console.info(`[재생 준비] 사본·드라이브 찾기 ${Math.round(performance.now() - t0)}ms (${parts})`);
         const tgPlaces = (hit ? (hit.all && hit.all.length ? hit.all : [hit]) : []).map((x) => {
             const tg = registry.byId(x.tg);
             return tg && tg.kind === 'telegram' ? { kind: 'telegram', pid: tg.id, id: `${x.channel}:${x.msg}`, hit: x,
@@ -763,7 +766,10 @@ export class PlexProvider {
                 : '서비스 워커가 아직 이 페이지를 맡지 않음 - 새로고침(F5) 후 다시' };
         }
         try {
-            const r = await api(`/api/cloud-play/${encodeURIComponent(this.id)}`, { method: 'POST', json: { id: String(id), check: true, ...(aac ? { aac: true } : {}) } });
+            // 드라이브를 고를 수 있으면(물어보거나 드라이브로 기억) 고르는 동안 서버가 미리 복사를 시작한다 (큰 파일은 수십 초)
+            const pre = !aac && ['ask', 'cloud'].includes(storeGet(PLEX_TG_CHOICE_KEY, 'ask'));
+            const r = await api(`/api/cloud-play/${encodeURIComponent(this.id)}`, { method: 'POST',
+                json: { id: String(id), check: true, ...(aac ? { aac: true } : {}), ...(pre ? { prefetch: true } : {}) } });
             return aac ? { ok: true, aac: true, ready: !!r.ready } : { ok: true };
         } catch (e) {
             return { ok: false, why: e.message };
