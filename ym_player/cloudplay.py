@@ -247,6 +247,9 @@ class CloudPlay:
         self.warm = {}             # 로컬 경로 -> {state: 대기|받는 중|끝|건너뜀|실패, size, done, note, at}
         self._warm_q = None
         self._warm_task = None
+        self.api_copy = run is None   # (시험에서 가짜 rclone을 쓸 때는 끔 - 진짜 구글로 나가지 않게)
+        self.http = None           # aiohttp 세션 (server가 넣음) - 있으면 드라이브 안 복사를 rclone 대신 드라이브 API로 바로
+        self._ids = {}             # rclone 경로 -> 드라이브 ID (원본·임시 폴더 - 바뀌지 않으니 기억)
 
     def use(self, settings):
         """이번 작업에 쓸 rclone.conf. 바뀌면 기억한 토큰을 버린다 (다른 설정 파일의 같은 이름일 수 있음)"""
@@ -254,6 +257,7 @@ class CloudPlay:
         if conf != self.conf:
             self.conf = conf
             self._token.clear()
+            self._ids.clear()
         return self
 
     def _cmd(self, *args):
@@ -312,6 +316,40 @@ class CloudPlay:
                     return tok
             raise CloudError(f"'{name}' 원격의 접근 토큰을 읽지 못했습니다 (서비스 계정·암호화된 설정은 지원하지 않음).")
 
+    async def _id_of(self, path):
+        if path not in self._ids:
+            self._ids[path] = await self._stat_id(path)
+            if len(self._ids) > 5000:
+                self._ids.pop(next(iter(self._ids)))
+        return self._ids[path]
+
+    async def _api_copy(self, settings, remote_src, dst):
+        """드라이브 API files.copy로 원본을 임시 폴더에 복사 -> 새 파일 ID (구글 서버 안에서 복사, 이 서버로 안 받음).
+        세션이 없거나 실패하면 None (rclone copyto로). 임시 폴더 계정의 토큰으로 하므로 그 계정이 원본을 읽을 수 있어야 한다"""
+        if self.http is None or not self.api_copy:
+            return None
+        t0 = time.time()
+        try:
+            src_id = await self._id_of(remote_src)
+            parent = await self._id_of(settings["temp_dir"])
+            tok = await self.token(_remote_name(settings["temp_dir"]))
+            async with self.http.post(f"{DRIVE_FILE}{quote(src_id, safe='')}/copy",
+                                      params={"supportsAllDrives": "true", "fields": "id"},
+                                      json={"name": dst.rsplit("/", 1)[-1], "parents": [parent]},
+                                      headers={"Authorization": f"Bearer {tok}"}, timeout=SERVER_COPY_TIMEOUT) as r:
+                body = await r.read()
+                if r.status != 200:
+                    raise CloudError(f"HTTP {r.status}: {google_error(body)}")
+                fid = str(json.loads(body.decode("utf-8", "replace") or "{}").get("id") or "")
+            if not fid:
+                raise CloudError("새 파일 ID가 없습니다")
+            log.info("클라우드 재생: 드라이브 API로 복사 %.1f초", time.time() - t0)
+            return fid
+        except Exception as e:  # noqa: BLE001 - rclone으로 다시
+            self._ids.pop(remote_src, None)
+            log.info("클라우드 재생: 드라이브 API 복사 실패, rclone으로 (%s)", str(e)[-200:])
+            return None
+
     async def _stat_id(self, path):
         rows = json.loads((await self._rclone("lsjson", "--stat", "--no-modtime", "--no-mimetype", path, timeout=60))
                           .decode("utf-8", "replace") or "{}")
@@ -358,18 +396,22 @@ class CloudPlay:
             pair = (_remote_name(remote_src), _remote_name(settings["temp_dir"]))
             t0 = time.time()
             err = None
+            fid = None
             if pair not in self._no_server_copy:
-                try:
-                    await self._rclone("copyto", "--drive-server-side-across-configs", "--no-traverse", remote_src, dst,
-                                       timeout=SERVER_COPY_TIMEOUT)
-                except CloudError as e:
-                    err = e
-                    if pair[0] != pair[1]:   # 다른 계정: 임시 폴더 계정이 원본을 못 읽음 -> 다음부터 바로 올리기로
-                        self._no_server_copy.add(pair)
+                # 드라이브 API로 바로 (rclone을 두 번 - 복사, 새 ID 확인 - 띄우는 것보다 몇 초~십몇 초 빠르다). 안 되면 rclone으로
+                fid = await self._api_copy(settings, remote_src, dst)
+                if fid is None:
+                    try:
+                        await self._rclone("copyto", "--drive-server-side-across-configs", "--no-traverse", remote_src, dst,
+                                           timeout=SERVER_COPY_TIMEOUT)
+                    except CloudError as e:
+                        err = e
+                        if pair[0] != pair[1]:   # 다른 계정: 임시 폴더 계정이 원본을 못 읽음 -> 다음부터 바로 올리기로
+                            self._no_server_copy.add(pair)
             else:
                 err = CloudError("드라이브 안의 복사가 안 되는 원본")
             if err is None:
-                fid = await self._stat_id(dst)
+                fid = fid or await self._stat_id(dst)
                 log.info("클라우드 재생 복사본 준비(드라이브 안 복사): %s (%.1f초)", os.path.basename(remote_src), time.time() - t0)
                 self.copies[key] = {"id": fid, "path": dst, "temp": settings["temp_dir"], "at": time.time(), "src": remote_src,
                                     "size": int(size or 0), "checked": time.time()}

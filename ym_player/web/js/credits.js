@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 236,
+        "version": "1.3.77",
+        "date": "2026-12-06",
+        "title": "드라이브에서 바로 재생: 복사를 드라이브 API로 바로 (rclone을 덜 띄움), 텔레그램 사본 찾기 결과를 10분 기억"
+    },
+    {
         "pr": 235,
         "version": "1.3.76",
         "date": "2026-12-06",

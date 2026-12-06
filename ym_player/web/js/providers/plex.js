@@ -669,6 +669,7 @@ export class PlexProvider {
                 season: m.parentIndex ?? '', ep: m.index ?? '', tmdb: tmdbOf(m), show_tmdb: tmdbOf(show),
                 duration: Math.round((m.duration || 0) / 1000) });
             hit = await api(`/api/plex-tg/${encodeURIComponent(this.id)}/${encodeURIComponent(m.ratingKey)}?${q}`);
+            this._tgMs = hit && hit.ms != null ? hit.ms : null;
         } catch (e) {
             return null;
         }
@@ -691,13 +692,19 @@ export class PlexProvider {
         // 텔레그램 사본(자동 올리기 기록 등 - 서버)과 Shyni의 같은 영화·회차, 드라이브에서 바로 재생을 같이 찾는다.
         // 늦게 답하는 쪽(바깥 Shyni 서버, 드라이브 확인)은 몇 초만 기다린다 - 재생 시작이 그 뒤로 밀리지 않게
         const took = {};
-        const timed = (name, p) => p.finally(() => { took[name] = Math.round(performance.now() - t0); });
+        let logged = false;
+        const timed = (name, p) => p.finally(() => {
+            took[name] = Math.round(performance.now() - t0);
+            // 제한에 걸려 건너뛴 것도 끝나면 얼마나 걸렸는지 남긴다 (어디가 느린지 알 수 있게)
+            if (logged) console.info(`[재생 준비] 늦게 끝남: ${name} ${took[name]}ms${this._tgMs != null && name === '텔레그램' ? ` (서버 ${this._tgMs}ms)` : ''}`);
+        });
         const [hit, others, cloud] = await Promise.all([
             within(timed('텔레그램', this._findCopy(m)), 3000, null),
             within(timed('Shyni', this._findOthers(m).catch(() => [])), 3000, []),
             within(timed('드라이브', this._cloudCheck(id, m)), 4000, { ok: false, why: '확인이 오래 걸려 이번엔 건너뜀' })]);
         const parts = ['텔레그램', 'Shyni', '드라이브'].map((k) => `${k} ${took[k] ?? '>제한'}ms`).join(', ');
         console.info(`[재생 준비] 사본·드라이브 찾기 ${Math.round(performance.now() - t0)}ms (${parts})`);
+        logged = true;
         const tgPlaces = (hit ? (hit.all && hit.all.length ? hit.all : [hit]) : []).map((x) => {
             const tg = registry.byId(x.tg);
             return tg && tg.kind === 'telegram' ? { kind: 'telegram', pid: tg.id, id: `${x.channel}:${x.msg}`, hit: x,
