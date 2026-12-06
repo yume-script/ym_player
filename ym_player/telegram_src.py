@@ -1678,7 +1678,13 @@ def find_plex_copy(allowed, plex_src, key, info):
     if kind not in ("movie", "episode"):
         return None
     sids = list(allowed)
-    marks = ",".join("?" * len(sids))
+    chans = sorted({int(c) for cs in allowed.values() for c in cs})
+    if not chans:
+        return None
+    # 볼 수 있는 채널만 데이터베이스에서 거른다 (사진·음악 등 다른 채널의 행까지 파이썬으로 훑지 않게)
+    marks = ",".join("?" * len(sids)) + f") AND channel IN ({','.join('?' * len(chans))}"
+    src_ids, src_marks = list(sids), ",".join("?" * len(sids))   # (meta 표는 채널이 없어 소스로만)
+    sids = sids + chans
     want_names = {_norm_title(info.get("title")), _norm_title(info.get("original"))} - {""}
     want_shows = {_norm_title(info.get("show")), _norm_title(info.get("show_original"))} - {""}
     year, season, ep = str(info.get("year") or ""), str(info.get("season") or ""), str(info.get("ep") or "")
@@ -1693,7 +1699,7 @@ def find_plex_copy(allowed, plex_src, key, info):
         # 1·2: 자동 올리기 사본 (Plex 작품 정보가 붙은 것)
         for r in conn.execute(
                 f"SELECT p.source, p.channel, p.msg, p.meta, p.ep, v.title FROM plex_meta p JOIN videos v "
-                f"ON v.source=p.source AND v.channel=p.channel AND v.msg=p.msg WHERE p.source IN ({marks})", sids):
+                f"ON v.source=p.source AND v.channel=p.channel AND v.msg=p.msg WHERE p.source IN ({marks.replace('channel', 'p.channel')})", sids):
             if not ok_channel(r):
                 continue
             try:
@@ -1723,14 +1729,14 @@ def find_plex_copy(allowed, plex_src, key, info):
         tmdb_keys = set()
         if tmdb:
             tmdb_keys = {(r["source"], r["mkey"]) for r in conn.execute(
-                f"SELECT source, mkey FROM meta WHERE source IN ({marks}) AND tmdb_id=? AND kind=?",
-                (*sids, int(tmdb) if tmdb.isdigit() else -1, "movie" if kind == "movie" else "tv"))}
+                f"SELECT source, mkey FROM meta WHERE source IN ({src_marks}) AND tmdb_id=? AND kind=?",
+                (*src_ids, int(tmdb) if tmdb.isdigit() else -1, "movie" if kind == "movie" else "tv"))}
         want_keys = {_media_key(n)[0] for n in (info.get("title"), info.get("original")) if n} - {""}
         want_show_keys = {_media_key(n)[0] for n in (info.get("show"), info.get("show_original")) if n} - {""}
         if kind == "episode":
             for r in conn.execute(
                     f"SELECT s.source, s.channel, s.video, s.skey, s.season, s.ep, v.title, v.duration FROM series s JOIN videos v "
-                    f"ON v.source=s.source AND v.channel=s.channel AND v.msg=s.video WHERE s.source IN ({marks}) AND v.kind='video' "
+                    f"ON v.source=s.source AND v.channel=s.channel AND v.msg=s.video WHERE s.source IN ({marks.replace('channel', 's.channel')}) AND v.kind='video' "
                     f"AND s.special=0", sids):
                 if not ok_channel(r) or str(r["season"] or 1) != (season or "1") or str(r["ep"]) != ep \
                         or (r["source"], int(r["channel"]), int(r["video"])) in mirrored:

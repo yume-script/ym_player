@@ -693,8 +693,9 @@ export class PlexProvider {
         // 늦게 답하는 쪽(바깥 Shyni 서버, 드라이브 확인)은 몇 초만 기다린다 - 재생 시작이 그 뒤로 밀리지 않게
         const took = {};
         let logged = false;
+        const t1 = performance.now();   // (항목 정보를 받은 뒤부터 - 각 찾기에 걸린 시간만)
         const timed = (name, p) => p.finally(() => {
-            took[name] = Math.round(performance.now() - t0);
+            took[name] = Math.round(performance.now() - t1);
             // 제한에 걸려 건너뛴 것도 끝나면 얼마나 걸렸는지 남긴다 (어디가 느린지 알 수 있게)
             if (logged) console.info(`[재생 준비] 늦게 끝남: ${name} ${took[name]}ms${this._tgMs != null && name === '텔레그램' ? ` (서버 ${this._tgMs}ms)` : ''}`);
         });
@@ -702,8 +703,10 @@ export class PlexProvider {
             within(timed('텔레그램', this._findCopy(m)), 3000, null),
             within(timed('Shyni', this._findOthers(m).catch(() => [])), 3000, []),
             within(timed('드라이브', this._cloudCheck(id, m)), 4000, { ok: false, why: '확인이 오래 걸려 이번엔 건너뜀' })]);
-        const parts = ['텔레그램', 'Shyni', '드라이브'].map((k) => `${k} ${took[k] ?? '>제한'}ms`).join(', ');
-        console.info(`[재생 준비] 사본·드라이브 찾기 ${Math.round(performance.now() - t0)}ms (${parts})`);
+        // 실제로 찾은 곳만 (Shyni 소스가 없거나 꺼져 있으면 찾지 않으므로 빼고, 텔레그램은 설정 > 공통에서 끄면 서버가 바로 없음)
+        const ran = ['텔레그램', ...(registry.providers.some((p) => p.kind === 'shyni') ? ['Shyni'] : []), '드라이브'];
+        const parts = ran.map((k) => `${k} ${took[k] ?? '>제한'}ms`).join(', ');
+        console.info(`[재생 준비] 사본·드라이브 찾기 ${Math.round(performance.now() - t0)}ms (항목 정보 ${Math.round(t1 - t0)}ms, ${parts})`);
         logged = true;
         const tgPlaces = (hit ? (hit.all && hit.all.length ? hit.all : [hit]) : []).map((x) => {
             const tg = registry.byId(x.tg);
