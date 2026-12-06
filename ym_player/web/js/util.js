@@ -95,6 +95,16 @@ export function storeSet(key, value) {
     try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* 사생활 보호 모드 등 */ }
 }
 
+// 이 기기(브라우저) 꼬리표 - 같은 계정으로 여러 기기에서 볼 때 서버 변환·Plex 트랜스코드가 서로를 끊지 않게
+export function deviceTag() {
+    let tag = storeGet('yp_device', '');
+    if (!/^[0-9a-f]{12}$/.test(tag)) {
+        tag = uuid().replace(/-/g, '').slice(0, 12);
+        storeSet('yp_device', tag);
+    }
+    return tag;
+}
+
 export async function api(path, opts = {}) {
     const init = { ...opts, headers: { Accept: 'application/json', ...(opts.headers || {}) } };
     if (opts.json !== undefined) {

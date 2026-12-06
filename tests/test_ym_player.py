@@ -494,3 +494,43 @@ def test_fav_items_pref():
                    {"pid": "rc", "id": "2", "title": "x", "image": "", "sub": ""}]
     with pytest.raises(ValueError):
         prefs.KEYS["fav_items"]("x")
+
+
+def test_plex_proxy_uses_device_client_id(monkeypatch, tmp_path):
+    """기기마다 다른 Plex 클라이언트 ID - 같은 ID면 Plex가 다른 기기의 트랜스코드를 끊는다"""
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from ym_player import server
+
+    monkeypatch.setattr(config_store, "CONFIG_FILE", str(tmp_path / "config.json"))
+    monkeypatch.setattr(config_store, "DATA_DIR", str(tmp_path))
+    seen = []
+
+    async def start(request):
+        seen.append(request.headers.get("X-Plex-Client-Identifier"))
+        return web.Response(text="#EXTM3U\n", content_type="application/vnd.apple.mpegurl")
+
+    async def run():
+        origin = web.Application()
+        origin.router.add_get("/video/:/transcode/universal/start.m3u8", start)
+        osrv = TestServer(origin)
+        await osrv.start_server()
+        cfg = config_store.load()
+        config_store.replace_sources(cfg, [{"id": "px", "type": "plex", "name": "집",
+                                            "url": str(osrv.make_url("")).rstrip("/"), "token": "TOK"}])
+        config_store.save(cfg)
+        base = cfg["client_id"]
+        client = TestClient(TestServer(server.create_app(require_auth=False)))
+        await client.start_server()
+        try:
+            u = "/api/plex/px/video/:/transcode/universal/start.m3u8"
+            for q in (f"{base}-0123456789ab", f"{base}-ba9876543210", "someone-else", ""):
+                r = await client.get(u, params={"session": "S", "X-Plex-Client-Identifier": q} if q else {"session": "S"})
+                assert r.status == 200
+            assert seen == [f"{base}-0123456789ab", f"{base}-ba9876543210", base, base]
+        finally:
+            await client.close()
+            await osrv.close()
+
+    asyncio.run(run())

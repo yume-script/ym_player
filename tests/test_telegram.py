@@ -881,6 +881,13 @@ def test_hls_transcode_for_safari(env, tmp_path):
         r2 = await (await c.post("/api/tg/tg/hls/777/999", params={"start": "4", "mode": "audio"})).json()
         assert r2["url"] != j["url"] and len(app[server.HLS_JOBS]) == 1
         assert not os.path.exists(old.dir) and (await c.get(j["url"])).status == 404
+        # 같은 계정이라도 다른 기기(dev)에서 틀면 보던 기기의 변환은 그대로 - 같은 기기에서 다시 틀 때만 끈다
+        a1 = await (await c.post("/api/tg/tg/hls/777/999", params={"start": "0", "mode": "audio", "dev": "aaaaaaaaaaaa"})).json()
+        b1 = await (await c.post("/api/tg/tg/hls/777/999", params={"start": "0", "mode": "audio", "dev": "bbbbbbbbbbbb"})).json()
+        assert len(app[server.HLS_JOBS]) == 3 and (await c.get(a1["url"])).status == 200
+        a2 = await (await c.post("/api/tg/tg/hls/777/999", params={"start": "2", "mode": "audio", "dev": "aaaaaaaaaaaa"})).json()
+        assert (await c.get(a1["url"])).status == 404 and (await c.get(b1["url"])).status == 200
+        assert (await c.get(a2["url"])).status == 200 and len(app[server.HLS_JOBS]) == 3
 
     run(flow)
 
