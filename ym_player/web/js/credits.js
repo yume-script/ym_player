@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 238,
+        "version": "1.3.79",
+        "date": "2026-12-06",
+        "title": "재생할 곳 고르기 창이 겹쳐 골라도 안 닫히는 것처럼 보이던 것 - 찾는 동안 다시 누르면 무시, \"재생 준비 중\" 안내"
+    },
+    {
         "pr": 237,
         "version": "1.3.78",
         "date": "2026-12-06",

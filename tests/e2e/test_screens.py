@@ -1275,3 +1275,19 @@ def test_brunch_search_all_days(page, server):
     page.wait_for_selector(".page.library .empty:has-text('없는연재')")
     page.goto(server + "/#/search?q=" + "고양이")
     page.wait_for_selector(".search-page .card:has-text('고양이와 살기')")
+
+
+def test_plex_pick_double_click(plex_tg):
+    """같은 영상을 찾는 동안 또 눌러도 고르기 창은 하나 - 고르면 바로 닫히고(밑에 남은 창 없음) 재생"""
+    page = plex_tg
+    page.evaluate("localStorage.setItem('yp_plex_tg_choice', JSON.stringify('ask'))")
+    _play_plex(page)
+    _play_plex(page)
+    page.wait_for_selector(".source-ask")
+    page.wait_for_timeout(500)
+    assert page.locator(".source-ask").count() == 1
+    page.click(".source-pick:has-text('Plex로 재생')")
+    assert page.locator(".source-ask").count() == 0
+    st = wait_playing(page)
+    assert "/api/plex/px/library/parts/" in st["src"]
+    page.evaluate("window._pl.stop()")

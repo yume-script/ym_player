@@ -1366,8 +1366,23 @@ class Player {
         if (provider.openItem && await provider.openItem(id, opts || {})) return;
         // 재생 전에 물어볼 게 있으면 (텔레그램 나눠진 파일의 두 번째 이후 조각 등) 먼저 묻는다
         if (provider.confirmPlay) {
+            // 재생할 곳 찾기(텔레그램·드라이브 등)는 몇 초 걸릴 수 있다 - 그동안 같은 것을 또 누르면 무시하고(창이 겹치지 않게),
+            // 잠깐 넘으면 "찾는 중" 안내를 띄운다 (아무 반응이 없어 여러 번 누르지 않게)
+            const key = `${provider.id}/${id}`;
+            if (this._asking === key) return;
+            this._asking = key;
             const ask = ++this.prepSeq;
-            id = await provider.confirmPlay(id, opts || {});
+            let note = null;
+            const timer = setTimeout(() => { note = toast('재생 준비 중… (같은 영상이 있는 곳을 찾는 중)', 'info', 8000); }, 400);
+            const asked = () => { clearTimeout(timer); if (note) note.close(); };   // 고르기 창이 뜨면 안내는 닫는다
+            document.addEventListener('yp-ask-open', asked, { once: true });
+            try {
+                id = await provider.confirmPlay(id, opts || {});
+            } finally {
+                document.removeEventListener('yp-ask-open', asked);
+                asked();
+                if (this._asking === key) this._asking = null;
+            }
             if (id == null || ask !== this.prepSeq) return;
         }
         this.ref = { type: 'item', pid: provider.id, id };
