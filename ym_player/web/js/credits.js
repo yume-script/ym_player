@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 234,
+        "version": "1.3.75",
+        "date": "2026-12-06",
+        "title": "Plex 재생 시작이 느리던 것 - 원본 형식 확인을 기억, 재생 전 사본·드라이브 찾기는 몇 초만 기다림, 같은 정보를 두 번 묻지 않음"
+    },
+    {
         "pr": 233,
         "version": "1.3.74",
         "date": "2026-12-06",

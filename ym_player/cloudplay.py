@@ -384,13 +384,17 @@ class CloudPlay:
         asyncio.ensure_future(self.sweep(settings))
         return key
 
-    async def ready(self, settings, key):
-        """임시 폴더에 쓸 수 있는 복사본이 있나 (보관 시간이 1시간 넘게 남았고 드라이브에 그대로 있음)"""
+    async def ready(self, settings, key, quick=False):
+        """임시 폴더에 쓸 수 있는 복사본이 있나 (보관 시간이 1시간 넘게 남았고 드라이브에 그대로 있음).
+        quick: 재생할 곳 고르기 창용 - 10분 안에 드라이브에서 확인했으면 다시 묻지 않는다 (실제 재생 전에는 늘 확인)"""
         self.use(settings)
         c = self.copies.get(key)
         if c and time.time() - c["at"] < settings["keep_hours"] * 3600 - 3600 and c["temp"] == settings["temp_dir"]:
+            if quick and time.time() - c.get("checked", 0) < 600:
+                return True
             try:   # (드라이브에서 지워졌으면 - 직접 지움·예전 정리 - 다시)
                 if await self._stat_id(c["path"]) == c["id"]:
+                    c["checked"] = time.time()
                     return True
             except CloudError:
                 pass

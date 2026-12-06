@@ -2216,6 +2216,26 @@ async def cloud_play_prepare(request):
     return web.json_response({"success": True, "url": _cloud_play_url(s, key, body)})
 
 
+_PLEX_PROBES = collections.OrderedDict()   # MP4 키(파일·크기·수정 시각) -> ffprobe 결과
+_PLEX_PROBES_MAX = 2000
+
+
+async def _plex_probe(key, url):
+    """Plex 원본의 형식 확인 (ffprobe). 원격(rclone) 파일은 머리를 읽는 데만 몇 초~수십 초가 걸려 [재생]이 그만큼 늦어진다 ->
+    한 번 본 파일은 기억해 둔다 (키에 크기·수정 시각이 들어 있어 파일이 바뀌면 다시 본다). 실패는 기억하지 않는다."""
+    if key in _PLEX_PROBES:
+        _PLEX_PROBES.move_to_end(key)
+        return _PLEX_PROBES[key]
+    t0 = time.monotonic()
+    info = await transcode.probe(url)
+    if time.monotonic() - t0 > 3:
+        log.info("Plex 원본 형식 확인에 %.1f초 걸림 (다음부터는 기억한 것으로)", time.monotonic() - t0)
+    _PLEX_PROBES[key] = info
+    while len(_PLEX_PROBES) > _PLEX_PROBES_MAX:
+        _PLEX_PROBES.popitem(last=False)
+    return info
+
+
 def _plex_mp4_key(src, m, part):
     """Plex 항목을 MP4로 바꾼 파일의 키 (mp4_plex와 같은 값 - 재생하며 만든 MP4를 드라이브 올리기에도 그대로 쓴다)"""
     return mp4cache.make_key("plex", src["id"], part.get("id") or part["key"], part.get("size") or 0,
@@ -2237,7 +2257,7 @@ async def _cloud_play_aac(request, s, src, m, media, part, check, body=None):
         return _json_error(400, f"파일이 커서({size_gb:.1f}GB) MP4로 만들지 않음 (설정 > 캐시의 MP4 원본 크기 한도)")
     mkey = _plex_mp4_key(src, m, part)
     ckey = cloudplay.CloudPlay.key_of(f"aac:{mkey}", part.get("size") or 0)
-    if await cloudplay.CLOUD.ready(s, ckey):
+    if await cloudplay.CLOUD.ready(s, ckey, quick=check):
         if check:
             return web.json_response({"success": True, "ok": True, "ready": True})
     elif check:
@@ -2247,7 +2267,7 @@ async def _cloud_play_aac(request, s, src, m, media, part, check, body=None):
         j = mp4cache.job(mkey)
         if j is None or j.state == "error":
             try:
-                info = await transcode.probe(url)
+                info = await _plex_probe(mkey, url)
             except Exception as e:  # noqa: BLE001
                 return _json_error(502, f"형식 확인 실패: {e}"[:200])
             mode, copy_audio = mp4cache.mode_from_decision(transcode.decide(info))
@@ -2392,7 +2412,7 @@ async def mp4_plex(request):
     job = _mp4_existing(key, body)
     if job is None:
         try:
-            info = await transcode.probe(url)
+            info = await _plex_probe(key, url)
         except Exception as e:  # noqa: BLE001
             return web.json_response({"success": True, "mode": None, "reason": f"형식 확인 실패: {e}"[:200]})
         decision = transcode.decide(info)
