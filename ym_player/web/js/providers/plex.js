@@ -717,13 +717,14 @@ export class PlexProvider {
         if (!['movie', 'episode', 'clip'].includes(m && m.type) || !media) return { ok: false, why: '' };
         const info = await cloudInfo();
         if (!info.enabled) return { ok: false, why: info.why || '꺼져 있음' };
-        // 아이패드·아이폰 Safari는 서비스 워커가 받아 주는 영상에서 화면 속 화면(단추·홈 화면으로 갈 때 자동)을 거절한다 -> Plex로
-        if (IS_IOS) return { ok: false, why: '아이패드·아이폰에서는 드라이브에서 바로 재생하면 화면 속 화면이 안 돼 Plex로 재생함' };
+        // 아이패드·아이폰 Safari는 서비스 워커가 받아 주는 영상에서 화면 속 화면(단추·홈 화면으로 갈 때 자동)을 거절한다 ->
+        // 관리자가 "아이패드·아이폰 재생 방식"을 켜 두면 서비스 워커 없이(/api/cloud-play/go/ - 서버가 구글 주소로 넘김), 아니면 Plex로
+        if (IS_IOS && !info.ios) return { ok: false, why: '아이패드·아이폰에서는 꺼져 있음 (설정 > 캐시 > 클라우드 직접 재생의 "아이패드·아이폰 재생 방식")' };
         const aac = cloudAacCandidate(media);   // 소리만 AAC로 바꾼 MP4를 올려서 (처음 한 번은 만들고 올리느라 Plex로)
         if (!cloudPlayable(media) && !aac) return { ok: false, why: cloudFormatWhy(media) };
         // 드라이브에서 바로 재생은 서비스 워커가 받아 준다 - 이 페이지를 서비스 워커가 맡고 있을 때만
         const sw = typeof navigator !== 'undefined' && navigator.serviceWorker;
-        if (!sw || !sw.controller) {
+        if (!IS_IOS && (!sw || !sw.controller)) {
             const secure = typeof window === 'undefined' || window.isSecureContext;
             return { ok: false, why: !secure ? 'HTTPS 주소(또는 localhost)로 열어야 됨 - 지금 주소에선 서비스 워커를 못 씀'
                 : !sw ? '이 브라우저는 서비스 워커를 지원하지 않음'
@@ -740,7 +741,8 @@ export class PlexProvider {
     /** 클라우드 직접 재생 준비 (서버가 드라이브 임시 폴더로 복사) -> 재생 주소, 못 하면 null (Plex로) */
     async _cloudUrl(id, aac = false) {
         try {
-            const r = await api(`/api/cloud-play/${encodeURIComponent(this.id)}`, { method: 'POST', json: { id: String(id), ...(aac ? { aac: true } : {}) } });
+            const r = await api(`/api/cloud-play/${encodeURIComponent(this.id)}`, { method: 'POST',
+                json: { id: String(id), ...(aac ? { aac: true } : {}), ...(IS_IOS ? { direct: true } : {}) } });
             return r.url || null;
         } catch (e) {
             console.warn('[Plex] 클라우드 직접 재생 준비 실패, Plex로:', e.message);

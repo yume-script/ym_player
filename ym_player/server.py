@@ -2153,7 +2153,15 @@ async def cloud_play_info(request):
     # why: 꺼져 있는 이유 (재생할 곳 고르기 창에 '드라이브에서 바로 재생이 안 되는 이유'로 보여 줌)
     why = "" if on else ("설정 > 캐시 > 클라우드 직접 재생이 꺼져 있음" if not s["enabled"]
                          else "설정 > 캐시 > 클라우드 직접 재생의 임시 폴더가 비어 있음")
-    return web.json_response({"success": True, "enabled": on, "why": why})
+    # ios: 아이패드·아이폰에서도 (서비스 워커 없이 /api/cloud-play/go/ 로) 드라이브에서 바로 재생하는지
+    return web.json_response({"success": True, "enabled": on, "why": why, "ios": on and s.get("ios_mode", "off") != "off"})
+
+
+def _cloud_play_url(s, key, body):
+    """재생기가 열 주소: 보통은 서비스 워커가 가로채는 주소, 아이패드·아이폰(direct)이면 이 서버가 구글로 넘겨 주는 주소"""
+    if body.get("direct") and s.get("ios_mode", "off") != "off":
+        return f"/api/cloud-play/go/{key}"
+    return f"/api/cloud-play/sw/{key}"
 
 
 async def cloud_play_prepare(request):
@@ -2179,7 +2187,7 @@ async def cloud_play_prepare(request):
     media = (m.get("Media") or [{}])[0]
     part = (media.get("Part") or [{}])[0]
     if body.get("aac"):   # 브라우저가 소리(EAC3 등)를 못 냄 -> 소리를 AAC로 바꾼 MP4를 만들어 올린 것으로
-        return await _cloud_play_aac(request, s, src, m, media, part, bool(body.get("check")))
+        return await _cloud_play_aac(request, s, src, m, media, part, bool(body.get("check")), body)
     path = str(part.get("file") or "")
     if not cloudplay.cloud_ok(path, part.get("container") or media.get("container"), media.get("videoCodec")):
         return _json_error(400, "MP4 또는 H.264 영상의 MKV만 클라우드에서 바로 재생할 수 있습니다.")
@@ -2200,7 +2208,7 @@ async def cloud_play_prepare(request):
     cloudplay.CLOUD.copies[key]["sid"] = src["id"]
     # 재생기는 이 주소를 연다 -> 브라우저의 서비스 워커(sw.js)가 가로채 토큰을 헤더로 붙여 구글에서 바로 받는다
     # (토큰을 주소에 붙이면 구글이 "automated queries"로 403 - 2026-11 zeeps에서 확인)
-    return web.json_response({"success": True, "url": f"/api/cloud-play/sw/{key}"})
+    return web.json_response({"success": True, "url": _cloud_play_url(s, key, body)})
 
 
 def _plex_mp4_key(src, m, part):
@@ -2209,7 +2217,7 @@ def _plex_mp4_key(src, m, part):
                              part.get("updatedAt") or m.get("updatedAt") or "")
 
 
-async def _cloud_play_aac(request, s, src, m, media, part, check):
+async def _cloud_play_aac(request, s, src, m, media, part, check, body=None):
     """소리를 브라우저가 못 내는 H.264 영상(EAC3 MKV 등): 영상은 그대로, 소리만 AAC로 바꾼 MP4(재생용 MP4 캐시와 같은 파일)를
     이 서버에서 만들어 드라이브 임시 폴더로 올린다. 올라가 있으면 재생 주소, 아니면 409(만드는·올리는 중 - 이번엔 Plex로).
     check면 될지만 -> {ok, ready}. (집 회선으로 한 번 올림 - 원본 복사와 달리 드라이브 위치를 몰라도 됨)"""
@@ -2260,12 +2268,30 @@ async def _cloud_play_aac(request, s, src, m, media, part, check):
     except cloudplay.CloudError as e:
         return _json_error(502, str(e))
     cloudplay.CLOUD.copies[ckey]["sid"] = src["id"]
-    return web.json_response({"success": True, "url": f"/api/cloud-play/sw/{ckey}"})
+    return web.json_response({"success": True, "url": _cloud_play_url(s, ckey, body or {})})
 
 
 async def cloud_play_sw(request):
     """GET /api/cloud-play/sw/{key} - 서비스 워커가 가로채는 주소. 여기까지 왔으면 서비스 워커가 없는 것 -> 재생기가 Plex로"""
     return _json_error(409, "이 브라우저에서 서비스 워커가 동작하지 않아 드라이브에서 바로 재생할 수 없습니다 (새로고침 후 다시).")
+
+
+async def cloud_play_go(request):
+    """GET /api/cloud-play/go/{key} - 아이패드·아이폰: 구글 주소로 넘긴다 (범위 요청마다 - 토큰이 만료되면 새 토큰으로).
+    영상은 이 서버를 거치지 않는다. 못 하면 502 -> 재생기가 보던 자리에서 Plex로"""
+    key = request.match_info["key"]
+    c = cloudplay.CLOUD.copies.get(key)
+    if not c:
+        return _json_error(404, "복사본이 없습니다 (정리됐거나 서버가 다시 시작됨). 다시 재생해 주세요.")
+    require_source(request, c.get("sid") or "")
+    s = cloudplay.load_settings()
+    if s.get("ios_mode", "off") == "off":
+        return _json_error(409, "아이패드·아이폰 재생 방식이 꺼져 있습니다.")
+    try:
+        url = await cloudplay.CLOUD.direct_url(s, key)
+    except cloudplay.CloudError as e:
+        return _json_error(502, str(e))
+    raise web.HTTPFound(url, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
 async def cloud_play_auth(request):
@@ -2287,6 +2313,7 @@ async def admin_cloud_play_get(request):
     s = cloudplay.load_settings()
     remotes, note = await cloudplay.CLOUD.list_remotes(s)
     mounts = [{**m, "remote": cloudplay.clean_remote(m.get("remote"))} for m in folder_watch.rclone_mounts()]
+    s = {**s, "api_key": "", "has_api_key": bool(s.get("api_key"))}   # (API 키는 화면으로 안 보냄 - 비워 두고 저장하면 그대로)
     return web.json_response({"success": True, "settings": s, "mounts": mounts, "copies": len(cloudplay.CLOUD.copies),
                               "config_detected": folder_watch.rclone_config(),
                               "config_candidates": await asyncio.to_thread(cloudplay.config_candidates),
@@ -2299,6 +2326,8 @@ async def admin_cloud_play_put(request):
     body = await _json_body(request)
     cfg = config_store.load()
     try:
+        if isinstance(body, dict) and not str(body.get("api_key") or "").strip():
+            body = {**body, "api_key": (cfg.get("cloud_play") or {}).get("api_key", "")}
         cfg["cloud_play"] = cloudplay.clean_settings(body)
     except ValueError as e:
         return _json_error(400, str(e))
@@ -2312,6 +2341,8 @@ async def admin_cloud_play_put(request):
 @admin_only
 async def admin_cloud_play_test(request):
     body = await _json_body(request)
+    if not str(body.get("api_key") or "").strip():   # (화면은 저장된 API 키를 모름 - 비어 있으면 저장된 것으로)
+        body = {**body, "api_key": cloudplay.load_settings().get("api_key", "")}
     try:
         s = cloudplay.clean_settings({**body, "enabled": False})
     except ValueError as e:
@@ -4889,6 +4920,7 @@ def create_app(require_auth=True):
     app.router.add_post(r"/api/cloud-play/{sid}", cloud_play_prepare)
     app.router.add_get(r"/api/cloud-play/sw/{key:[0-9a-f]{20}}", cloud_play_sw)
     app.router.add_get(r"/api/cloud-play/auth/{key:[0-9a-f]{20}}", cloud_play_auth)
+    app.router.add_get(r"/api/cloud-play/go/{key:[0-9a-f]{20}}", cloud_play_go)
     app.router.add_get("/api/ticker", ticker_get)
     app.router.add_get("/api/admin/general", admin_general_get)
     app.router.add_get("/api/activity", activity_get)
