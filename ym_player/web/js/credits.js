@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 237,
+        "version": "1.3.78",
+        "date": "2026-12-06",
+        "title": "텔레그램 사본 찾기가 몇 초씩 걸리던 것 - 영상 이름 분석을 미리 해 두고(서버 켤 때 뒤에서) 찾을 때는 바로"
+    },
+    {
         "pr": 236,
         "version": "1.3.77",
         "date": "2026-12-06",
