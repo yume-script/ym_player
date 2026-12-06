@@ -148,22 +148,15 @@ function pipAvailable() {
     return typeof v.webkitSetPresentationMode === 'function';
 }
 
-export async function requestPip(video) {
-    // 표준 PiP가 거절하면(아이패드 Safari 등) Safari 전용 방식으로 한 번 더 - 반대도. 둘 다 안 되면 처음 오류를
-    let first = null;
-    if (document.pictureInPictureEnabled && video.requestPictureInPicture) {
-        try { return await video.requestPictureInPicture(); } catch (e) { first = e; }
+export function requestPip(video) {
+    // 누른 그 순간에 한 번만 부른다. 아이패드 Safari는 await 뒤의 요청을 사용자 동작이 아니라며 무시하므로
+    // (1.3.68의 "표준이 거절되면 Safari 방식으로 다시 + 300ms 뒤 확인"은 그 두 번째 요청이 무시돼 쓸모가 없어 예전 방식으로 되돌림)
+    if (document.pictureInPictureEnabled && video.requestPictureInPicture) return video.requestPictureInPicture();
+    if (video.webkitSupportsPresentationMode && video.webkitSupportsPresentationMode('picture-in-picture')) {
+        video.webkitSetPresentationMode('picture-in-picture');
+        return Promise.resolve();
     }
-    if (typeof video.webkitSetPresentationMode === 'function') {
-        const ok = !video.webkitSupportsPresentationMode || video.webkitSupportsPresentationMode('picture-in-picture');
-        if (ok || first) {
-            video.webkitSetPresentationMode('picture-in-picture');
-            // (Safari는 못 하면 오류 없이 그대로 - 잠깐 뒤 실제로 바뀌었는지 본다)
-            await new Promise((r) => setTimeout(r, 300));
-            if (video.webkitPresentationMode === 'picture-in-picture') return undefined;
-        }
-    }
-    throw first || Object.assign(new Error('화면 속 화면 기능이 없습니다'), { name: 'NotSupportedError' });
+    return Promise.reject(Object.assign(new Error('화면 속 화면 기능이 없습니다'), { name: 'NotSupportedError' }));
 }
 
 /** Safari 전용 PiP의 들어감/나옴 (표준 PiP를 쓰는 브라우저는 표준 이벤트가 따로 온다) */

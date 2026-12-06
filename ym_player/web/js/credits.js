@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 231,
+        "version": "1.3.72",
+        "date": "2026-12-06",
+        "title": "아이패드에서 화면 속 화면이 안 되던 것 - 아이패드·아이폰은 구글 드라이브 직접 재생(서비스 워커로 받는 영상이라 Safari가 화면 속 화면을 거절)을 쓰지 않고 Plex로 재생, 화면 속 화면 요청은 누른 그 순간 한 번만(1.3.68 이전 방식)"
+    },
+    {
         "pr": 230,
         "version": "1.3.71",
         "date": "2026-12-06",
