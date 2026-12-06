@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 230,
+        "version": "1.3.71",
+        "date": "2026-12-06",
+        "title": "새 소스 '멀티캐스트 IPTV' - 집 안 IPTV(셋톱박스) 망의 udp:// · rtp:// 멀티캐스트 방송을 서버가 받아 IPTV 편성표·재생기로 (예전 uproxy를 옮김). 채널 M3U를 설정에 붙여 넣고, 브라우저가 못 여는 소리·영상은 ffmpeg로 AAC·H.264로 바꿀 수 있음(VA-API·QSV 가속). IPTV의 .ts 채널을 서버 중계로 열 때 재생이 안 되던 것도 고침"
+    },
+    {
         "pr": 229,
         "version": "1.3.70",
         "date": "2026-12-03",

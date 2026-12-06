@@ -18,6 +18,7 @@
 - /api/iptv/{id}/channels M3U를 받아 채널 목록 JSON으로
 - /api/iptv/{id}/epg      XMLTV(.gz 포함)를 받아 지금-3시간 ~ +24시간 편성표 JSON으로
 - /api/stream?url=        CORS/혼합콘텐츠로 막힌 스트림 중계 (.m3u8 안 주소까지 바꿔줌)
+- /api/udp/{id}/live/{ch} 멀티캐스트 IPTV(udp/rtp)를 받아 MPEG-TS로 (udpcast.py)
 - /api/plex/{id}/...      Plex 서버 API/이미지/스트림 중계 - 토큰은 서버가 붙인다
 - /api/plex-sub/{id}      Plex 외부 자막(srt/smi/ass/vtt)을 WebVTT로 바꿔 줌
 - /api/tg/{id}/...        텔레그램 로그인/채널/영상 목록/스트림/썸네일/이어보기 (telegram_src.py),
@@ -44,7 +45,7 @@ from urllib.parse import quote, urlencode
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from yarl import URL
 
-from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, folder_watch, iptv, kradio, mcp, media_cache, memtrim, mp4cache, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, updates
+from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, folder_watch, iptv, kradio, mcp, media_cache, memtrim, mp4cache, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates
 
 log = logging.getLogger("ym_player")
 
@@ -177,6 +178,7 @@ HTTP = web.AppKey("http", ClientSession)
 CHAT_FINDER = web.AppKey("chat_finder", chatfind.ChatFinder)   # IPTV 채팅 패널 주소 찾기 (공개 주소만 여는 따로 된 연결)
 CHANNEL_CACHE = web.AppKey("channel_cache", dict)
 EPG_CACHE = web.AppKey("epg_cache", dict)
+UDP = web.AppKey("udp", udpcast.Hub)
 TELEGRAM = web.AppKey("telegram", dict)
 REQUIRE_AUTH = web.AppKey("require_auth", bool)
 TG_INTERNAL = web.AppKey("tg_internal", dict)   # ffmpeg용 내부 주소 토큰 -> (소스id, 채널, 메시지, 만료)
@@ -549,6 +551,94 @@ async def _iptv_epg_data(app, urls):
     if not parsed:
         raise RuntimeError(f"EPG 받기 실패: {' / '.join(errors)}")
     return {"success": True, **iptv.merge_epg(parsed), "errors": errors}
+
+
+# ---------------------------------------------------------------------------
+# 멀티캐스트 IPTV (udpcast.py) - 채널 목록은 설정의 M3U, 편성표는 IPTV와 같이, 재생은 서버가 그룹에 들어가 받아서
+# ---------------------------------------------------------------------------
+def _udp_public(ch):
+    """브라우저로 보낼 채널 (멀티캐스트 주소는 빼고 재생 키만)"""
+    return {k: ch[k] for k in ("id", "key", "name", "logo", "group", "chno", "tvg_id")}
+
+
+async def udp_channels(request):
+    src = _source_or_404(request.match_info["sid"], "udp", request)
+    chans = udpcast.parse_m3u(src.get("m3u"), src["id"])
+    return web.json_response({"success": True, "channels": [_udp_public(c) for c in chans], "has_epg": bool(src.get("epg")),
+                              "transcode": src.get("transcode") or "off", "errors": []})
+
+
+async def udp_epg(request):
+    src = _source_or_404(request.match_info["sid"], "udp", request)
+    urls = config_store.url_list(src.get("epg"))
+    if not urls:
+        return web.json_response({"success": True, "names": {}, "icons": {}, "programmes": {}})
+    try:
+        data = await _swr(request.app, request.app[EPG_CACHE], "epg", (src["id"], src["epg"]), EPG_CACHE_SEC,
+                          lambda: _iptv_epg_data(request.app, urls), force=bool(request.query.get("refresh")))
+    except RuntimeError as e:
+        return _json_error(502, str(e))
+    return web.json_response(data)
+
+
+async def udp_live(request):
+    """GET /api/udp/{sid}/live/{key} -> 그 채널의 멀티캐스트를 MPEG-TS로 (끝나지 않는 응답)"""
+    src = _source_or_404(request.match_info["sid"], "udp", request)
+    key = request.match_info["key"]
+    ch = next((c for c in udpcast.parse_m3u(src.get("m3u"), src["id"]) if c["key"] == key), None)
+    if ch is None:
+        raise web.HTTPNotFound(text="채널을 찾을 수 없습니다.")
+    hub = request.app[UDP]
+    relay = hub.get(src, ch)
+    try:
+        q = await relay.join()
+    except Exception as e:  # noqa: BLE001 - 소켓·ffmpeg 오류를 화면에 그대로
+        hub._forget(relay)
+        log.warning("[멀티캐스트] %s %s: %s", src["name"], ch["name"], e)
+        return _json_error(502, str(e))
+    try:
+        wait = udpcast.FIRST_DATA_SEC if (src.get("transcode") or "off") == "off" else udpcast.FIRST_DATA_SEC_FFMPEG
+        first = await udpcast.first_chunk(q, wait)
+        if first is None:
+            why = relay.error or (f"{wait}초 동안 방송이 오지 않았습니다 - 이 서버가 IPTV 망(멀티캐스트)에 연결되어 있는지, "
+                                  "'받을 네트워크 카드 IP'가 맞는지 확인해 주세요.")
+            log.warning("[멀티캐스트] %s %s (%s:%s): %s", src["name"], ch["name"], ch["ip"], ch["port"], why)
+            return _json_error(504, why)
+        resp = web.StreamResponse(headers={"Content-Type": "video/mp2t", "Cache-Control": "no-cache, no-store",
+                                           "X-Accel-Buffering": "no"})
+        await resp.prepare(request)
+        data, ended = udpcast.drain(q, first)
+        try:
+            while True:
+                await resp.write(data)
+                if ended:
+                    break
+                nxt = await q.get()
+                if nxt is None:
+                    break
+                data, ended = udpcast.drain(q, nxt)
+        except (ConnectionError, asyncio.CancelledError):
+            pass
+        return resp
+    finally:
+        relay.leave(q)
+
+
+async def _check_udp(request, src):
+    chans = udpcast.parse_m3u(src.get("m3u"), src["id"])
+    if not chans:
+        return False, "채널이 0개입니다"
+    if not udpcast.iface_ok(src.get("iface")):
+        return False, f"이 서버에 {src['iface']} 주소가 없습니다 ('받을 네트워크 카드 IP' 확인)"
+    missing = udpcast.ffmpeg_missing_note(src)
+    if missing:
+        return False, missing
+    mode = {"off": "그대로", "audio": "소리만 AAC로", "video": "H.264로 변환"}.get(src.get("transcode") or "off", "")
+    note = f"채널 {len(chans)}개 · {mode}" + (" · EPG 있음" if src.get("epg") else "")
+    now = [r for r in request.app[UDP].active() if r["viewers"]]
+    if now:
+        note += f" · 지금 받는 중 {len(now)}개"
+    return True, note
 
 
 # ---------------------------------------------------------------------------
@@ -4030,6 +4120,8 @@ async def admin_status(request):
             coro = _check_plex(request, cfg, src)
         elif src["type"] == "iptv":
             coro = _check_iptv(request, src)
+        elif src["type"] == "udp":
+            coro = _check_udp(request, src)
         elif src["type"] == "radio":
             coro = _check_radio(request, src)
         elif src["type"] == "podcast":
@@ -4695,6 +4787,7 @@ async def _on_cleanup(app):
     for proc in list(app[TRANSCODES].values()):
         if proc.returncode is None:
             proc.kill()
+    app[UDP].close()
     await app[HTTP].close()
     await app[BOOKOASIS].close()
     await app[SHYNI].close()
@@ -4726,6 +4819,7 @@ def create_app(require_auth=True):
     app[CHANNEL_CACHE] = {}
     app[SWR_TASKS] = {}
     app[EPG_CACHE] = {}
+    app[UDP] = udpcast.Hub()
     app[TELEGRAM] = {}
     app[PLEX_SECTIONS] = {}
     app[TG_INTERNAL] = {}
@@ -4817,6 +4911,9 @@ def create_app(require_auth=True):
     app.router.add_get("/api/iptv/{sid}/chat-url", iptv_chat_url)
     app.router.add_post("/api/iptv/{sid}/chat-url", iptv_chat_url_send)
     app.router.add_get("/api/stream", stream_proxy)
+    app.router.add_get("/api/udp/{sid}/channels", udp_channels)
+    app.router.add_get("/api/udp/{sid}/epg", udp_epg)
+    app.router.add_get(r"/api/udp/{sid}/live/{key:[0-9a-f]{10}}", udp_live)
     app.router.add_get("/api/radio/{sid}/now", radio_now)
     app.router.add_get("/api/podcast/{sid}/shows", podcast_shows)
     app.router.add_get("/api/cctv/{sid}/cams", cctv_cams)

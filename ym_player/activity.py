@@ -2,6 +2,7 @@
 
 재생으로 세는 요청 (썸네일·목록·편성표 따위는 세지 않는다):
     live      /api/stream                                   (IPTV·라디오 중계)
+              /api/udp/{sid}/live/…                         (멀티캐스트 IPTV)
     telegram  /api/tg/{sid}/stream/…, /api/tg/{sid}/transcode/…, /api/tg-hls/… (책 보기의 ?doc=1 받기는 빼고)
     plex      /api/plex/{sid}/…/library/parts/…, /api/plex/{sid}/video|music/:/transcode/… (photo/:/transcode 썸네일은 빼고)
     podcast   /api/podcast/{sid}/audio/…                    (팟캐스트 에피소드 중계)
@@ -34,6 +35,7 @@ _TG_HLS_RE = re.compile(r"^/api/tg-hls/([^/]+)/")
 _PLEX_PART_RE = re.compile(r"^/api/plex/[^/]+/(?:.*/)?library/parts/(\d+)")
 _PLEX_TRANSCODE_RE = re.compile(r"^/api/plex/[^/]+/(?:video|music|audio)/:/transcode/")   # (photo/:/transcode는 썸네일)
 _PLEX_SESSION_RE = re.compile(r"/session/([^/]+)/")
+_UDP_RE = re.compile(r"^/api/udp/[^/]+/live/")
 _PODCAST_RE = re.compile(r"^/api/podcast/[^/]+/audio/([0-9a-f]+)/([0-9a-f]+)$")
 
 
@@ -41,6 +43,8 @@ def classify(path, query):
     """(종류, 무엇을) 또는 재생 요청이 아니면 None"""
     if path == "/api/stream":
         return "live", ""          # 한 사람이 동시에 보는 라이브는 하나로 (HLS 중계는 조각마다 주소가 달라서)
+    if _UDP_RE.match(path):
+        return "live", ""
     m = _TG_RE.match(path)
     if m and not query.get("doc"):   # (책 보기의 PDF/EPUB 받기는 ?doc=1 - 재생이 아님)
         return "telegram", f"{m.group(2)}/{m.group(3)}"

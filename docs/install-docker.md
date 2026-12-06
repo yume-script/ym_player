@@ -86,6 +86,7 @@ services:
 | rclone mount 폴더를 감시 | `- /mnt/gdrive:/mnt/gdrive:ro,rslave` | 호스트에서 rclone mount한 폴더. `rslave`는 마운트가 컨테이너보다 늦게 떠도 보이게 |
 | rclone 원격(`gdrive:영화`) 직접 | `- /root/.config/rclone:/config/rclone:ro` + `environment:`에 `MP_RCLONE_CONFIG: /config/rclone/rclone.conf` | rclone.conf가 든 **폴더째** |
 | Intel/AMD 그래픽 인코딩 | `devices:` 아래 `- /dev/dri:/dev/dri` | 호스트에 `/dev/dri`가 있을 때. 없으면 CPU로 인코딩 |
+| 멀티캐스트 IPTV 소스 | `network_mode: host` (이때 `ports:`는 지움) | 브리지 네트워크로는 IPTV 망의 멀티캐스트를 받지 못합니다 |
 
 > NVIDIA 그래픽 인코딩은 호스트에 NVIDIA Container Toolkit이 있어야 하고 이미지도 CUDA용 ffmpeg가 필요해서 이 이미지로는 안 됩니다
 > (CPU·Intel로 인코딩). NVIDIA를 쓰려면 가상환경 설치를 권합니다.

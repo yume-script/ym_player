@@ -796,8 +796,9 @@ class Player {
 
             if (kind === 'ts' && window.mpegts && window.mpegts.isSupported()) {
                 try {
+                    // mpegts.js는 워커에서 받으므로 /api/… 같은 상대 주소를 못 푼다 (서버 중계·멀티캐스트 주소) -> 절대 주소로
                     const p = window.mpegts.createPlayer(
-                        { type: 'mpegts', isLive: true, url },
+                        { type: 'mpegts', isLive: true, url: new URL(url, location.href).href },
                         { enableWorker: true, enableStashBuffer: false, liveBufferLatencyChasing: true });
                     this.mpegts = p;
                     p.on(window.mpegts.Events.ERROR, (type, detail) => fail(new Error(`${type}: ${detail}`)));
