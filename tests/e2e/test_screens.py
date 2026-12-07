@@ -1291,3 +1291,28 @@ def test_plex_pick_double_click(plex_tg):
     st = wait_playing(page)
     assert "/api/plex/px/library/parts/" in st["src"]
     page.evaluate("window._pl.stop()")
+
+
+def test_ios_uses_native_hls(browser, server):
+    """아이폰·아이패드: HLS는 hls.js(ManagedMediaSource)가 아니라 Safari가 직접 연다 - hls.js로 연 영상은 화면 속 화면이 거절된다"""
+    ctx = new_context(browser, user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 "
+                                          "(KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+                      viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    # (Chromium은 HLS를 직접 못 열어서 Safari처럼 "열 수 있음"이라고 답하게 한다)
+    ctx.add_init_script("const o = HTMLMediaElement.prototype.canPlayType; HTMLMediaElement.prototype.canPlayType = "
+                        "function (t) { return /mpegurl/i.test(t) ? 'maybe' : o.call(this, t); };")
+    pg = ctx.new_page()
+    try:
+        pg.goto(server + "/login")
+        assert pg.request.post(server + "/api/auth/login", data={"username": ADMIN[0], "password": ADMIN[1]}).ok
+        pg.route("**/ios-test/**", lambda r: r.fulfill(status=404, body=""))
+        pg.goto(server + "/#/home")
+        pg.wait_for_timeout(800)
+        js_modules(pg)
+        pg.evaluate("void window._pl.start({url: '/ios-test/a.m3u8', kind: 'hls', live: false, title: 'iOS'})")
+        pg.wait_for_function("() => (document.querySelector('.player video') || {}).src", timeout=10000)
+        st = pg.evaluate("({hls: !!window._pl.hls, src: document.querySelector('.player video').src})")
+        assert not st["hls"] and st["src"].endswith("/ios-test/a.m3u8"), st
+        pg.evaluate("window._pl.stop()")
+    finally:
+        ctx.close()
