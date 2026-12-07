@@ -11,6 +11,18 @@ const SLOT_MIN = 30;
 const HOURS = 8;
 const BATCH = 80;
 
+/** 채널 칸 아랫줄: (소스가 여럿이면 소스 이름 ·) 지금 쓰는 주소가 온 곳 (alive · 내장 KBS · 멀티캐스트 · 파일 이름…) + 예비 주소 수 */
+function viaLine(provider, channel, showProvider) {
+    const alts = (channel.alts || []).length;
+    const via = channel.via || '';
+    if (!showProvider && !via) return null;
+    const title = [via && `재생 주소: ${via}`, ...(channel.alts || []).map((a, i) => `예비 ${i + 1}: ${a.via || a.url}`)].filter(Boolean).join('\n');
+    return h('span', { class: 'guide-via muted', title },
+        showProvider ? `${provider.name}${via ? ' · ' : ''}` : '',
+        via ? h('span', { class: `via-tag${via.startsWith('내장') ? ' builtin' : ''}`, text: via }) : null,
+        alts ? h('span', { class: 'via-alts', text: ` +${alts}` }) : null);
+}
+
 export async function renderLive(main, [onlyPid], _query, ctx) {
     const providers = registry.ofKind('iptv').filter((p) => !onlyPid || p.id === onlyPid);
     if (!providers.length) {
@@ -149,7 +161,7 @@ export async function renderLive(main, [onlyPid], _query, ctx) {
                 h('div', { class: 'guide-ch-name' },
                     channel.chno ? h('span', { class: 'chno', text: channel.chno }) : null,
                     h('b', { text: channel.name }),
-                    providers.length > 1 ? h('span', { class: 'muted', text: provider.name }) : null),
+                    viaLine(provider, channel, providers.length > 1)),
                 star),
             progsFor(provider, channel));
     };

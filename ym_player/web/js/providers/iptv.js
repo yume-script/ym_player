@@ -191,7 +191,7 @@ export class IptvProvider {
 
     getPlayback(ch, alt = 0) {
         const { cur } = this.nowNext(ch);
-        const urls = [{ url: ch.url, ua: ch.ua, referer: ch.referer, kind: ch.kind, relay: ch.relay }, ...(ch.alts || [])];
+        const urls = [{ url: ch.url, ua: ch.ua, referer: ch.referer, kind: ch.kind, relay: ch.relay, via: ch.via }, ...(ch.alts || [])];
         const u = urls[alt] || urls[0];
         return {
             url: u.url,
@@ -203,7 +203,7 @@ export class IptvProvider {
             subtitle: cur ? cur[2] : (ch.group || ''),
             channel: ch,
             provider: this,
-            altNote: alt ? `예비 주소 ${alt}/${urls.length - 1}` : '',
+            altNote: alt ? `예비 주소 ${alt}/${urls.length - 1}${u.via ? ` (${u.via})` : ''}` : '',
             alternate: alt + 1 < urls.length ? () => this.getPlayback(ch, alt + 1) : null,
         };
     }

@@ -80,7 +80,7 @@ def test_options_and_channels():
     m3u = iptv.parse_m3u("#EXTINF:-1,KBS1\nhttp://example/kbs1.m3u8\n", "x", "s")
     merged = iptv.merge_channels([m3u, chans])
     assert merged[0]["url"] == "http://example/kbs1.m3u8"
-    assert merged[0]["alts"] == [{"url": "/api/iptv/s%201/live/kbs/11", "kind": "hls", "relay": True}]
+    assert merged[0]["alts"] == [{"url": "/api/iptv/s%201/live/kbs/11", "kind": "hls", "relay": True, "via": "내장 KBS"}]
 
 
 def test_config_allows_live_without_m3u(monkeypatch, tmp_path):
@@ -180,7 +180,8 @@ def test_server_live_channels(monkeypatch, tmp_path):
             # 이름이 같으면(alive 목록의 KBS 1) 내장 라이브 주소가 먼저, alive 주소는 예비 - 채널 id·자리는 M3U 것
             kbs1 = data["channels"][0]
             assert kbs1["id"] == "lv:KBS1.kr" and kbs1["url"] == "/api/iptv/lv/live/kbs/11" and kbs1["kind"] == "hls" and kbs1["relay"]
-            assert kbs1["alts"] == [{"url": "http://alive.example/kbs1.m3u8"}]
+            assert kbs1["alts"] == [{"url": "http://alive.example/kbs1.m3u8", "via": "붙여 넣은 M3U"}]
+            assert kbs1["via"] == "내장 KBS" and data["channels"][1]["via"] == "붙여 넣은 M3U"   # 편성표 채널 칸에 보일 "어디서 온 주소"
             assert data["channels"][1]["url"] == "http://alive.example/ocn.m3u8"
             r = await client.get(kbs1["url"], allow_redirects=False)
             assert r.status == 302
@@ -210,3 +211,12 @@ def test_live_lists_from_broadcasters():
                 chans = await d.channels(http, prov)
                 assert any(not c["radio"] for c in chans), prov
     asyncio.run(run())
+
+
+def test_via_labels(monkeypatch, tmp_path):
+    from ym_player import server
+    monkeypatch.setattr(config_store, "DATA_DIR", str(tmp_path))
+    assert server._via_label("http://192.168.0.5:9999/alive/api/m3u?apikey=x") == "alive"
+    assert server._via_label("https://www.example.com/kr.m3u") == "example.com"
+    assert server._via_label("lists/home.m3u") == "home.m3u"
+    assert server._via_label("file:///srv/iptv/all.m3u8") == "all.m3u8"

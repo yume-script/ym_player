@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 247,
+        "version": "1.3.88",
+        "date": "2026-12-07",
+        "title": "편성표 - 채널 칸에 지금 쓰는 주소가 온 곳 표시 (내장 KBS·MBC·SBS / alive / M3U 호스트·파일 이름 / 멀티캐스트, 예비 주소 수 +n, 예비로 넘어가면 재생 화면에도)"
+    },
+    {
         "pr": 246,
         "version": "1.3.87",
         "date": "2026-12-07",
