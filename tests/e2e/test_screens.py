@@ -1316,3 +1316,29 @@ def test_ios_uses_native_hls(browser, server):
         pg.evaluate("window._pl.stop()")
     finally:
         ctx.close()
+
+
+def test_ios_home_screen_app_pip_message(browser, server):
+    """아이폰·아이패드 홈 화면 앱: iOS가 화면 속 화면을 NotSupportedError로 거절하면 Safari에서 열라고 안내한다"""
+    ctx = new_context(browser, user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 "
+                                          "(KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+                      viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    ctx.add_init_script("Object.defineProperty(navigator, 'standalone', {get: () => true}); delete window.documentPictureInPicture;"
+                        "HTMLVideoElement.prototype.requestPictureInPicture = function () { return Promise.reject("
+                        "new DOMException('The video element does not support the Picture-in-Picture mode.', 'NotSupportedError')); };")
+    pg = ctx.new_page()
+    try:
+        pg.goto(server + "/login")
+        assert pg.request.post(server + "/api/auth/login", data={"username": ADMIN[0], "password": ADMIN[1]}).ok
+        pg.route("**/ios-test/**", lambda r: r.fulfill(status=404, body=""))
+        pg.goto(server + "/#/home")
+        pg.wait_for_timeout(800)
+        js_modules(pg)
+        pg.evaluate("void window._pl.start({url: '/ios-test/a.mp4', kind: 'direct', live: false, title: 'iOS'})")
+        pg.wait_for_function("() => window._pl.pb", timeout=10000)
+        # (Chromium의 Document PiP는 아이폰에 없으므로 위에서 지웠다)
+        msg = pg.evaluate("window._pl.enterPip().then(() => [...document.querySelectorAll('.toast-error')].map((t) => t.textContent).join(' / '))")
+        assert "홈 화면 앱" in msg and "Safari" in msg, msg
+        pg.evaluate("window._pl.stop()")
+    finally:
+        ctx.close()
