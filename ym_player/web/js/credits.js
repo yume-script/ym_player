@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 253,
+        "version": "1.3.94",
+        "date": "2026-12-07",
+        "title": "끊김이 잦아 화질을 자동으로 낮출 때 원본·1080p에서는 1080p 8Mbps를 거치지 않고 바로 720p로 (1080p끼리는 옮겨도 별 차이가 없어서). 720p 아래는 지금처럼 한 단계씩"
+    },
+    {
         "pr": 252,
         "version": "1.3.93",
         "date": "2026-12-07",

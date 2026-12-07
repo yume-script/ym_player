@@ -96,6 +96,22 @@ function isStandaloneApp() {
         || matchMedia('(display-mode: fullscreen)').matches)));
 }
 
+/**
+ * 끊김이 잦을 때 낮출 화질. 원본·1080p에서는 1080p끼리(20Mbps -> 8Mbps) 옮겨 봐야 별 차이가 없어 바로 720p로,
+ * 그 밖에는 한 단계 아래로. 없으면 null (이미 가장 낮음)
+ */
+export function nextLowerQuality(qualities, active) {
+    const list = qualities || [];
+    const i = Math.max(list.findIndex((q) => q.id === active), 0);
+    const height = (q) => { const m = /x(\d+)$/.exec((q && q.res) || ''); return m ? Number(m[1]) : null; };
+    const h0 = height(list[i]);
+    if (h0 === null || h0 >= 1080) {
+        const below = list.slice(i + 1).find((q) => height(q) !== null && height(q) < 1080);
+        if (below) return below;
+    }
+    return list[i + 1] || null;
+}
+
 class Player {
     constructor() {
         this.pb = null;
@@ -1997,8 +2013,7 @@ class Player {
         pb._stallTimes = (pb._stallTimes || []).filter((t) => now - t < 90000);
         pb._stallTimes.push(now);
         if (pb._stallTimes.length < 3 || pb._lowering || now - (pb._startedAt || 0) < 60000) return;
-        const i = pb.qualities.findIndex((q) => q.id === pb.activeQuality);
-        const next = pb.qualities[Math.max(i, 0) + 1];
+        const next = nextLowerQuality(pb.qualities, pb.activeQuality);
         if (!next) return;   // 이미 가장 낮음
         pb._lowering = true;
         const at = this._pos();
