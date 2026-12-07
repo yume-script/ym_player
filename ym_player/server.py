@@ -45,7 +45,7 @@ from urllib.parse import quote, urlencode
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from yarl import URL
 
-from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, epgmaker, folder_watch, iptv, kradio, mcp, media_cache, memtrim, mp4cache, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates
+from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, epgmaker, folder_watch, iptv, kradio, livetv, mcp, media_cache, memtrim, mp4cache, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates
 
 log = logging.getLogger("ym_player")
 
@@ -444,6 +444,18 @@ async def _load_m3u(request, src, timeout=20):
         chans = iptv.parse_m3u(src["m3u_text"], src["name"], src["id"])
         lists.append(chans)
         report.append({"url": "붙여 넣은 M3U", "ok": bool(chans), "count": len(chans), "error": "" if chans else "채널 0개"})
+    # 내장 라이브 (livetv.py - KBS·MBC·SBS 온에어). M3U 목록 뒤에 - 같은 채널이 M3U에 있으면 예비 주소로
+    for prov in src.get("live") or []:
+        label = f"내장 라이브 {livetv.PROVIDERS[prov]}"
+        try:
+            app = getattr(request, "app", request)
+            got = await app[LIVETV].channels(app[HTTP], prov)
+        except Exception as e:  # noqa: BLE001
+            report.append({"url": label, "ok": False, "error": _fetch_error(e)})
+            continue
+        chans = livetv.as_iptv_channels(prov, got, src["id"], src["name"], radio=src.get("live_radio"))
+        lists.append(chans)
+        report.append({"url": label, "ok": bool(chans), "count": len(chans), "error": "" if chans else "채널 0개"})
     if not lists:
         raise RuntimeError(" / ".join(r["error"] for r in report) or "M3U 주소가 없습니다")
     return _mark_mcast(iptv.merge_channels(lists), src["id"]), report
@@ -476,7 +488,10 @@ def _public_channels(data):
 def _m3u_cache_key(src):
     """채널 목록 기억 키 (붙여 넣은 M3U가 바뀌어도 새로)"""
     text = src.get("m3u_text")
-    return (src["id"], src.get("m3u", "")) if not text else (src["id"], src.get("m3u", ""), hashlib.sha1(text.encode()).hexdigest()[:16])
+    key = (src["id"], src.get("m3u", "")) if not text else (src["id"], src.get("m3u", ""), hashlib.sha1(text.encode()).hexdigest()[:16])
+    if src.get("live"):   # 내장 라이브를 켜고 끄면 새로
+        key += ("live", ",".join(src["live"]), bool(src.get("live_radio")))
+    return key
 
 
 # ----- 받아 둔 것 먼저 (stale-while-revalidate) -----
@@ -1186,6 +1201,28 @@ async def kradio_live(request):
     except Exception as e:  # noqa: BLE001
         return _json_error(502, str(e))
     target = url if request.query.get("direct") == "1" else iptv.stream_proxy_url(url, "", "")
+    raise web.HTTPFound(target, headers={"Cache-Control": "no-store"})
+
+
+LIVETV = web.AppKey("livetv", livetv.Directory)
+
+
+async def iptv_live(request):
+    """GET /api/iptv/{sid}/live/{방송사}/{채널}[?retry=1] -> 내장 라이브(livetv.py) 채널의 지금 방송 주소를
+    서버 중계(/api/stream, 방송사 Referer 포함)로 넘긴다. retry=1이면 기억해 둔 주소를 버리고 다시 받는다"""
+    src = _source_or_404(request.match_info["sid"], "iptv", request)
+    prov, cid = request.match_info["prov"], request.match_info["ch"]
+    if prov not in (src.get("live") or []):
+        return _json_error(404, "이 소스에서 켜지 않은 방송사입니다.")
+    directory, http = request.app[LIVETV], request.app[HTTP]
+    try:
+        chans = await directory.channels(http, prov)
+        if not any(c["id"] == cid for c in chans):
+            return _json_error(404, "이 채널을 찾을 수 없습니다 (목록에서 빠졌을 수 있습니다).")
+        url = await directory.resolve(http, prov, cid, force=request.query.get("retry") == "1")
+    except Exception as e:  # noqa: BLE001
+        return _json_error(502, str(e) or type(e).__name__)
+    target = iptv.stream_proxy_url(url, livetv.UA, livetv.REFERER[prov])
     raise web.HTTPFound(target, headers={"Cache-Control": "no-store"})
 
 
@@ -5065,6 +5102,7 @@ def create_app(require_auth=True):
     app[BOOKOASIS] = bookoasis.Clients()
     app[SHYNI] = shyni.Clients(persist=_shyni_persist)
     app[KRADIO] = kradio.Directory()
+    app[LIVETV] = livetv.Directory()
     app[PODCAST_LOCKS] = {}
     app[CCTV_CACHE] = {}
     app[BRUNCH] = brunch.Brunch(lambda: app[HTTP])
@@ -5139,6 +5177,7 @@ def create_app(require_auth=True):
     app.router.add_post("/api/iptv/{sid}/chat-url", iptv_chat_url_send)
     app.router.add_get("/api/stream", stream_proxy)
     app.router.add_get(r"/api/iptv/{sid}/mcast/{key:[0-9a-f]{10}}", iptv_mcast)
+    app.router.add_get(r"/api/iptv/{sid}/live/{prov:kbs|mbc|sbs}/{ch:[\w.\-]{1,40}}", iptv_live)
     app.router.add_get("/api/admin/epg-maker", admin_epg_maker)
     app.router.add_put("/api/admin/epg-maker", admin_epg_maker_save)
     app.router.add_post("/api/admin/epg-maker/run", admin_epg_maker_run)

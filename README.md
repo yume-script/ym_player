@@ -111,6 +111,11 @@ sudo systemctl enable --now ym_player
   로그인되면 들어가 있는 채널/그룹 목록이 나오고, 체크한 채널이 사이드바에 라이브러리처럼 붙습니다(체크 후 다시 [저장]).
   채널에서 나갔거나, 채널이 비공개로 바뀌었거나, 차단되어 더 이상 들어갈 수 없으면 그 채널은 설정에서 자동으로 빠집니다(로그에 경고 한 번). 다시 들어가면 설정에서 다시 체크하세요.
 - **IPTV 추가**: M3U 주소 + (선택) XMLTV 편성표 주소. `.xml.gz`도 됩니다.
+  - **내장 라이브 (KBS·MBC·SBS 온에어)**: IPTV 소스에서 방송사를 고르면 방송사 홈페이지의 무료 실시간 방송(KBS1·KBS2·MBC·SBS와
+    KBS NEWS 24·MBC every1·SBS Plus 등, 원하면 라디오도)이 그 소스의 채널로 들어갑니다. M3U 없이도 됩니다. 볼 때마다 이 서버가
+    방송사에 방송 주소를 물어 중계합니다. 방송사들이 한국 밖 요청을 막으므로 **서버가 한국에 있어야** 하고, 저작권 때문에 온에어를
+    막은 방송은 나오지 않습니다. M3U에 같은 이름의 채널이 있으면 M3U 주소가 먼저, 내장 라이브는 예비 주소가 됩니다.
+    (by275/alive 플러그인의 아이디어를 참고해 새로 짠 것)
 - **멀티캐스트 IPTV 추가** (설정 > 소스 > 멀티캐스트): 집 안 IPTV(셋톱박스) 망의 `udp://@239.x.x.x:포트` · `rtp://@…` 방송을
   이 서버가 멀티캐스트 그룹에 들어가 받아(IGMP) MPEG-TS로 재생기에 보내 줍니다 (예전 따로 돌리던 uproxy를 옮긴 것).
   화면·편성표·즐겨찾기는 IPTV와 같습니다.
@@ -181,6 +186,7 @@ ym_player/                       저장소 루트
 └── ym_player/                   파이썬 패키지 (python -m ym_player)
     ├── server.py                aiohttp 서버 - 정적 파일 + 아래 API
     ├── iptv.py                  M3U 파싱, XMLTV 파싱(iterparse, gzip), HLS 재생목록 주소 바꾸기 (순수 함수)
+    ├── livetv.py                내장 라이브: KBS·MBC·SBS 온에어 채널 목록과 방송 주소 받기 (IPTV 소스에 합침)
     ├── udpcast.py               멀티캐스트 IPTV: udp/rtp M3U, 그룹 받기·나눠 보내기, RTP 머리 떼기, ffmpeg 변환
     ├── config_store.py          data/config.json 읽기/쓰기, 토큰 숨기기
     ├── discord_feed.py          디스코드 채널 새 글 받아 오기 (화면 아래쪽 흐르는 글 - web/js/ticker.js)
