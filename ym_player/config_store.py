@@ -231,6 +231,7 @@ def _clean_source(raw, old):
         if text and not iptv.parse_m3u(text):
             raise ValueError(f"[{src['name']}] 붙여 넣은 M3U에서 채널을 찾지 못했습니다 (#EXTINF 다음 줄에 주소).")
         src["m3u_text"] = text
+        src["epg_builtin"] = bool(raw.get("epg_builtin"))   # 내장 EPG(epgmaker.py - epg2xml)를 이 소스의 편성표에 합치기
         # 멀티캐스트(udp:// · rtp://) 채널을 받을 네트워크 카드·변환
         try:
             src.update(udpcast.clean_options(raw))

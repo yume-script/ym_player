@@ -1367,3 +1367,24 @@ def test_iptv_with_multicast_channels(page, server, upstream):
     page.wait_for_selector("textarea:has-text('udp://@239.192.67.100:49220')", timeout=5000)
     assert page.locator("details:has(summary:has-text('멀티캐스트 채널'))").evaluate("e => e.open")
     assert page.locator("input[value='192.168.0.20']").count() == 1
+
+
+def test_builtin_epg_panel(page, server, upstream):
+    """설정 > 소스 > IPTV 위에 내장 EPG(epg2xml) 칸: 제공자를 골라 저장, IPTV 소스마다 "내장 EPG 사용" 칸"""
+    set_sources(page, server, [{"id": "tv5", "type": "iptv", "name": "E2E TV5", "enabled": True, "m3u": f"{upstream.base}/list.m3u",
+                                "epg_builtin": True}])
+    page.goto(server + "/#/settings")
+    page.wait_for_selector(".src-tabs")
+    page.locator(".src-tabs .tab:has-text('IPTV')").click()
+    card = page.locator(".epg-maker")
+    card.locator("text=내장 EPG (epg2xml)").wait_for(timeout=10000)
+    assert "아직 만든 편성표가 없습니다" in card.inner_text()
+    card.locator(".epg-providers label:has-text('웨이브') input").check()
+    card.locator(".epg-providers label:has-text('SPOTV') input").uncheck()
+    card.locator("button:has-text('저장')").click()
+    page.wait_for_selector(".toast:has-text('내장 EPG 설정을 저장했습니다')", timeout=5000)
+    st = page.request.get(server + "/api/admin/epg-maker").json()["settings"]
+    assert "WAVVE" in st["providers"] and "SPOTV" not in st["providers"], st
+    assert page.locator("label:has-text('내장 EPG 사용') input").is_checked()
+    page.locator(".src-tabs .tab:has-text('Plex')").click()           # 다른 탭에서는 안 보임
+    assert not card.is_visible()

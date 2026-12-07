@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 242,
+        "version": "1.3.83",
+        "date": "2026-12-07",
+        "title": "내장 EPG - epg2xml(예전 myepg 플러그인)로 KT·LG·SK·다음·네이버·티빙·웨이브·SPOTV 편성표를 서버가 직접 만들어 IPTV 채널 이름에 맞춰 붙임 (매일 정한 시각, 지금 만들기, /api/epg/xmltv.xml)"
+    },
+    {
         "pr": 241,
         "version": "1.3.82",
         "date": "2026-12-07",

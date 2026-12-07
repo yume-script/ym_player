@@ -22,7 +22,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest pyflakes
       - name: Lint (pyflakes)
-        run: python -m pyflakes ym_player tests
+        # (ym_player/_vendor: 함께 넣은 외부 코드 - 고치지 않고 그대로 둔다)
+        run: python -m pyflakes $(git ls-files 'ym_player/*.py' 'tests/*.py' | grep -v '^ym_player/_vendor/')
       - name: Tests
         run: python -m pytest -q tests
 

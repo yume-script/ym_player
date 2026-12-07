@@ -69,7 +69,7 @@ export class IptvProvider {
         this.id = src.id;
         this.name = src.name;
         this.kind = 'iptv';
-        this.hasEpg = !!src.epg;
+        this.hasEpg = !!(src.epg || src.epg_builtin || src.has_epg);   // (내장 EPG - epgmaker.py)
         // 채팅 패널 (관리자가 정한 공개 채팅 페이지): 채널 이름이 접두어로 시작하면 재생 화면 오른쪽에 (player.js _syncChat)
         this.chatUrl = src.chat_url || '';
         this.chatPrefix = src.chat_prefix || '';
