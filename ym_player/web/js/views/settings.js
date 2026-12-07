@@ -964,7 +964,7 @@ export async function renderSettings(main, _params, query, ctx) {
             h('summary', { text: '내장 라이브 (KBS·MBC·SBS 온에어)' }),
             h('p', { class: 'field-hint', text: '방송사 홈페이지의 무료 실시간 방송을 이 소스의 채널로 넣습니다 (M3U 없이도 됨). 이 서버가 방송사에 그때그때 방송 주소를 물어 '
                 + '중계합니다. 방송사들이 한국 밖에서 오는 요청은 막으므로 서버가 한국에 있어야 하고, 저작권 때문에 온에어를 막은 방송(스포츠 중계 등)은 나오지 않습니다. '
-                + 'M3U에 같은 이름의 채널이 있으면 M3U 주소가 먼저, 내장 라이브는 예비 주소가 됩니다.' }),
+                + 'M3U(예: alive가 만든 목록)에 같은 이름의 채널이 있으면 내장 라이브 주소가 먼저, M3U 주소는 예비가 됩니다 (채널 자리·즐겨찾기는 그대로).' }),
             h('div', { class: 'row-gap live-providers' }, pick('kbs'), pick('mbc'), pick('sbs'),
                 h('label', { class: 'check' }, bindInput(src, 'live_radio', h('input', { type: 'checkbox', checked: !!src.live_radio }), 'checked'), ' 라디오 채널도')));
     }

@@ -155,7 +155,8 @@ def test_server_live_channels(monkeypatch, tmp_path):
     monkeypatch.setattr(config_store, "CONFIG_FILE", str(tmp_path / "config.json"))
     monkeypatch.setattr(config_store, "DATA_DIR", str(tmp_path))
     cfg = config_store.load()
-    config_store.replace_sources(cfg, [{"id": "lv", "type": "iptv", "name": "라이브", "live": ["kbs", "sbs"]}])
+    config_store.replace_sources(cfg, [{"id": "lv", "type": "iptv", "name": "라이브", "live": ["kbs", "sbs"],
+                                        "m3u_text": "#EXTINF:-1 tvg-id=\"KBS1.kr\",KBS 1\nhttp://alive.example/kbs1.m3u8\n#EXTINF:-1,OCN\nhttp://alive.example/ocn.m3u8\n"}])
     config_store.save(cfg)
     http = FakeHttp()
 
@@ -174,9 +175,13 @@ def test_server_live_channels(monkeypatch, tmp_path):
             r = await client.get("/api/iptv/lv/channels")
             data = await r.json()
             names = [c["name"] for c in data["channels"]]
-            assert names == ["KBS1", "KBS WORLD", "SBS", "SBS POWER FM (보는 라디오)", "SBS funE"], names
-            assert {x["url"] for x in data["lists"]} == {"내장 라이브 KBS", "내장 라이브 SBS"}
+            assert names == ["KBS 1", "OCN", "KBS WORLD", "SBS", "SBS POWER FM (보는 라디오)", "SBS funE"], names
+            assert {x["url"] for x in data["lists"]} == {"붙여 넣은 M3U", "내장 라이브 KBS", "내장 라이브 SBS"}
+            # 이름이 같으면(alive 목록의 KBS 1) 내장 라이브 주소가 먼저, alive 주소는 예비 - 채널 id·자리는 M3U 것
             kbs1 = data["channels"][0]
+            assert kbs1["id"] == "lv:KBS1.kr" and kbs1["url"] == "/api/iptv/lv/live/kbs/11" and kbs1["kind"] == "hls" and kbs1["relay"]
+            assert kbs1["alts"] == [{"url": "http://alive.example/kbs1.m3u8"}]
+            assert data["channels"][1]["url"] == "http://alive.example/ocn.m3u8"
             r = await client.get(kbs1["url"], allow_redirects=False)
             assert r.status == 302
             loc = r.headers["Location"]

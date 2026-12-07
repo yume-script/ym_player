@@ -444,7 +444,7 @@ async def _load_m3u(request, src, timeout=20):
         chans = iptv.parse_m3u(src["m3u_text"], src["name"], src["id"])
         lists.append(chans)
         report.append({"url": "붙여 넣은 M3U", "ok": bool(chans), "count": len(chans), "error": "" if chans else "채널 0개"})
-    # 내장 라이브 (livetv.py - KBS·MBC·SBS 온에어). M3U 목록 뒤에 - 같은 채널이 M3U에 있으면 예비 주소로
+    # 내장 라이브 (livetv.py - KBS·MBC·SBS 온에어). 같은 이름의 채널이 M3U에 있으면 그 채널의 첫 주소로 (_live_first)
     for prov in src.get("live") or []:
         label = f"내장 라이브 {livetv.PROVIDERS[prov]}"
         try:
@@ -458,7 +458,24 @@ async def _load_m3u(request, src, timeout=20):
         report.append({"url": label, "ok": bool(chans), "count": len(chans), "error": "" if chans else "채널 0개"})
     if not lists:
         raise RuntimeError(" / ".join(r["error"] for r in report) or "M3U 주소가 없습니다")
-    return _mark_mcast(iptv.merge_channels(lists), src["id"]), report
+    return _mark_mcast(_live_first(iptv.merge_channels(lists)), src["id"]), report
+
+
+def _live_first(channels):
+    """M3U(예: alive가 만든 목록)와 이름이 같은 내장 라이브 채널은 내장 라이브 주소를 먼저, M3U 주소는 예비로.
+    채널 id·순서·로고는 M3U 것 그대로 (즐겨찾기가 안 깨지게)"""
+    keys = ("url", "ua", "referer", "kind", "relay")
+    for ch in channels:
+        alts = ch.get("alts") or []
+        i = next((n for n, a in enumerate(alts) if livetv.is_live_url(a.get("url"))), None)
+        if i is None or livetv.is_live_url(ch.get("url")):
+            continue
+        live = alts.pop(i)
+        alts.insert(0, {k: ch[k] for k in keys if ch.get(k)})
+        for k in keys:
+            ch.pop(k, None)
+        ch.update(live)
+    return channels
 
 
 def _mark_mcast(channels, sid):

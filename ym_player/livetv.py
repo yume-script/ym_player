@@ -209,6 +209,12 @@ class Directory:
         return url
 
 
+def is_live_url(url):
+    """내장 라이브 채널의 재생 주소인지 (/api/iptv/{소스}/live/{방송사}/{채널})"""
+    parts = str(url or "").split("/")
+    return len(parts) == 7 and parts[1:3] == ["api", "iptv"] and parts[4] == "live" and parts[5] in PROVIDERS
+
+
 def as_iptv_channels(prov, chans, sid, source_name, radio=False):
     """방송사 채널 목록 -> IPTV 채널 (재생 주소는 이 서버의 /api/iptv/{소스}/live/…)"""
     from urllib.parse import quote
