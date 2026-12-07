@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 239,
+        "version": "1.3.80",
+        "date": "2026-12-07",
+        "title": "아이폰·아이패드 화면 속 화면 - HLS(Plex 변환·텔레그램 변환·IPTV)는 hls.js 대신 Safari가 직접 열게"
+    },
+    {
         "pr": 238,
         "version": "1.3.79",
         "date": "2026-12-06",

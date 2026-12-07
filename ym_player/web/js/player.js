@@ -811,7 +811,10 @@ class Player {
                 return;
             }
 
-            if (kind !== 'direct' && window.Hls && window.Hls.isSupported()) {
+            // 아이폰·아이패드는 HLS를 Safari가 직접 연다. hls.js 1.5부터는 iOS 17.1+의 ManagedMediaSource로도 돌아가는데,
+            // 그렇게 연 <video>는 Safari가 화면 속 화면을 거절한다 (NotSupportedError "does not support the Picture-in-Picture mode")
+            const nativeHls = IS_IOS && kind === 'hls' && !!v.canPlayType('application/vnd.apple.mpegurl');
+            if (kind !== 'direct' && !nativeHls && window.Hls && window.Hls.isSupported()) {
                 const Hls = window.Hls;
                 const hls = new Hls({
                     enableWorker: true,
@@ -1144,6 +1147,12 @@ class Player {
                         return;
                     }
                 } catch (err) { console.warn('[Player] Plex로 바꾸기 실패:', err); }
+            }
+            // 아이폰·아이패드: 라이브 MPEG-TS(멀티캐스트·일부 IPTV)는 mpegts.js가 ManagedMediaSource로 여는데, Safari는
+            // 이렇게 연 영상의 화면 속 화면을 거절한다 (HLS는 Safari가 직접 열어 되지만 TS는 Safari가 직접 못 연다)
+            if (IS_IOS && (this.mpegts || this.dash)) {
+                toast(`이 방송(${this.mpegts ? 'MPEG-TS' : 'DASH'})은 아이폰·아이패드에서 화면 속 화면이 되지 않습니다.`, 'error', 6000);
+                return;
             }
             toast(`이 브라우저는 화면 속 화면을 지원하지 않습니다. (${e.name || ''} ${e.message || e})`, 'error', 6000);
         }
