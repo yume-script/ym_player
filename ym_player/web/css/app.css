@@ -881,6 +881,12 @@ body.login-body { overflow: auto; min-height: 100vh; display: flex; align-items:
 .tab-count { display: inline-block; margin-left: 0.4rem; min-width: 1.3rem; padding: 0 0.35rem; border-radius: 999px;
     background: rgba(var(--fg-rgb), 0.12); font-size: 0.72rem; text-align: center; font-variant-numeric: tabular-nums; }
 .src-tabs .tab.active .tab-count { background: rgba(0, 0, 0, 0.18); }
+/* 한 종류의 소스가 여럿이면 소스마다 탭 ([IPTV 추가] [공통] [소스1] [소스2] … [저장]) - 고른 소스의 카드만 보인다 */
+.item-tabs { border-bottom: none; gap: 0.35rem; flex-wrap: wrap; margin: 0; background: none; padding: 0; border-radius: 0; }
+.item-tabs .tab { border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.85rem; margin-bottom: 0; background: var(--bg-elev);
+    max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-tabs .tab.active { border-color: var(--accent); color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+.item-tabs .tab.off { opacity: 0.55; text-decoration: line-through; }
 .pane-title { font-size: 1rem; margin: 1.25rem 0 0.6rem; display: flex; align-items: center; gap: 0.5rem; }
 .backup-card .pane-title { margin-top: 0; }
 .backup-card { margin-bottom: 1rem; display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; }

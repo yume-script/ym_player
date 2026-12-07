@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 243,
+        "version": "1.3.84",
+        "date": "2026-12-07",
+        "title": "설정 > 소스 - 한 종류에 항목이 여럿이면 항목마다 탭으로 나눠 하나씩 보기 (IPTV는 [공통](내장 EPG) + 소스별 탭, 꺼진 항목은 흐리게)"
+    },
+    {
         "pr": 242,
         "version": "1.3.83",
         "date": "2026-12-07",

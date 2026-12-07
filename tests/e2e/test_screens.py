@@ -212,6 +212,7 @@ def test_chat_bookmarklet(page, server, upstream):
     page.goto(server + "/#/settings")
     page.wait_for_selector(".src-tabs")
     page.click(".src-tabs .tab:has-text('IPTV')")
+    page.click(".item-tabs .tab:has-text('E2E TV3')")                   # (IPTV는 [공통] [소스…] 탭 - 소스 탭에 그 소스 설정)
     href = page.locator("a.chat-bookmarklet").first.get_attribute("href")
     assert href.startswith("javascript:")
     code = __import__("urllib.parse").parse.unquote(href[len("javascript:"):])
@@ -1364,6 +1365,7 @@ def test_iptv_with_multicast_channels(page, server, upstream):
     page.wait_for_selector(".src-tabs")
     assert "멀티캐스트" not in " ".join(page.locator(".src-tabs .tab").all_inner_texts())
     page.locator(".src-tabs .tab:has-text('IPTV')").click()
+    page.locator(".item-tabs .tab:has-text('E2E TV4')").click()          # (소스마다 탭 - 고른 소스의 카드만)
     page.wait_for_selector("textarea:has-text('udp://@239.192.67.100:49220')", timeout=5000)
     assert page.locator("details:has(summary:has-text('멀티캐스트 채널'))").evaluate("e => e.open")
     assert page.locator("input[value='192.168.0.20']").count() == 1
@@ -1385,6 +1387,14 @@ def test_builtin_epg_panel(page, server, upstream):
     page.wait_for_selector(".toast:has-text('내장 EPG 설정을 저장했습니다')", timeout=5000)
     st = page.request.get(server + "/api/admin/epg-maker").json()["settings"]
     assert "WAVVE" in st["providers"] and "SPOTV" not in st["providers"], st
+    # IPTV 탭 줄: [공통] [E2E TV5] - 공통에는 내장 EPG만, 소스 탭에는 그 소스 카드만
+    tabs = page.locator(".item-tabs .tab")
+    assert tabs.all_inner_texts()[0].strip() == "공통" and "E2E TV5" in tabs.all_inner_texts()
+    assert page.locator(".src-card:has(.src-name)").count() == 0
+    page.locator(".item-tabs .tab:has-text('E2E TV5')").click()
+    assert not card.is_visible() and page.locator(".src-card:has(.src-name)").count() == 1
     assert page.locator("label:has-text('내장 EPG 사용') input").is_checked()
-    page.locator(".src-tabs .tab:has-text('Plex')").click()           # 다른 탭에서는 안 보임
+    page.locator(".src-card .src-name").fill("새 이름")                  # 이름을 바꾸면 탭 이름도
+    page.wait_for_function("() => document.querySelector('.item-tabs .tab.active').textContent.trim() === '새 이름'", timeout=3000)
+    page.locator(".src-tabs .tab:has-text('Plex')").click()           # 다른 종류에서는 안 보임
     assert not card.is_visible()
