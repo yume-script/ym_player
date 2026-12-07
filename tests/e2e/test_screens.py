@@ -1443,3 +1443,17 @@ def test_iptv_builtin_live_settings(page, server):
         const r = await fetch('/api/config'); const c = await r.json();
         const s = c.sources.find(x => x.id === 'lv1'); return s && s.live.join() === 'kbs,sbs' && s.live_radio;
     }""", timeout=5000)
+
+
+def test_guide_shows_stream_origin(page, server, upstream):
+    """편성표 채널 칸 아랫줄: 지금 쓰는 주소가 온 곳 (M3U 호스트·파일 이름·붙여 넣은 M3U) + 예비 주소 수"""
+    set_sources(page, server, [{"id": "tvv", "type": "iptv", "name": "E2E 출처", "enabled": True, "m3u": f"{upstream.base}/list.m3u",
+                                "m3u_text": "#EXTINF:-1,뉴스 채널\nhttp://127.0.0.1:9/backup.m3u8\n#EXTINF:-1,붙인 채널\nhttp://127.0.0.1:9/p.m3u8\n"}])
+    page.goto(server + "/#/live/tvv")
+    row = page.locator(".guide-row:has(.guide-ch-name b:text-is('뉴스 채널'))")
+    row.wait_for(timeout=15000)
+    assert row.locator(".via-tag").inner_text() == "127.0.0.1"
+    assert row.locator(".via-alts").inner_text().strip() == "+1"
+    assert "예비 1: 붙여 넣은 M3U" in row.locator(".guide-via").get_attribute("title")
+    pasted = page.locator(".guide-row:has(.guide-ch-name b:text-is('붙인 채널')) .via-tag")
+    assert pasted.inner_text() == "붙여 넣은 M3U"

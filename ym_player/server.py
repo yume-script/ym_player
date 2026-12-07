@@ -449,14 +449,14 @@ async def _load_m3u(request, src, timeout=20):
             report.append({"url": _short_url(url), "ok": False, "error": _fetch_error(got)})
             continue
         text = iptv.decode_text(got)
-        chans = iptv.parse_m3u(text, src["name"], src["id"])
+        chans = _with_via(iptv.parse_m3u(text, src["name"], src["id"]), _via_label(url))
         note = ""
         if not chans and text.lstrip()[:80].lower().startswith(("<!doctype", "<html")):
             note = "로그인 화면(HTML)이 온 것 같습니다. apikey를 확인하세요"
         lists.append(chans)
         report.append({"url": _short_url(url), "ok": bool(chans), "count": len(chans), "error": note or ("" if chans else "채널 0개")})
     if src.get("m3u_text"):
-        chans = iptv.parse_m3u(src["m3u_text"], src["name"], src["id"])
+        chans = _with_via(iptv.parse_m3u(src["m3u_text"], src["name"], src["id"]), "붙여 넣은 M3U")
         lists.append(chans)
         report.append({"url": "붙여 넣은 M3U", "ok": bool(chans), "count": len(chans), "error": "" if chans else "채널 0개"})
     # 내장 라이브 (livetv.py - KBS·MBC·SBS 온에어). 같은 이름의 채널이 M3U에 있으면 그 채널의 첫 주소로 (_live_first)
@@ -476,10 +476,29 @@ async def _load_m3u(request, src, timeout=20):
     return _mark_mcast(_live_first(iptv.merge_channels(lists)), src["id"]), report
 
 
+def _via_label(url):
+    """편성표 채널 칸에 보일 "어디서 온 주소인지": alive / 파일 이름 / 주소의 호스트"""
+    from urllib.parse import urlsplit
+    path = config_store.local_path(url)
+    if path is not None:
+        return os.path.basename(path)
+    parts = urlsplit(url)
+    if "/alive/" in parts.path or parts.path.startswith("/alive"):
+        return "alive"
+    host = (parts.hostname or "").removeprefix("www.")
+    return host or "M3U"
+
+
+def _with_via(channels, via):
+    for ch in channels:
+        ch["via"] = via
+    return channels
+
+
 def _live_first(channels):
     """M3U(예: alive가 만든 목록)와 이름이 같은 내장 라이브 채널은 내장 라이브 주소를 먼저, M3U 주소는 예비로.
     채널 id·순서·로고는 M3U 것 그대로 (즐겨찾기가 안 깨지게)"""
-    keys = ("url", "ua", "referer", "kind", "relay")
+    keys = ("url", "ua", "referer", "kind", "relay", "via")
     for ch in channels:
         alts = ch.get("alts") or []
         i = next((n for n, a in enumerate(alts) if livetv.is_live_url(a.get("url"))), None)
@@ -502,7 +521,7 @@ def _mark_mcast(channels, sid):
             t = udpcast.parse_target(u.get("url"))
             if t:
                 key = udpcast.channel_key(*t)
-                u.update(url=base + key, kind="ts", relay=True, _mcast=[*t])
+                u.update(url=base + key, kind="ts", relay=True, _mcast=[*t], via="멀티캐스트")
                 u.pop("ua", None)
                 u.pop("referer", None)
     return channels

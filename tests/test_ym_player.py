@@ -384,7 +384,7 @@ def test_server_merges_several_m3u(monkeypatch, tmp_path):
         try:
             body = await (await client.get("/api/iptv/tv/channels")).json()
             assert [c["name"] for c in body["channels"]] == ["KBS1", "MBC"]
-            assert body["channels"][0]["alts"] == [{"url": "http://b/1.m3u8"}]
+            assert body["channels"][0]["alts"] == [{"url": "http://b/1.m3u8", "via": "127.0.0.1"}]   # (via: 그 주소가 온 M3U의 호스트)
             assert len(body["errors"]) == 1 and "dead.m3u" in body["errors"][0]
             epg = await (await client.get("/api/iptv/tv/epg")).json()
             assert epg["success"] and epg["names"]["ytn뉴스"] == "ytn.news" and len(epg["errors"]) == 1

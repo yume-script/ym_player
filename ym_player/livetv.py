@@ -226,7 +226,7 @@ def as_iptv_channels(prov, chans, sid, source_name, radio=False):
             "tvg_id": "", "name": c["name"], "logo": c.get("logo", ""), "chno": "",
             "group": "라디오" if c.get("radio") else f"{PROVIDERS[prov]} 온에어",
             "url": f"/api/iptv/{quote(sid, safe='')}/live/{prov}/{quote(c['id'], safe='')}",
-            "kind": "hls", "relay": True, "radio": bool(c.get("radio")),
+            "kind": "hls", "relay": True, "radio": bool(c.get("radio")), "via": f"내장 {PROVIDERS[prov]}",
             "source": source_name, "source_id": sid, "id": f"{sid}:live:{prov}:{c['id']}",
         })
     return out

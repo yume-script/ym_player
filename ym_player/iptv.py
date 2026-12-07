@@ -124,7 +124,7 @@ def merge_channels(lists):
                 added.append(hit)
                 continue
             if url != hit["url"] and all(url != a["url"] for a in hit["alts"]):
-                hit["alts"].append({k: ch[k] for k in ("url", "ua", "referer", "kind", "relay") if ch.get(k)})
+                hit["alts"].append({k: ch[k] for k in ("url", "ua", "referer", "kind", "relay", "via") if ch.get(k)})
             if not hit.get("logo") and ch.get("logo"):
                 hit["logo"] = ch["logo"]
             if not hit.get("tvg_id") and ch.get("tvg_id"):
