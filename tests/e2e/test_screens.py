@@ -1158,6 +1158,44 @@ def test_auto_lower_quality(page, server):
     assert r["before"] == 0 and r["calls"] == [[True, "20000"]], r
 
 
+def test_quiet_quality_swap(page, server, upstream):
+    """자동 화질 낮추기는 조용히 갈아탄다: 마지막 장면을 덮어 두고("연결 중" 글·포스터 없이 작은 빙글이만), 나오면 걷고, 창 크기 그대로.
+    새 변환은 미리 깨운다 (마스터 -> 화질 재생목록 -> 첫 조각, 갈아탈 주소는 화질 재생목록)"""
+    def hls(route):
+        u = route.request.url
+        body = {"http://hls.test/v/start.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nsession/ab/base/index.m3u8\n",
+                "http://hls.test/v/session/ab/base/index.m3u8": "#EXTM3U\n#EXTINF:6,\n00000.ts\n#EXT-X-ENDLIST\n",
+                "http://hls.test/v/session/ab/base/00000.ts": "seg",
+                "http://hls.test/plain.m3u8": "#EXTM3U\n#EXTINF:6,\na.ts\n"}.get(u.split("?")[0])
+        route.fulfill(status=200 if body else 404, body=body or "", headers={"Access-Control-Allow-Origin": "*"})
+    page.route("http://hls.test/**", hls)
+    page.goto(server + "/#/home")
+    page.wait_for_timeout(800)
+    js_modules(page)
+    warm = page.evaluate("""(async () => [await window._pl._prewarmHls('http://hls.test/v/start.m3u8?x=1', () => true),
+        await window._pl._prewarmHls('http://hls.test/plain.m3u8', () => true), await window._pl._prewarmHls('http://hls.test/none.m3u8', () => true)])()""")
+    assert warm == ["http://hls.test/v/session/ab/base/index.m3u8", None, None], warm
+
+    page.evaluate(f"void window._pl.start({{url: '{upstream.base}/a.wav', kind: 'direct', live: false, title: '화질', poster: '/x.jpg'}})")
+    wait_playing(page)
+    r = page.evaluate("""(async () => {
+        const pl = window._pl, nx = { ...pl.pb, startTime: 1 }, msg = document.querySelector('.player-msg');
+        // (시험용 소리 파일이라 화면 크기가 없다 - 영상처럼 크기를 준다)
+        Object.defineProperty(pl.video, 'videoWidth', { configurable: true, get: () => 320 });
+        Object.defineProperty(pl.video, 'videoHeight', { configurable: true, get: () => 180 });
+        const mini = pl.minimized;
+        const p = pl._quietSwap(nx);
+        const during = { freeze: !!document.querySelector('.player-stage .player-freeze'), spinOnly: msg.classList.contains('spin-only'),
+                         art: !document.querySelector('.player-msg-art').classList.contains('hidden') };
+        await p;
+        await new Promise((r) => setTimeout(r, 1000));
+        return { during, after: !!document.querySelector('.player-freeze'), same: pl.pb === nx, mini: pl.minimized === mini, playing: !pl.video.paused };
+    })()""")
+    assert r["during"] == {"freeze": True, "spinOnly": True, "art": False}, r
+    assert not r["after"] and r["same"] and r["mini"] and r["playing"], r
+    page.evaluate("window._pl.stop()")
+
+
 def test_prev_next_episode_buttons(page, server, upstream):
     """앞뒤 회차가 있으면 재생기와 작은 막대에 [이전 화]/[다음 화] - 없는 쪽은 숨긴다"""
     set_sources(page, server, [
