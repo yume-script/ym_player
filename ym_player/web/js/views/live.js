@@ -1,9 +1,9 @@
 // 라이브 TV 편성표 (Plex Live TV 가이드처럼): 왼쪽 채널 열 + 가로 시간축 위에 방송 칸.
 // 채널이 수천 개인 공개 재생목록도 있어서 줄은 80개씩 스크롤할 때 이어 붙인다.
-import { h, icon, clear, fmtHM, normalizeName, debounce, toast, storeGet, storeSet } from '../util.js';
+import { h, icon, clear, fmtHM, normalizeName, debounce, toast, storeGet, storeSet, modal } from '../util.js';
 import { registry } from '../providers/index.js';
 import { player } from '../player.js';
-import { channelHealth, isFavorite, toggleFavorite } from '../providers/iptv.js';
+import { channelHealth, isFavorite, toggleFavorite, channelSources, pickedSource, setPickedSource } from '../providers/iptv.js';
 import { emptyState, loading } from '../cards.js';
 
 const PX_PER_MIN = 6;
@@ -12,15 +12,51 @@ const HOURS = 8;
 const BATCH = 80;
 
 /** 채널 칸 아랫줄: (소스가 여럿이면 소스 이름 ·) 지금 쓰는 주소가 온 곳 (alive · 내장 KBS · 멀티캐스트 · 파일 이름…) + 예비 주소 수 */
-function viaLine(provider, channel, showProvider) {
-    const alts = (channel.alts || []).length;
-    const via = channel.via || '';
-    if (!showProvider && !via) return null;
-    const title = [via && `재생 주소: ${via}`, ...(channel.alts || []).map((a, i) => `예비 ${i + 1}: ${a.via || a.url}`)].filter(Boolean).join('\n');
-    return h('span', { class: 'guide-via muted', title },
+function viaLine(provider, channel, showProvider, onPick) {
+    const all = channelSources(channel);
+    const alts = all.length - 1;
+    const pick = pickedSource(channel);
+    const cur = pick ? all.find((x) => x.url === pick) : all[0];
+    const via = cur.via || '';
+    if (!showProvider && !via && !alts) return null;
+    const title = [via && `재생 주소: ${via}${pick ? ' (직접 고름)' : ''}`,
+        ...all.filter((x) => x !== cur).map((a, i) => `예비 ${i + 1}: ${a.via || hostOf(a.url)}`),
+        alts ? '\n눌러서 재생할 출처 고르기' : ''].filter(Boolean).join('\n');
+    const parts = [
         showProvider ? `${provider.name}${via ? ' · ' : ''}` : '',
-        via ? h('span', { class: `via-tag${via.startsWith('내장') ? ' builtin' : ''}`, text: via }) : null,
-        alts ? h('span', { class: 'via-alts', text: ` +${alts}` }) : null);
+        via ? h('span', { class: `via-tag${via.startsWith('내장') ? ' builtin' : ''}${pick ? ' picked' : ''}`, text: via }) : null,
+        alts ? h('span', { class: 'via-alts' }, ` +${alts} `, icon('caret-down')) : null];
+    if (!alts) return h('span', { class: 'guide-via muted', title }, ...parts);
+    return h('button', { class: 'guide-via via-pick muted', type: 'button', title,
+        on: { click: (e) => { e.stopPropagation(); onPick(); } } }, ...parts);
+}
+
+/** 주소의 서버 이름만 (토큰·apikey가 붙은 주소를 그대로 보이지 않게) */
+function hostOf(url) {
+    if (String(url || '').startsWith('/')) return '이 서버';
+    try { return new URL(url).host || url; } catch (e) { return String(url || '').split('?')[0]; }
+}
+
+/** 채널의 출처(재생 주소) 고르기 - 고르면 바로 그 출처로 틀고, 이 채널은 다음에도 그 출처부터 */
+function chooseSource(provider, channel, playlist, refresh) {
+    const all = channelSources(channel);
+    const cur = pickedSource(channel) || all[0].url;
+    let dlg = null;
+    const pickOne = (s, i) => {
+        setPickedSource(channel, i === 0 ? '' : s.url);
+        dlg.close();
+        refresh();
+        player.playChannel(provider, channel, playlist);
+    };
+    const list = h('div', { class: 'src-pick-list' }, ...all.map((s, i) => h('button', {
+        class: `src-pick${s.url === cur ? ' on' : ''}`, type: 'button', on: { click: () => pickOne(s, i) } },
+        icon(s.url === cur ? 'circle-dot' : 'circle'),
+        h('span', { class: `via-tag${String(s.via || '').startsWith('내장') ? ' builtin' : ''}`, text: s.via || '출처 모름' }),
+        h('span', { class: 'muted src-pick-host', text: hostOf(s.url) }),
+        i === 0 ? h('span', { class: 'muted src-pick-note', text: '기본 (출처 우선순위)' }) : null)));
+    dlg = modal(`${channel.name} - 재생할 출처`, h('div', {},
+        h('p', { class: 'muted', text: '고른 출처로 바로 틉니다. 이 채널은 다음에도 그 출처부터 쓰고, 안 나오면 다른 출처로 넘어갑니다. [기본]을 고르면 설정의 출처 우선순위대로.' }),
+        list));
 }
 
 export async function renderLive(main, [onlyPid], _query, ctx) {
@@ -154,6 +190,10 @@ export async function renderLive(main, [onlyPid], _query, ctx) {
             ? h('img', { src: channel.logo, alt: '', loading: 'lazy', on: { error: (e) => { e.target.replaceWith(icon('tv')); } } })
             : icon('tv');
         const play = () => player.playChannel(provider, channel, filtered);
+        let viaEl = null;
+        const refreshVia = () => { const n = viaLine(provider, channel, providers.length > 1, pickIt); if (viaEl && n) viaEl.replaceWith(n); viaEl = n; };
+        const pickIt = () => chooseSource(provider, channel, filtered, refreshVia);
+        refreshVia();
         const offline = channelHealth.get(channel.id) === 'offline';
         return h('div', { class: `guide-row${offline ? ' offline' : ''}`, on: { click: play } },
             h('div', { class: 'guide-ch', title: `${channel.name}${channel.group ? ` · ${channel.group}` : ''}` },
@@ -161,7 +201,7 @@ export async function renderLive(main, [onlyPid], _query, ctx) {
                 h('div', { class: 'guide-ch-name' },
                     channel.chno ? h('span', { class: 'chno', text: channel.chno }) : null,
                     h('b', { text: channel.name }),
-                    viaLine(provider, channel, providers.length > 1)),
+                    viaEl),
                 star),
             progsFor(provider, channel));
     };

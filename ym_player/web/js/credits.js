@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 255,
+        "version": "1.3.96",
+        "date": "2026-12-07",
+        "title": "IPTV 편성표에서 채널의 출처(재생 주소)를 직접 고르기: 채널 칸 출처 줄(+n)을 누르면 출처 목록 - 고르면 바로 그 출처로 틀고, 그 채널은 다음에도 그 출처부터(이 브라우저에 기억, 안 나오면 다른 출처로). [기본]은 출처 우선순위대로"
+    },
+    {
         "pr": 254,
         "version": "1.3.95",
         "date": "2026-12-07",

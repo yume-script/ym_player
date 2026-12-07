@@ -191,7 +191,10 @@ export class IptvProvider {
 
     getPlayback(ch, alt = 0) {
         const { cur } = this.nowNext(ch);
-        const urls = [{ url: ch.url, ua: ch.ua, referer: ch.referer, kind: ch.kind, relay: ch.relay, via: ch.via }, ...(ch.alts || [])];
+        // 편성표에서 출처를 직접 고른 채널은 그 주소부터 (안 나오면 나머지를 우선순위대로)
+        const all = channelSources(ch);
+        const pick = pickedSource(ch);
+        const urls = pick ? [all.find((x) => x.url === pick), ...all.filter((x) => x.url !== pick)] : all;
         const u = urls[alt] || urls[0];
         return {
             url: u.url,
@@ -203,8 +206,32 @@ export class IptvProvider {
             subtitle: cur ? cur[2] : (ch.group || ''),
             channel: ch,
             provider: this,
-            altNote: alt ? `예비 주소 ${alt}/${urls.length - 1}${u.via ? ` (${u.via})` : ''}` : '',
+            altNote: alt ? `예비 주소 ${alt}/${urls.length - 1}${u.via ? ` (${u.via})` : ''}`
+                : (pick ? `고른 출처${u.via ? ` (${u.via})` : ''}` : ''),
             alternate: alt + 1 < urls.length ? () => this.getPlayback(ch, alt + 1) : null,
         };
     }
+}
+
+
+// ----- 편성표에서 고른 출처 (이 브라우저에 채널마다 기억) -----
+const PICK_KEY = 'yp_iptv_pick';
+
+/** 채널의 재생 주소들 [기본(우선순위 1번), 예비…] - {url, ua, referer, kind, relay, via} */
+export function channelSources(ch) {
+    return [{ url: ch.url, ua: ch.ua, referer: ch.referer, kind: ch.kind, relay: ch.relay, via: ch.via }, ...(ch.alts || [])];
+}
+
+/** 사용자가 고른 주소 (기본 주소를 골랐거나, 고른 주소가 목록에서 빠졌으면 '') */
+export function pickedSource(ch) {
+    const want = (storeGet(PICK_KEY, {}) || {})[ch.id];
+    const all = channelSources(ch);
+    return want && want !== all[0].url && all.some((x) => x.url === want) ? want : '';
+}
+
+/** 이 채널은 url부터 틀기 ('' = 기본 순서로 되돌리기) */
+export function setPickedSource(ch, url) {
+    const m = { ...(storeGet(PICK_KEY, {}) || {}) };
+    if (url && url !== ch.url) m[ch.id] = url; else delete m[ch.id];
+    storeSet(PICK_KEY, m);
 }
