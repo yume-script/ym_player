@@ -1077,8 +1077,7 @@ export async function renderSettings(main, _params, query, ctx) {
             verify_ssl: src.verify_ssl !== false } }).then((r) => {
             clear(box);
             const all0 = (r.list || []).filter((l) => ICON[String(l.type).toLowerCase()]);
-            const feeds = all0.filter((l) => l.home_feed);
-            const libs = all0.filter((l) => !l.home_feed);
+            const libs = all0;     // 홈 섹션이 쓰는 보기(home_feed)도 라이브러리로 - 끄고 켤 수 있게
             if (!libs.length) { box.appendChild(h('span', { class: 'muted', text: '볼 수 있는 라이브러리(영화/TV/음악)가 없습니다.' })); return; }
             const hidden = new Set((src.hidden_libraries || []).map(String));
             const all = h('label', { class: 'check lib-check lib-check-all' });
@@ -1089,7 +1088,8 @@ export async function renderSettings(main, _params, query, ctx) {
                     src.hidden_libraries = [...hidden];
                     touch();
                 });
-                box.appendChild(h('label', { class: 'check lib-check' }, chk, icon(ICON[String(lib.type).toLowerCase()]), ` ${lib.name}`));
+                box.appendChild(h('label', { class: 'check lib-check', title: lib.home_feed ? 'Shyni 홈 섹션에도 쓰이는 보기' : '' }, chk,
+                    icon(ICON[String(lib.type).toLowerCase()]), ` ${lib.name}`, lib.home_feed ? h('span', { class: 'muted lib-feed-tag' }, ' ', icon('house')) : null));
                 return [lib.id, chk];
             });
             // 한 번에 모두 켜기·끄기
@@ -1100,10 +1100,6 @@ export async function renderSettings(main, _params, query, ctx) {
             } } });
             all.append(allChk, ' 모두');
             box.prepend(all);
-            if (feeds.length) {
-                box.appendChild(h('div', { class: 'muted lib-feed-note' }, icon('house'),
-                    ` 홈 화면 전용 (Shyni 홈 섹션이 쓰는 보기 - 라이브러리에는 안 보이고 홈 줄로만): ${feeds.map((l) => l.name).join(', ')}`));
-            }
         }).catch((e) => {
             clear(box).appendChild(h('span', { class: 'muted error', text: /2단계 인증 코드가 필요/.test(e.message)
                 ? '2단계 인증을 쓰는 계정입니다 - 위에서 인증 앱의 코드를 넣고 [연결 확인]을 누르면 목록이 나옵니다.'

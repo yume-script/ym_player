@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 251,
+        "version": "1.3.92",
+        "date": "2026-12-07",
+        "title": "Shyni: 소스 화면 위 라이브러리 탭에 모든 라이브러리 (홈 섹션이 쓰는 보기도 - 드라마 방영중·영화 더빙 등). 설정의 라이브러리 목록에서도 모두 끄고 켤 수 있게 (홈 섹션에 쓰이는 것은 집 표시)"
+    },
+    {
         "pr": 250,
         "version": "1.3.91",
         "date": "2026-12-07",
