@@ -1424,3 +1424,22 @@ def test_settings_radio_group_and_single_tabs(page, server):
     assert page.locator(".src-tabs .tab.active").inner_text().strip().startswith("라디오")
     assert len(page.locator(".item-tabs .tab").all()) == 3
     assert page.locator(".item-tabs .tab.active").inner_text().strip() == "공중파 라디오"
+
+
+def test_iptv_builtin_live_settings(page, server):
+    """IPTV 소스의 "내장 라이브 (KBS·MBC·SBS 온에어)": 방송사를 고르면 M3U 없이도 저장된다"""
+    set_sources(page, server, [{"id": "lv1", "type": "iptv", "name": "E2E 라이브", "enabled": True, "live": ["kbs"]}])
+    page.goto(server + "/#/settings")
+    page.wait_for_selector(".src-tabs")
+    page.locator(".src-tabs .tab:has-text('IPTV')").click()
+    page.locator(".item-tabs .tab:has-text('E2E 라이브')").click()
+    box = page.locator("details.live-builtin")
+    assert box.evaluate("e => e.open")
+    assert box.locator("label:has-text('KBS') input").is_checked()
+    box.locator("label:has-text('SBS') input").check()
+    box.locator("label:has-text('라디오 채널도') input").check()
+    page.locator(".pane-toolbar button:has-text('저장')").click()
+    page.wait_for_function("""async () => {
+        const r = await fetch('/api/config'); const c = await r.json();
+        const s = c.sources.find(x => x.id === 'lv1'); return s && s.live.join() === 'kbs,sbs' && s.live_radio;
+    }""", timeout=5000)

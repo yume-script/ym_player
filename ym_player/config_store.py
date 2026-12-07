@@ -254,8 +254,11 @@ def _clean_source(raw, old):
         if host and not re.fullmatch(r"[a-z0-9.-]+", host):
             raise ValueError(f"[{src['name']}] 채팅 주소의 호스트는 bizchataicloud.com 같은 이름만 넣어 주세요.")
         src["chat_host"] = host
-        if not src["m3u"] and not src["m3u_text"]:
-            raise ValueError(f"[{src['name']}] M3U 주소도, 붙여 넣은 M3U도 비어 있습니다.")
+        # 내장 라이브 (livetv.py - KBS·MBC·SBS 온에어)
+        from .livetv import clean_options as clean_live
+        src.update(clean_live(raw))
+        if not src["m3u"] and not src["m3u_text"] and not src["live"]:
+            raise ValueError(f"[{src['name']}] M3U 주소도, 붙여 넣은 M3U도, 내장 라이브도 비어 있습니다.")
     return src
 
 
