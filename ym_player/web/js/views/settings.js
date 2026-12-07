@@ -90,6 +90,7 @@ export async function renderSettings(main, _params, query, ctx) {
     const srcTabs = h('div', { class: 'tabs src-tabs', role: 'tablist' });
     const addBar = h('div', { class: 'toolbar pane-toolbar' });
     const srcNote = h('p', { class: 'muted settings-note' });
+    const epgBox = h('div', { class: 'hidden' });   // IPTV 탭: 내장 EPG (epgmaker.py)
     const showSrcType = (t) => {
         srcType = t;
         storeSet('yp_settings_srctype', t);
@@ -97,10 +98,12 @@ export async function renderSettings(main, _params, query, ctx) {
         clear(addBar).append(...buttons(), saveBtn);
         srcNote.textContent = note;
         srcNote.classList.toggle('hidden', !note);
+        epgBox.classList.toggle('hidden', t !== 'iptv');
+        if (t === 'iptv' && !epgBox.firstChild) renderEpgMaker(epgBox);
         draw();
     };
     const panes = {
-        sources: h('div', { class: 'settings-pane' }, srcTabs, addBar, srcNote, list),
+        sources: h('div', { class: 'settings-pane' }, srcTabs, addBar, srcNote, epgBox, list),
         general: h('div', { class: 'settings-pane' }),
         users: h('div', { class: 'settings-pane' }, usersBox()),
         status: h('div', { class: 'settings-pane' }),
@@ -753,6 +756,8 @@ export async function renderSettings(main, _params, query, ctx) {
                     class: 'input url-list', rows: Math.max(1, (src.epg || '').split('\n').length), spellcheck: false, text: src.epg || '',
                     placeholder: '선택 - .xml 또는 .xml.gz (여러 개면 한 줄에 하나씩)',
                 })), '편성표 채널 매칭: tvg-id → 채널 표시명 순서로 찾습니다.'),
+                h('label', { class: 'check' }, bindInput(src, 'epg_builtin', h('input', { type: 'checkbox', checked: !!src.epg_builtin }), 'checked'),
+                    ' 내장 EPG 사용 (위 "내장 EPG"가 이 소스의 채널 이름으로 만든 편성표를 합침)'),
                 h('div', { class: 'row-2' },
                     field('채팅 패널 주소 (선택)', bindInput(src, 'chat_url', h('input', { class: 'input', value: src.chat_url || '', placeholder: 'https://… (공개 채팅 페이지)', spellcheck: false })),
                         '넣으면 아래 접두어로 시작하는 채널을 볼 때 재생 화면 오른쪽에 이 페이지를 띄웁니다 (보는 사람의 브라우저가 바로 엶).'),
@@ -1444,6 +1449,72 @@ async function renderCache(pane) {
             h('p', { class: 'field-hint', text: '텔레그램 영상과 Plex 원본 재생(변환 없이 보는 파일)에 쓰입니다. Plex 변환(HLS) 재생과 IPTV 라이브는 캐시하지 않습니다. 캐시를 꺼도 텔레그램은 앞쪽 미리 받기를 메모리로 합니다.' }),
             save));
     renderCloudPlay(pane);
+}
+
+/** 설정 > 소스 > IPTV 위: 내장 EPG - epg2xml로 IPTV 채널의 편성표를 이 서버가 만든다 (epgmaker.py, 예전 myepg 플러그인) */
+async function renderEpgMaker(box) {
+    const card = h('div', { class: 'src-card cache-card epg-maker' }, h('p', { class: 'muted', text: '불러오는 중...' }));
+    clear(box).appendChild(card);
+    let d;
+    try { d = await api('/api/admin/epg-maker'); } catch (e) { clear(card).appendChild(h('p', { class: 'muted error', text: e.message })); return; }
+    const st = d.settings;
+    const NAMES = { WAVVE: '웨이브', TVING: '티빙', SPOTV: 'SPOTV', KT: 'KT', LG: 'LG U+', SK: 'SK Btv', DAUM: '다음', NAVER: '네이버' };
+    const onIn = h('input', { type: 'checkbox', checked: st.enabled });
+    const modeIn = h('select', { class: 'select' }, [['match', 'IPTV 채널 이름에 맞는 채널만 (권장)'], ['all', '고른 제공자의 모든 채널 (오래 걸림)']]
+        .map(([v, label]) => h('option', { value: v, text: label, selected: st.mode === v })));
+    const provIns = d.providers.map((p) => [p, h('input', { type: 'checkbox', checked: st.providers.includes(p) })]);
+    const hourIn = h('select', { class: 'select' }, Array.from({ length: 24 }, (_, i) => h('option', { value: String(i), text: `${i}시`, selected: st.hour === i })));
+    const proxyIn = h('input', { class: 'input', value: st.proxy || '', placeholder: '선택 - http://… 또는 socks5://… (해외 서버에서 웨이브가 막힐 때)', spellcheck: false });
+    const body = () => ({ enabled: onIn.checked, mode: modeIn.value, providers: provIns.filter(([, c]) => c.checked).map(([p]) => p),
+        hour: Number(hourIn.value), proxy: proxyIn.value.trim() });
+    const out = h('div', { class: 'cloud-test' });
+    const when = (t) => (t ? new Date(t * 1000).toLocaleString() : '');
+    const showStatus = (x) => {
+        const s = x.status || {};
+        const rows = [];
+        if (x.running) rows.push(h('p', { class: 'muted' }, icon('circle-notch', 'fa-spin'), ' 만드는 중...', ...(x.log || []).slice(-3).map((l) => h('div', { class: 'muted small', text: l }))));
+        if (s.at) rows.push(h('p', { class: 'cloud-ok' }, icon('circle-check'), ` 마지막으로 만든 편성표: ${when(s.at)} · 채널 ${s.matched ?? '?'}개 · 프로그램 ${s.programmes ?? 0}개`));
+        if (s.error) rows.push(h('p', { class: 'error' }, icon('circle-xmark'), ` ${when(s.finished)} 실패: ${s.error}`, ...(s.log || []).slice(-3).map((l) => h('div', { class: 'muted small', text: l }))));
+        if (s.unmatched && s.unmatched.length) rows.push(h('details', {}, h('summary', { text: `편성표를 못 찾은 채널 ${s.unmatched.length}개` }), h('p', { class: 'muted small', text: s.unmatched.join(', ') })));
+        if (!rows.length) rows.push(h('p', { class: 'muted', text: '아직 만든 편성표가 없습니다.' }));
+        clear(out).append(...rows);
+    };
+    let poll = 0;
+    const refresh = async () => {
+        clearTimeout(poll);
+        if (!card.isConnected) return;
+        try { d = await api('/api/admin/epg-maker'); } catch (e) { return; }
+        showStatus(d);
+        if (d.running) poll = setTimeout(refresh, 3000);
+    };
+    const save = h('button', { class: 'btn btn-accent' }, icon('check'), ' 저장');
+    const run = h('button', { class: 'btn' }, icon('rotate'), ' 지금 만들기');
+    save.addEventListener('click', async () => {
+        save.disabled = true;
+        try { d = await api('/api/admin/epg-maker', { method: 'PUT', json: body() }); toast('내장 EPG 설정을 저장했습니다.', 'success'); showStatus(d); } catch (e) { toast(e.message, 'error', 6000); } finally { save.disabled = false; }
+    });
+    run.addEventListener('click', async () => {
+        run.disabled = true;
+        try {
+            await api('/api/admin/epg-maker', { method: 'PUT', json: body() });
+            d = await api('/api/admin/epg-maker/run', { method: 'POST' });
+            showStatus(d);
+            if (d.running) poll = setTimeout(refresh, 3000);
+        } catch (e) { toast(e.message, 'error', 6000); } finally { run.disabled = false; }
+    });
+    clear(card).append(
+        h('h3', { class: 'pane-title' }, icon('calendar-days'), ' 내장 EPG (epg2xml)'),
+        h('p', { class: 'field-hint', text: 'KT·LG U+·SK Btv·다음·네이버·티빙·웨이브·SPOTV의 편성표를 이 서버가 받아 XMLTV로 만듭니다 (epg2xml, 예전 myepg 플러그인). '
+            + '아래 IPTV 소스에서 "내장 EPG 사용"을 켜면 그 소스의 채널 이름에 맞는 채널을 위 순서(웨이브 → … → 네이버)로 찾아 편성표에 합칩니다. '
+            + '매일 정한 시각에 새로 만들고, 다른 프로그램에서는 /api/epg/xmltv.xml (로그인 필요)로 받을 수 있습니다.' }),
+        h('label', { class: 'check' }, onIn, ' 켜기 (매일 자동으로 만들기)'),
+        h('div', { class: 'row-2' }, field('만들 채널', modeIn), field('매일 만들 시각', hourIn)),
+        field('편성표를 받을 곳 (위가 먼저)', h('div', { class: 'row-gap epg-providers' },
+            ...provIns.map(([p, c]) => h('label', { class: 'check' }, c, ` ${NAMES[p] || p}`)))),
+        field('웨이브 프록시', proxyIn, '웨이브는 해외(오라클 등) 서버에서 막힙니다. 프록시가 없으면 웨이브를 끄세요.'),
+        h('div', { class: 'row-gap' }, save, run), out);
+    showStatus(d);
+    if (d.running) poll = setTimeout(refresh, 3000);
 }
 
 /** 설정 > 캐시 아래: 클라우드 직접 재생 (Plex MP4 -> 구글 드라이브 임시 폴더의 복사본을 브라우저가 바로) - cloudplay.py */

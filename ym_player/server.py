@@ -45,7 +45,7 @@ from urllib.parse import quote, urlencode
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from yarl import URL
 
-from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, folder_watch, iptv, kradio, mcp, media_cache, memtrim, mp4cache, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates
+from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, epgmaker, folder_watch, iptv, kradio, mcp, media_cache, memtrim, mp4cache, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates
 
 log = logging.getLogger("ym_player")
 
@@ -318,7 +318,7 @@ async def get_config(request):
         for s in pub["sources"]:
             if not auth.can_source(user, s["id"]):
                 continue
-            item = {**{k: s[k] for k in _USER_VISIBLE if k in s}, "has_epg": bool(s.get("epg"))}
+            item = {**{k: s[k] for k in _USER_VISIBLE if k in s}, "has_epg": _has_epg(s)}
             allowed = auth.allowed_libraries(user, s["id"])
             if s["type"] == "plex" and allowed is not None:
                 item["allowed_libraries"] = sorted(allowed)
@@ -544,7 +544,7 @@ async def _swr(app, cache, kind, key, ttl, load, force=False):
 async def _iptv_channels_data(app, src):
     channels, report = await _load_m3u(app, src)
     errors = [f"{r['url']}: {r['error']}" for r in report if not r["ok"]]
-    return {"success": True, "channels": channels, "has_epg": bool(src.get("epg")), "lists": report, "errors": errors}
+    return {"success": True, "channels": channels, "has_epg": _has_epg(src), "lists": report, "errors": errors}
 
 
 async def iptv_channels(request):
@@ -561,20 +561,30 @@ async def _iptv_channels_cached(app, src, force=False):
                       lambda: _iptv_channels_data(app, src), force=force)
 
 
+def _has_epg(src):
+    return bool(src.get("epg") or src.get("epg_builtin"))
+
+
 async def iptv_epg(request):
     src = _source_or_404(request.match_info["sid"], "iptv", request)
-    urls = config_store.url_list(src.get("epg"))
-    if not urls:
+    if not _has_epg(src):
         return web.json_response({"success": True, "names": {}, "icons": {}, "programmes": {}})
     try:
-        data = await _swr(request.app, request.app[EPG_CACHE], "epg", (src["id"], src["epg"]), EPG_CACHE_SEC,
-                          lambda: _iptv_epg_data(request.app, urls), force=bool(request.query.get("refresh")))
+        data = await _iptv_epg_cached(request.app, src, force=bool(request.query.get("refresh")))
     except RuntimeError as e:
         return _json_error(502, str(e))
     return web.json_response(data)
 
 
-async def _iptv_epg_data(app, urls):
+async def _iptv_epg_cached(app, src, force=False):
+    """소스의 편성표: EPG 주소들 + (켰으면) 내장 EPG (epgmaker.py가 만든 xmltv.xml - 새로 만들면 키가 바뀌어 새로 읽음)"""
+    urls = config_store.url_list(src.get("epg"))
+    builtin = bool(src.get("epg_builtin"))
+    key = (src["id"], src.get("epg", "")) if not builtin else (src["id"], src.get("epg", ""), "builtin", epgmaker.xml_mtime())
+    return await _swr(app, app[EPG_CACHE], "epg", key, EPG_CACHE_SEC, lambda: _iptv_epg_data(app, urls, builtin), force=force)
+
+
+async def _iptv_epg_data(app, urls, builtin=False):
     now = int(time.time())
     parsed, errors = [], []
     for url, got in await _fetch_all(app, urls, 60):
@@ -587,9 +597,100 @@ async def _iptv_epg_data(app, urls):
                 None, iptv.parse_xmltv, got, now - EPG_PAST_SEC, now + EPG_FUTURE_SEC))
         except Exception as e:
             errors.append(f"{_short_url(url)}: {type(e).__name__}: {e}")
+    if builtin:
+        try:
+            got = await asyncio.to_thread(_read_bytes, epgmaker.xml_path())
+            parsed.append(await asyncio.get_running_loop().run_in_executor(
+                None, iptv.parse_xmltv, got, now - EPG_PAST_SEC, now + EPG_FUTURE_SEC))
+        except FileNotFoundError:
+            errors.append("내장 EPG: 아직 만든 편성표가 없습니다 (설정 > 소스 > IPTV > 내장 EPG)")
+        except Exception as e:
+            errors.append(f"내장 EPG: {type(e).__name__}: {e}")
     if not parsed:
         raise RuntimeError(f"EPG 받기 실패: {' / '.join(errors)}")
     return {"success": True, **iptv.merge_epg(parsed), "errors": errors}
+
+
+def _read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+# ---------------------------------------------------------------------------
+# 내장 EPG (epgmaker.py) - epg2xml로 IPTV 채널의 편성표를 이 서버가 직접 만든다
+# ---------------------------------------------------------------------------
+EPG_MAKER = web.AppKey("epg_maker", epgmaker.EpgMaker)
+EPG_MAKER_TASK = web.AppKey("epg_maker_task", asyncio.Task)
+
+
+async def _epg_wanted(app):
+    """\"내장 EPG 사용\"을 켠 IPTV 소스들의 채널 [{name, tvg_id}]"""
+    out = []
+    for src in config_store.load().get("sources", []):
+        if src.get("type") != "iptv" or not src.get("enabled", True) or not src.get("epg_builtin"):
+            continue
+        try:
+            data = await _iptv_channels_cached(app, src)
+        except RuntimeError as e:
+            log.info("[내장 EPG] %s 채널 목록 실패: %s", src.get("name"), e)
+            continue
+        out += [{"name": c.get("name", ""), "tvg_id": c.get("tvg_id", "")} for c in data.get("channels") or []]
+    return out
+
+
+async def _epg_maker_start(app):
+    return app[EPG_MAKER].start(epgmaker.load_settings(), await _epg_wanted(app))
+
+
+async def _epg_maker_loop(app):
+    """10분마다: 켜 있고 만들 때가 됐으면 만든다 (매일 정한 시각, 만든 것이 없으면 바로)"""
+    await asyncio.sleep(30)
+    while True:
+        try:
+            if app[EPG_MAKER].due(epgmaker.load_settings()):
+                await asyncio.shield(await _epg_maker_start(app))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            log.warning("[내장 EPG] %s", e)
+        await asyncio.sleep(600)
+
+
+def _epg_maker_state(app):
+    return {"success": True, "settings": epgmaker.load_settings(), "status": epgmaker.load_status(),
+            "running": app[EPG_MAKER].running(), "log": app[EPG_MAKER].log_tail[-15:] if app[EPG_MAKER].running() else [],
+            "providers": list(epgmaker.PROVIDERS), "has_xml": bool(epgmaker.xml_mtime())}
+
+
+@admin_only
+async def admin_epg_maker(request):
+    return web.json_response(_epg_maker_state(request.app))
+
+
+@admin_only
+async def admin_epg_maker_save(request):
+    try:
+        body = await request.json()
+        cfg = config_store.load()
+        cfg["epg_maker"] = epgmaker.clean_settings(body)
+    except ValueError as e:
+        return _json_error(400, str(e))
+    config_store.save(cfg)
+    return web.json_response(_epg_maker_state(request.app))
+
+
+@admin_only
+async def admin_epg_maker_run(request):
+    """[지금 만들기] - 뒤에서 만들고 바로 돌아온다 (화면이 상태를 다시 물어 봄)"""
+    await _epg_maker_start(request.app)
+    return web.json_response(_epg_maker_state(request.app))
+
+
+async def epg_xmltv(request):
+    """GET /api/epg/xmltv.xml - 내장 EPG가 만든 XMLTV 그대로 (다른 프로그램에서 쓸 때, 로그인 필요)"""
+    if not epgmaker.xml_mtime():
+        raise web.HTTPNotFound(text="아직 만든 편성표가 없습니다.")
+    return web.FileResponse(epgmaker.xml_path(), headers={"Content-Type": "application/xml; charset=utf-8"})
 
 
 # ---------------------------------------------------------------------------
@@ -4834,10 +4935,8 @@ async def _warm_up(app):
         try:
             if src["type"] == "iptv" and (src.get("m3u") or src.get("m3u_text")):
                 await _iptv_channels_cached(app, src)
-                urls = config_store.url_list(src.get("epg"))
-                if urls:
-                    await _swr(app, app[EPG_CACHE], "epg", (src["id"], src["epg"]), EPG_CACHE_SEC,
-                               lambda urls=urls: _iptv_epg_data(app, urls))
+                if _has_epg(src) and (src.get("epg") or epgmaker.xml_mtime()):
+                    await _iptv_epg_cached(app, src)
             elif src["type"] == "telegram" and src.get("channels"):
                 await asyncio.to_thread(telegram_src.warm_part_groups, src["id"], [c["id"] for c in src["channels"]])
         except asyncio.CancelledError:
@@ -4863,6 +4962,7 @@ async def _on_startup(app):
     if any(s.get("type") == "telegram" for s in config_store.load().get("sources", [])):
         asyncio.get_running_loop().run_in_executor(None, telegram_src.warm_copy_index)
     cloudplay.CLOUD.http = app[HTTP]   # 드라이브 안 복사를 드라이브 API로 바로
+    app[EPG_MAKER_TASK] = asyncio.ensure_future(_epg_maker_loop(app))   # 내장 EPG: 매일 정한 시각에 (epgmaker.py)
     app[CLOUD_TASK] = asyncio.ensure_future(cloudplay.CLOUD.loop())   # 30분마다 지난 클라우드 재생 복사본 정리
     app[MEMTRIM_TASK] = asyncio.ensure_future(memtrim.loop())   # 10분마다 쓰고 난 메모리를 OS에 (스왑 줄이기)
     app[UPDATE_TASK] = asyncio.ensure_future(app[UPDATES].loop(app[HTTP]))
@@ -4904,7 +5004,7 @@ async def iptv_chat_url_send(request):
 
 async def _on_cleanup(app):
     await app[CHAT_FINDER].close()
-    for task in (app.get(HLS_SWEEPER), app.get(UPDATE_TASK), app.get(DISCORD_TASK), app.get(POSTERS_TASK), app.get(WARM_TASK), app.get(MEMTRIM_TASK), app.get(CLOUD_TASK)):
+    for task in (app.get(HLS_SWEEPER), app.get(UPDATE_TASK), app.get(DISCORD_TASK), app.get(POSTERS_TASK), app.get(WARM_TASK), app.get(MEMTRIM_TASK), app.get(CLOUD_TASK), app.get(EPG_MAKER_TASK)):
         if task:
             task.cancel()
     for job in list(app[HLS_JOBS].values()):
@@ -4945,6 +5045,7 @@ def create_app(require_auth=True):
     app[SWR_TASKS] = {}
     app[EPG_CACHE] = {}
     app[UDP] = udpcast.Hub()
+    app[EPG_MAKER] = epgmaker.EpgMaker()
     app[TELEGRAM] = {}
     app[PLEX_SECTIONS] = {}
     app[TG_INTERNAL] = {}
@@ -5038,6 +5139,10 @@ def create_app(require_auth=True):
     app.router.add_post("/api/iptv/{sid}/chat-url", iptv_chat_url_send)
     app.router.add_get("/api/stream", stream_proxy)
     app.router.add_get(r"/api/iptv/{sid}/mcast/{key:[0-9a-f]{10}}", iptv_mcast)
+    app.router.add_get("/api/admin/epg-maker", admin_epg_maker)
+    app.router.add_put("/api/admin/epg-maker", admin_epg_maker_save)
+    app.router.add_post("/api/admin/epg-maker/run", admin_epg_maker_run)
+    app.router.add_get("/api/epg/xmltv.xml", epg_xmltv)
     app.router.add_get("/api/radio/{sid}/now", radio_now)
     app.router.add_get("/api/podcast/{sid}/shows", podcast_shows)
     app.router.add_get("/api/cctv/{sid}/cams", cctv_cams)
