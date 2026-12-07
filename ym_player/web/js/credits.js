@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 249,
+        "version": "1.3.90",
+        "date": "2026-12-07",
+        "title": "IPTV [공통] - 출처 우선순위 (같은 채널이 여러 곳에 있을 때 내장 라이브·멀티캐스트·alive·그 밖의 M3U 중 어느 주소를 먼저 쓸지, 위·아래로 정해 저장)"
+    },
+    {
         "pr": 248,
         "version": "1.3.89",
         "date": "2026-12-07",

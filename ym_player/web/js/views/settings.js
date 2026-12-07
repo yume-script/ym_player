@@ -91,7 +91,7 @@ export async function renderSettings(main, _params, query, ctx) {
     const srcTabs = h('div', { class: 'tabs src-tabs', role: 'tablist' });
     const addBar = h('div', { class: 'toolbar pane-toolbar' });
     const srcNote = h('p', { class: 'muted settings-note' });
-    const epgBox = h('div', { class: 'hidden' });   // IPTV 탭의 "공통": 내장 EPG (epgmaker.py)
+    const epgBox = h('div', { class: 'hidden' });   // IPTV 탭의 "공통": 출처 순서 + 내장 EPG (epgmaker.py)
     // 한 종류에 소스가 여럿(또는 공통 설정이 있으면): 소스마다 탭 - 한 화면에 카드를 다 늘어놓으면 알아보기 어려워서
     const itemTabs = h('div', { class: 'tabs item-tabs', role: 'tablist' });
     const COMMON = { iptv: '공통' };
@@ -107,7 +107,7 @@ export async function renderSettings(main, _params, query, ctx) {
         clear(addBar).append(...buttons(), itemTabs, saveBtn);
         srcNote.textContent = note;
         srcNote.classList.toggle('hidden', !note);
-        if (t === 'iptv' && !epgBox.firstChild) renderEpgMaker(epgBox);
+        if (t === 'iptv' && !epgBox.firstChild) renderIptvCommon(epgBox);
         draw();
     };
     const panes = {
@@ -1508,6 +1508,51 @@ async function renderCache(pane) {
 }
 
 /** 설정 > 소스 > IPTV 위: 내장 EPG - epg2xml로 IPTV 채널의 편성표를 이 서버가 만든다 (epgmaker.py, 예전 myepg 플러그인) */
+/** IPTV [공통] 탭: 출처 순서 + 내장 EPG */
+function renderIptvCommon(box) {
+    const prio = h('div');
+    const epg = h('div');
+    clear(box).append(prio, epg);
+    renderIptvPriority(prio);
+    renderEpgMaker(epg);
+}
+
+/** 같은 채널에 주소가 여럿일 때(여러 M3U·내장 라이브) 먼저 쓸 출처 순서 - 모든 IPTV 소스에 */
+async function renderIptvPriority(box) {
+    const card = h('div', { class: 'src-card cache-card iptv-priority' }, h('p', { class: 'muted', text: '불러오는 중...' }));
+    clear(box).appendChild(card);
+    let d;
+    try { d = await api('/api/admin/iptv-priority'); } catch (e) { clear(card).appendChild(h('p', { class: 'muted error', text: e.message })); return; }
+    let order = [...d.priority];
+    const saved = () => order.join() === d.priority.join();
+    const list = h('ol', { class: 'prio-list' });
+    const saveBtn = h('button', { class: 'btn btn-accent', on: { click: async () => {
+        try {
+            d = await api('/api/admin/iptv-priority', { method: 'PUT', json: { priority: order } });
+            order = [...d.priority];
+            toast('출처 순서를 저장했습니다. 채널 목록을 다시 열면 바뀐 순서로 재생합니다.', 'success');
+            draw();
+        } catch (e) { toast(e.message, 'error'); }
+    } } }, icon('check'), ' 저장');
+    const move = (i, dir) => { const j = i + dir; if (j < 0 || j >= order.length) return; [order[i], order[j]] = [order[j], order[i]]; draw(); };
+    function draw() {
+        clear(list).append(...order.map((k, i) => h('li', { class: 'prio-item' },
+            h('span', { class: 'prio-no', text: String(i + 1) }),
+            h('span', { class: 'prio-name', text: d.origins[k] || k }),
+            h('button', { class: 'icon-btn', title: '위로', disabled: i === 0, on: { click: () => move(i, -1) } }, icon('arrow-up')),
+            h('button', { class: 'icon-btn', title: '아래로', disabled: i === order.length - 1, on: { click: () => move(i, 1) } }, icon('arrow-down')))));
+        saveBtn.classList.toggle('pulse', !saved());
+    }
+    draw();
+    clear(card).append(
+        h('h3', {}, icon('arrow-down-short-wide'), ' 출처 우선순위'),
+        h('p', { class: 'muted', text: '같은 이름의 채널이 여러 곳(M3U 여러 개, 내장 라이브)에 있으면 한 채널로 합치고, 위에 있는 출처의 주소를 먼저 재생합니다. '
+            + '안 나오면 다음 출처로 넘어갑니다. 같은 출처끼리는 소스 설정에 넣은 순서대로입니다. 모든 IPTV 소스에 적용되고, 채널 자리·즐겨찾기는 바뀌지 않습니다. '
+            + '편성표 채널 칸에 지금 쓰는 출처가 보입니다.' }),
+        list,
+        h('div', { class: 'row-gap' }, saveBtn));
+}
+
 async function renderEpgMaker(box) {
     const card = h('div', { class: 'src-card cache-card epg-maker' }, h('p', { class: 'muted', text: '불러오는 중...' }));
     clear(box).appendChild(card);

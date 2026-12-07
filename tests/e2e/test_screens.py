@@ -1457,3 +1457,23 @@ def test_guide_shows_stream_origin(page, server, upstream):
     assert "예비 1: 붙여 넣은 M3U" in row.locator(".guide-via").get_attribute("title")
     pasted = page.locator(".guide-row:has(.guide-ch-name b:text-is('붙인 채널')) .via-tag")
     assert pasted.inner_text() == "붙여 넣은 M3U"
+
+
+def test_iptv_priority_card(page, server):
+    """IPTV [공통] 탭의 출처 우선순위: 위·아래로 옮기고 저장"""
+    set_sources(page, server, [{"id": "pr1", "type": "iptv", "name": "E2E 순서", "enabled": True, "live": ["kbs"]}])
+    page.goto(server + "/#/settings")
+    page.wait_for_selector(".src-tabs")
+    page.locator(".src-tabs .tab:has-text('IPTV')").click()
+    page.locator(".item-tabs .tab:has-text('공통')").click()
+    card = page.locator(".iptv-priority")
+    card.locator(".prio-item").first.wait_for(timeout=10000)
+    names = [t.strip() for t in card.locator(".prio-name").all_inner_texts()]
+    assert names[0].startswith("내장 라이브") and len(names) == 4
+    card.locator(".prio-item").nth(0).locator("button[title='아래로']").click()
+    assert card.locator(".prio-name").nth(1).inner_text().startswith("내장 라이브")
+    card.locator("button:has-text('저장')").click()
+    page.wait_for_selector(".toast:has-text('출처 순서를 저장했습니다')", timeout=5000)
+    got = page.request.get(server + "/api/admin/iptv-priority").json()["priority"]
+    assert got[1] == "builtin" and got[0] == "mcast", got
+    page.request.put(server + "/api/admin/iptv-priority", data='{"priority": []}', headers={"Content-Type": "application/json"})
