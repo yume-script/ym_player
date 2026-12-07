@@ -90,15 +90,20 @@ export async function renderSettings(main, _params, query, ctx) {
     const srcTabs = h('div', { class: 'tabs src-tabs', role: 'tablist' });
     const addBar = h('div', { class: 'toolbar pane-toolbar' });
     const srcNote = h('p', { class: 'muted settings-note' });
-    const epgBox = h('div', { class: 'hidden' });   // IPTV 탭: 내장 EPG (epgmaker.py)
+    const epgBox = h('div', { class: 'hidden' });   // IPTV 탭의 "공통": 내장 EPG (epgmaker.py)
+    // 한 종류에 소스가 여럿(또는 공통 설정이 있으면): 소스마다 탭 - 한 화면에 카드를 다 늘어놓으면 알아보기 어려워서
+    const itemTabs = h('div', { class: 'tabs item-tabs', role: 'tablist' });
+    const COMMON = { iptv: '공통' };   // 종류별 공통 설정 탭 (IPTV: 내장 EPG)
+    const itemSel = storeGet('yp_settings_item', {}) || {};
+    const newKeys = new WeakMap();   // 아직 저장 안 한 소스(id 없음)의 탭 키
+    const keyOf = (src) => src.id || newKeys.get(src) || (newKeys.set(src, `new-${Math.random().toString(36).slice(2)}`), newKeys.get(src));
     const showSrcType = (t) => {
         srcType = t;
         storeSet('yp_settings_srctype', t);
         const [, , , buttons, note] = SRC_TYPES.find(([x]) => x === t);
-        clear(addBar).append(...buttons(), saveBtn);
+        clear(addBar).append(...buttons(), itemTabs, saveBtn);
         srcNote.textContent = note;
         srcNote.classList.toggle('hidden', !note);
-        epgBox.classList.toggle('hidden', t !== 'iptv');
         if (t === 'iptv' && !epgBox.firstChild) renderEpgMaker(epgBox);
         draw();
     };
@@ -301,6 +306,7 @@ export async function renderSettings(main, _params, query, ctx) {
 
     function add(src) {
         drafts.push(src);
+        itemSel[src.type] = keyOf(src);   // 새로 넣은 소스의 탭으로
         touch();
         if (src.type !== srcType) showSrcType(src.type); else draw();
         list.lastElementChild && list.lastElementChild.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -697,6 +703,27 @@ export async function renderSettings(main, _params, query, ctx) {
         return wrap;
     }
 
+    /** 지금 종류의 소스 탭을 그리고 고른 탭 키를 돌려준다 (탭이 없으면 '' - 카드를 다 보임) */
+    function drawItemTabs() {
+        const mine = drafts.filter((d) => d.type === srcType);
+        const common = COMMON[srcType];
+        if (!common && mine.length < 2) { clear(itemTabs).classList.add('hidden'); return ''; }
+        const keys = [...(common ? ['common'] : []), ...mine.map(keyOf)];
+        let sel = itemSel[srcType];
+        if (!keys.includes(sel)) sel = keys[0];
+        itemSel[srcType] = sel;
+        storeSet('yp_settings_item', Object.fromEntries(Object.entries(itemSel).filter(([, v]) => !String(v).startsWith('new-'))));
+        const pick = (k) => { itemSel[srcType] = k; draw(); };
+        itemTabs.classList.remove('hidden');
+        clear(itemTabs).append(
+            ...(common ? [h('button', { class: `tab${sel === 'common' ? ' active' : ''}`, role: 'tab', on: { click: () => pick('common') } }, icon('sliders'), ` ${common}`)] : []),
+            ...mine.map((src) => h('button', {
+                class: `tab${keyOf(src) === sel ? ' active' : ''}${src.enabled ? '' : ' off'}`, role: 'tab', title: src.enabled ? '' : '꺼 둠',
+                on: { click: () => pick(keyOf(src)) },
+            }, src.icon ? icon(src.icon) : null, `${src.icon ? ' ' : ''}${src.name || '(이름 없음)'}`)));
+        return sel;
+    }
+
     function draw() {
         clear(list);
         // 하위 탭 (소스 수와 함께)
@@ -706,12 +733,15 @@ export async function renderSettings(main, _params, query, ctx) {
                 class: `tab${t === srcType ? ' active' : ''}`, role: 'tab', on: { click: () => showSrcType(t) },
             }, icon(ic), ` ${label}`, n ? h('span', { class: 'tab-count', text: String(n) }) : null);
         }));
-        if (!drafts.some((d) => d.type === srcType)) {
+        const sel = drawItemTabs();
+        epgBox.classList.toggle('hidden', !(srcType === 'iptv' && sel === 'common'));
+        if (!drafts.some((d) => d.type === srcType) && sel !== 'common') {
             const label = SRC_TYPES.find(([t]) => t === srcType)[2];
             list.appendChild(h('div', { class: 'empty small' }, h('p', { text: `${label} 소스가 없습니다. 위 버튼으로 추가하세요.` })));
         }
         drafts.forEach((src, i) => {
             if (src.type !== srcType) return;
+            if (sel && keyOf(src) !== sel) return;   // (탭이 있으면 고른 소스만)
             const isPlex = src.type === 'plex';
             const isTg = src.type === 'telegram';
             const isRadio = src.type === 'radio';
@@ -787,9 +817,9 @@ export async function renderSettings(main, _params, query, ctx) {
                     h('span', { class: `src-type ${src.type}` },
                         icon(src.type === 'recipe' ? 'utensils' : src.type === 'brunch' ? 'mug-hot' : isKr ? 'tower-cell' : isBo ? 'book' : isCctv ? 'video' : isPod ? 'podcast' : isRadio ? 'radio' : isTg ? 'paper-plane' : isPlex ? 'server' : 'tower-broadcast'),
                         src.type === 'recipe' ? ' 레시피' : src.type === 'brunch' ? ' 브런치' : isKr ? ' 공중파 라디오' : isBo ? ' BookOasis' : isCctv ? ' CCTV' : isPod ? ' 팟캐스트' : isRadio ? ' 라디오' : isTg ? ' 텔레그램' : isPlex ? ' Plex' : ' IPTV'),
-                    bindInput(src, 'name', h('input', { class: 'input src-name', value: src.name || '', placeholder: '이름' })),
+                    bindInput(src, 'name', h('input', { class: 'input src-name', value: src.name || '', placeholder: '이름', on: { input: () => setTimeout(drawItemTabs), change: () => setTimeout(drawItemTabs) } })),
                     sourceLook(src),
-                    h('label', { class: 'check' }, bindInput(src, 'enabled', h('input', { type: 'checkbox', checked: !!src.enabled }), 'checked'), ' 사용'),
+                    h('label', { class: 'check' }, bindInput(src, 'enabled', h('input', { type: 'checkbox', checked: !!src.enabled, on: { change: () => setTimeout(drawItemTabs) } }), 'checked'), ' 사용'),
                     h('button', { class: 'icon-btn', title: '위로', on: { click: () => move(-1) } }, icon('arrow-up')),
                     h('button', { class: 'icon-btn', title: '아래로', on: { click: () => move(1) } }, icon('arrow-down')),
                     h('button', {
