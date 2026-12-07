@@ -26,6 +26,12 @@ PROVIDERS = {"kbs": "KBS", "mbc": "MBC", "sbs": "SBS"}
 REFERER = {"kbs": "https://onair.kbs.co.kr/", "mbc": "https://onair.imbc.com/", "sbs": "https://www.sbs.co.kr/"}
 LIST_TTL = 30 * 60     # 채널 목록 (편성 제목이 바뀌어도 목록은 거의 그대로)
 URL_TTL = 2 * 60       # 방송 주소 (MBC·SBS 토큰은 몇 분이면 바뀐다)
+# 방송사별로 더 짧게 기억할 주소 - SBS 토큰은 1분쯤이면 풀려서 그 전에 새로 받는다 (재생목록을 받을 때마다 서버가 확인)
+URL_TTL_BY = {"sbs": 40}
+
+
+def url_ttl(prov):
+    return URL_TTL_BY.get(prov, URL_TTL)
 
 KBS_PAGE = "https://onair.kbs.co.kr"
 KBS_API = "https://cfpwwwapi.kbs.co.kr/api/v1/landing/live/channel_code/"
@@ -189,7 +195,7 @@ class Directory:
         """그 채널의 지금 방송 주소 (몇 분 기억)"""
         key = (prov, cid)
         hit = self.urls.get(key)
-        if hit and not force and time.time() - hit[1] < URL_TTL:
+        if hit and not force and time.time() - hit[1] < url_ttl(prov):
             return hit[0]
         if prov == "kbs":
             url = kbs_url(await self._get(http, KBS_API + cid, prov))

@@ -137,6 +137,7 @@ def test_directory_caches():
         await d.resolve(http, "kbs", "11")
         assert sum(1 for u, _ in http.calls if u.startswith(livetv.KBS_API)) == 1
         assert http.calls[-1][1]["Referer"] == "https://onair.kbs.co.kr/"
+        assert livetv.url_ttl("sbs") < 60 <= livetv.url_ttl("kbs")   # (SBS 토큰은 1분쯤이면 풀려서 그 전에)
         with pytest.raises(RuntimeError, match="MBC HTTP 404"):
             await d.channels(http, "mbc")
         with pytest.raises(livetv.GeoBlocked):
@@ -168,6 +169,29 @@ def test_server_live_channels(monkeypatch, tmp_path):
         return json.loads(body) if as_json else body
     monkeypatch.setattr(livetv.Directory, "_get", fake_get)
 
+    # 방송사 CDN 흉내: 토큰(tok=)마다 재생목록, 풀린 토큰은 403. 방송 주소는 새로 받을 때마다 토큰이 바뀐다
+    pl = {"n": 0, "expired": set()}
+    real_resolve = livetv.Directory.resolve
+
+    async def fake_resolve(self, _http, prov, cid, force=False):
+        url = await real_resolve(self, _http, prov, cid, force=force)
+        if force or "tok=" not in url:
+            pl["n"] += 1
+            url = f"https://1tv.gscdn.kbs.co.kr/master.m3u8?tok=T{pl['n']}"
+            self.urls[(prov, cid)] = (url, __import__("time").time())
+        return url
+
+    async def fake_playlist(_http, url, prov):
+        assert prov == "kbs"
+        tok = url.split("tok=")[1]
+        if tok in pl["expired"]:
+            return 403, "", url
+        if "/master.m3u8" in url:
+            return 200, f"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nsd/index.m3u8?tok={tok}\n#EXT-X-STREAM-INF:BANDWIDTH=2\nhd/index.m3u8?tok={tok}\n", url
+        return 200, f"#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nseg1.ts?tok={tok}\n#EXTINF:6,\nseg2.ts?tok={tok}\n", url
+    monkeypatch.setattr(livetv.Directory, "resolve", fake_resolve)
+    monkeypatch.setattr(server, "_live_playlist", fake_playlist)
+
     async def run():
         client = TestClient(TestServer(server.create_app(require_auth=False)))
         await client.start_server()
@@ -183,11 +207,23 @@ def test_server_live_channels(monkeypatch, tmp_path):
             assert kbs1["alts"] == [{"url": "http://alive.example/kbs1.m3u8", "via": "붙여 넣은 M3U"}]
             assert kbs1["via"] == "내장 KBS" and data["channels"][1]["via"] == "붙여 넣은 M3U"   # 편성표 채널 칸에 보일 "어디서 온 주소"
             assert data["channels"][1]["url"] == "http://alive.example/ocn.m3u8"
+            # 재생목록은 서버가 직접 준다 (302로 토큰 붙은 주소를 넘기지 않음): 마스터 안의 재생목록은 고정 주소로
             r = await client.get(kbs1["url"], allow_redirects=False)
-            assert r.status == 302
-            loc = r.headers["Location"]
-            assert loc.startswith("/api/stream?url=") and "1tv.gscdn.kbs.co.kr" in unquote(loc)
-            assert "ref=https://onair.kbs.co.kr/" in unquote(loc)
+            assert r.status == 200 and "mpegurl" in r.headers["Content-Type"] and r.headers["Cache-Control"] == "no-store"
+            text = await r.text()
+            assert "/api/iptv/lv/live/kbs/11/v/0.m3u8" in text and "/api/iptv/lv/live/kbs/11/v/1.m3u8" in text and "gscdn" not in text
+            # 하위 재생목록: 조각은 /api/stream 중계 (방송사 Referer)
+            r = await client.get("/api/iptv/lv/live/kbs/11/v/1.m3u8")
+            text = await r.text()
+            seg = [x for x in text.splitlines() if x and not x.startswith("#")]
+            assert r.status == 200 and len(seg) == 2 and all(x.startswith("/api/stream?url=") for x in seg)
+            assert "1tv.gscdn.kbs.co.kr/hd/seg1.ts?tok=T1" in unquote(seg[0]) and "ref=https://onair.kbs.co.kr/" in unquote(seg[0])
+            # 토큰이 풀리면(403) 방송 주소를 새로 받아 한 번 더 - 재생기는 같은 주소 그대로
+            pl["expired"].add("T1")
+            r = await client.get("/api/iptv/lv/live/kbs/11/v/1.m3u8")
+            assert r.status == 200 and "tok=T2" in unquote(await r.text())
+            assert (await client.get("/api/iptv/lv/live/kbs/11/v/7.m3u8")).status == 404     # 없는 하위 재생목록
+            monkeypatch.setattr(livetv.Directory, "resolve", real_resolve)
             r = await client.get("/api/iptv/lv/live/sbs/S01", allow_redirects=False)
             assert r.status == 502 and "SBS" in (await r.json())["error"]
             r = await client.get("/api/iptv/lv/live/kbs/99", allow_redirects=False)   # 목록에 없는 채널

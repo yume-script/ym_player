@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 254,
+        "version": "1.3.95",
+        "date": "2026-12-07",
+        "title": "내장 라이브: 방송 토큰이 풀리기 전에 서버가 새로 받아 끊김 없이 (SBS는 1분쯤마다 토큰이 풀려 4~5초씩 끊기던 문제). 재생목록을 서버가 직접 주어(302로 넘기지 않음) 역방향 프록시가 막던 첫 연결(HTTP 403)도 해결"
+    },
+    {
         "pr": 253,
         "version": "1.3.94",
         "date": "2026-12-07",

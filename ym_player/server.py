@@ -1276,23 +1276,72 @@ async def kradio_live(request):
 LIVETV = web.AppKey("livetv", livetv.Directory)
 
 
+_LIVE_EXPIRED = (401, 403, 404, 410)   # 방송 주소(토큰)가 풀렸을 때 방송사 CDN이 주는 답
+
+
+async def _live_playlist(http, url, prov):
+    """방송사 재생목록을 받는다 -> (상태, 본문, 실제 주소)"""
+    headers = {"User-Agent": livetv.UA, "Referer": livetv.REFERER[prov]}
+    async with http.get(url, headers=headers, allow_redirects=True,
+                        timeout=ClientTimeout(total=20, sock_connect=10)) as r:
+        if r.status >= 400:
+            return r.status, "", str(r.url)
+        return r.status, iptv.decode_text(await r.content.read(8 * 1024 * 1024)), str(r.url)
+
+
 async def iptv_live(request):
-    """GET /api/iptv/{sid}/live/{방송사}/{채널}[?retry=1] -> 내장 라이브(livetv.py) 채널의 지금 방송 주소를
-    서버 중계(/api/stream, 방송사 Referer 포함)로 넘긴다. retry=1이면 기억해 둔 주소를 버리고 다시 받는다"""
+    """GET /api/iptv/{sid}/live/{방송사}/{채널}[?retry=1] -> 내장 라이브(livetv.py) 채널의 재생목록을 이 서버가 직접 준다.
+
+    방송 주소에는 금방 풀리는 토큰이 붙는다 (SBS는 1분쯤). 예전처럼 토큰 붙은 주소로 넘기면(302 -> /api/stream)
+    토큰이 풀릴 때마다 재생기가 처음부터 다시 붙느라 몇 초씩 끊겼다. 그래서 재생기는 늘 이 주소(와 아래 /v/{n}.m3u8)를
+    다시 받고, 서버가 받을 때마다 토큰이 풀리기 전에 새 방송 주소로 바꿔(livetv.url_ttl) 그 재생목록을 준다.
+    풀린 토큰(401·403·404·410)을 만나면 바로 새로 받아 한 번 더. 조각(.ts)은 지금처럼 /api/stream 중계 (방송사 Referer).
+    직접 주기 때문에 역방향 프록시가 302 주소(url=https://…)를 막는 경우에도 된다. retry=1이면 기억해 둔 주소를 버리고 다시"""
     src = _source_or_404(request.match_info["sid"], "iptv", request)
     prov, cid = request.match_info["prov"], request.match_info["ch"]
     if prov not in (src.get("live") or []):
         return _json_error(404, "이 소스에서 켜지 않은 방송사입니다.")
+    variant = request.match_info.get("v")
     directory, http = request.app[LIVETV], request.app[HTTP]
+    base = f"/api/iptv/{quote(src['id'], safe='')}/live/{prov}/{cid}"
+    ua, ref = livetv.UA, livetv.REFERER[prov]
     try:
         chans = await directory.channels(http, prov)
         if not any(c["id"] == cid for c in chans):
             return _json_error(404, "이 채널을 찾을 수 없습니다 (목록에서 빠졌을 수 있습니다).")
-        url = await directory.resolve(http, prov, cid, force=request.query.get("retry") == "1")
+        status, body = 502, ""
+        for attempt in range(2):
+            force = attempt == 1 or (request.query.get("retry") == "1" and variant is None)
+            url = await directory.resolve(http, prov, cid, force=force)
+            status, text, final = await _live_playlist(http, url, prov)
+            if status < 400 and variant is not None:
+                # 하위 재생목록: 지금 방송 주소의 마스터에서 n번째 주소를 다시 찾아 받는다 (토큰이 새것으로)
+                subs = []
+                iptv.rewrite_m3u8(text, final, lambda u: subs.append(u) or u)
+                n = int(variant)
+                if "#EXT-X-STREAM-INF" not in text or n >= len(subs):
+                    return _json_error(404, "방송 재생목록이 바뀌었습니다 - 다시 틀어 주세요.")
+                status, text, final = await _live_playlist(http, subs[n], prov)
+            if status < 400:
+                break
+            if status not in _LIVE_EXPIRED:
+                break
+        if status >= 400:
+            return _json_error(502, f"{livetv.PROVIDERS[prov]} 방송 재생목록 HTTP {status}")
+    except livetv.GeoBlocked as e:
+        return _json_error(502, str(e))
     except Exception as e:  # noqa: BLE001
         return _json_error(502, str(e) or type(e).__name__)
-    target = iptv.stream_proxy_url(url, livetv.UA, livetv.REFERER[prov])
-    raise web.HTTPFound(target, headers={"Cache-Control": "no-store"})
+    if variant is None and "#EXT-X-STREAM-INF" in text:
+        n = [0]
+
+        def sub(_u):   # 마스터 안의 재생목록은 이 서버의 고정 주소로 (토큰이 풀려도 재생기는 같은 주소를 다시 받으면 된다)
+            n[0] += 1
+            return f"{base}/v/{n[0] - 1}.m3u8"
+        body = iptv.rewrite_m3u8(text, final, sub)
+    else:
+        body = iptv.rewrite_m3u8(text, final, lambda u: iptv.stream_proxy_url(u, ua, ref))
+    return web.Response(text=body, content_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------------------
@@ -5252,6 +5301,7 @@ def create_app(require_auth=True):
     app.router.add_get("/api/stream", stream_proxy)
     app.router.add_get(r"/api/iptv/{sid}/mcast/{key:[0-9a-f]{10}}", iptv_mcast)
     app.router.add_get(r"/api/iptv/{sid}/live/{prov:kbs|mbc|sbs}/{ch:[\w.\-]{1,40}}", iptv_live)
+    app.router.add_get(r"/api/iptv/{sid}/live/{prov:kbs|mbc|sbs}/{ch:[\w.\-]{1,40}}/v/{v:\d{1,3}}.m3u8", iptv_live)
     app.router.add_get("/api/admin/iptv-priority", admin_iptv_priority)
     app.router.add_put("/api/admin/iptv-priority", admin_iptv_priority_save)
     app.router.add_get("/api/admin/epg-maker", admin_epg_maker)
