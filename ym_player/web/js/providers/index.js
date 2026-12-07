@@ -12,10 +12,9 @@ import { RecipeProvider } from './recipe.js';
 import { BookOasisProvider } from './bookoasis.js';
 import { KRadioProvider } from './kradio.js';
 import { ShyniProvider } from './shyni.js';
-import { UdpProvider } from './udp.js';
 
 const TYPES = { plex: PlexProvider, iptv: IptvProvider, telegram: TelegramProvider, radio: RadioProvider, podcast: PodcastProvider, cctv: CctvProvider,
-    brunch: BrunchProvider, recipe: RecipeProvider, bookoasis: BookOasisProvider, kradio: KRadioProvider, shyni: ShyniProvider, udp: UdpProvider };
+    brunch: BrunchProvider, recipe: RecipeProvider, bookoasis: BookOasisProvider, kradio: KRadioProvider, shyni: ShyniProvider };
 
 /**
  * 여러 소스를 합친 랜덤 고르기 (홈의 [랜덤 재생]). 소스를 무작위 순서로 돌며 처음 나오는 영상.

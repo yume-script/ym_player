@@ -1,8 +1,8 @@
-"""멀티캐스트 IPTV 소스 - 집 안 IPTV(셋톱박스용) 멀티캐스트 방송을 받아 HTTP(MPEG-TS)로 보내기.
+"""멀티캐스트 IPTV - 집 안 IPTV(셋톱박스용) 멀티캐스트 방송을 받아 HTTP(MPEG-TS)로 보내기.
 
-예전에 따로 돌리던 uproxy(UDP-to-HTTP 프록시, FastAPI)를 YMPlayer 소스로 옮긴 것이다.
-- 채널 목록: 관리자가 설정에 붙여 넣은 M3U (udp://@239.x.x.x:포트 / rtp://@239.x.x.x:포트 줄)
-- 재생: GET /api/udp/{소스}/live/{채널} -> 서버가 그 멀티캐스트 그룹에 들어가(IGMP join) 받은 TS를 그대로 흘려 준다.
+예전에 따로 돌리던 uproxy(UDP-to-HTTP 프록시, FastAPI)를 YMPlayer로 옮긴 것이다. 따로 소스 종류가 있었는데
+지금은 IPTV 소스 하나로 합쳤다: M3U(주소 또는 붙여 넣은 내용)에 udp:// · rtp:// 채널이 있으면 그 채널만 이 서버가 받는다.
+- 재생: GET /api/iptv/{소스}/mcast/{채널} -> 서버가 그 멀티캐스트 그룹에 들어가(IGMP join) 받은 TS를 그대로 흘려 준다.
   화면은 IPTV와 같은 재생기(mpegts.js)로 연다. 같은 채널을 여럿이 보면 받기는 한 번만 하고 나눠 준다.
   마지막 사람이 나가면 잠깐(LINGER초) 기다렸다가 그룹에서 나온다 (채널을 다시 열 때 다시 들어가지 않게).
 - RTP는 RTP 머리(12바이트 + CSRC + 확장)를 떼고 TS만 보낸다. 첫 바이트가 TS 동기 바이트(0x47)면 UDP로 본다
@@ -11,7 +11,7 @@
     audio : 영상은 그대로, 소리만 AAC로 (CPU 거의 안 씀)
     video : H.264 720p로 다시 압축 + AAC (CPU/GPU 많이 씀. 하드웨어 가속 vaapi/qsv를 고를 수 있음)
   변환할 때는 ffmpeg가 직접 멀티캐스트를 받는다 (uproxy의 transcoder와 같은 방식).
-- 보안: 설정의 M3U에 있는 채널만 열 수 있고(주소를 요청에서 받지 않음), 멀티캐스트 주소(224.0.0.0/4)만 받는다.
+- 보안: 소스의 M3U에 있는 채널만 열 수 있고(주소를 요청에서 받지 않음), 멀티캐스트 주소(224.0.0.0/4)만 받는다.
 """
 import asyncio
 import hashlib
@@ -21,7 +21,7 @@ import re
 import socket
 import struct
 
-from . import iptv, transcode
+from . import transcode
 
 log = logging.getLogger(__name__)
 
@@ -63,51 +63,13 @@ def parse_target(url):
     return proto, ip, port
 
 
-def parse_m3u(text, source_id=""):
-    """#EXTINF 다음의 udp:// · rtp:// 줄을 채널로. IPTV 채널과 같은 모양(id·name·logo·group·tvg_id)에
-    proto·ip·port·key를 더한다. 같은 주소가 두 번 나오면 앞의 것만."""
-    channels, seen = [], set()
-    cur = None
-    for raw in str(text or "").splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        if line.startswith("#EXTINF"):
-            attrs = dict((k.lower(), v) for k, v in iptv._ATTR_RE.findall(line))
-            name = line.rsplit(",", 1)[1].strip() if "," in line else ""
-            cur = {
-                "tvg_id": attrs.get("tvg-id", "").strip(),
-                "name": name or attrs.get("tvg-name") or "",
-                "logo": iptv._clean_logo(attrs.get("tvg-logo", "")),
-                "group": attrs.get("group-title", "") or "멀티캐스트",
-                "chno": attrs.get("tvg-chno", ""),
-            }
-            continue
-        if line.startswith("#"):
-            continue
-        target = parse_target(line)
-        if target:
-            proto, ip, port = target
-            key = channel_key(proto, ip, port)
-            if key not in seen:
-                seen.add(key)
-                ch = dict(cur or {"tvg_id": "", "name": "", "logo": "", "group": "멀티캐스트", "chno": ""})
-                ch["name"] = ch["name"] or f"{ip}:{port}"
-                ch.update(proto=proto, ip=ip, port=port, key=key, url=f"{proto}://@{ip}:{port}")
-                ch["id"] = f"{source_id}:{ch['tvg_id'] or ch['name']}"
-                channels.append(ch)
-        cur = None
-    return channels
+def channel(proto, ip, port, name=""):
+    """중계(Relay·FfmpegRelay)가 쓰는 채널 모양"""
+    return {"proto": proto, "ip": ip, "port": int(port), "key": channel_key(proto, ip, port), "name": name or f"{ip}:{port}"}
 
 
-def clean_settings(raw, old=None):
-    """설정 > 소스 > 멀티캐스트 칸 검사. 틀리면 ValueError"""
-    from .config_store import url_list
-    m3u = str(raw.get("m3u") or "").replace("\r\n", "\n").strip()
-    if len(m3u.encode("utf-8")) > M3U_MAX:
-        raise ValueError(f"채널 목록(M3U)이 너무 깁니다 (최대 {M3U_MAX // 1024}KB).")
-    if not parse_m3u(m3u):
-        raise ValueError("채널 목록(M3U)에 udp://@239.x.x.x:포트 또는 rtp://@… 형식의 멀티캐스트 채널이 없습니다.")
+def clean_options(raw):
+    """설정 > 소스 > IPTV의 멀티캐스트 칸 (받을 네트워크 카드, 변환). 틀리면 ValueError"""
     iface = str(raw.get("iface") or "").strip()
     if iface:
         try:
@@ -124,8 +86,6 @@ def clean_settings(raw, old=None):
     if not re.fullmatch(r"/dev/dri/[A-Za-z0-9_]+", device):
         raise ValueError("그래픽 장치는 /dev/dri/renderD128 같은 경로로 넣어 주세요.")
     return {
-        "m3u": m3u,
-        "epg": "\n".join(url_list(raw.get("epg"))),
         "iface": iface,
         "transcode": mode if mode in MODES else "off",
         "hwaccel": hwaccel if hwaccel in HWACCELS else "none",
@@ -371,7 +331,8 @@ class Hub:
         return relay
 
     def active(self):
-        return [{"channel": r.label, "viewers": len(r.queues), "mb": round(r.bytes / 1e6, 1)} for r in self.relays.values()]
+        return [{"source": r.key[0], "channel": r.label, "viewers": len(r.queues), "mb": round(r.bytes / 1e6, 1)}
+                for r in self.relays.values()]
 
     def close(self):
         for r in list(self.relays.values()):

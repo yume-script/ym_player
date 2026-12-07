@@ -1,5 +1,6 @@
 // IPTV(M3U + XMLTV) 소스. 재생목록/편성표는 서버가 받아서 JSON으로 풀어준다.
 // 재생은 브라우저가 원본 주소로 먼저 시도하고, 막히면(CORS 등) /api/stream 중계로 다시 시도한다.
+// M3U의 멀티캐스트(udp:// · rtp://) 채널은 서버가 받아 MPEG-TS로 보내는 주소로 온다 (udpcast.py).
 import { api, normalizeName, storeGet, storeSet, toast } from '../util.js';
 
 // 즐겨찾기는 사용자마다 서버(/api/me/prefs)에 둔다. 예전 브라우저 저장분(yp_fav_channels)은 처음 한 번 옮긴다
@@ -76,7 +77,7 @@ export class IptvProvider {
         this.chatAuto = !!src.chat_auto || !!src.chat_host;   // (북마크로 보내 온 주소도 이 길로)
         this.channels = null;
         this.epg = null;
-        this.api = `/api/iptv/${encodeURIComponent(this.id)}`;   // (멀티캐스트 IPTV 소스는 /api/udp/… - providers/udp.js)
+        this.api = `/api/iptv/${encodeURIComponent(this.id)}`;
         this._channelsPromise = null;
         this._epgPromise = null;
     }
@@ -190,12 +191,13 @@ export class IptvProvider {
 
     getPlayback(ch, alt = 0) {
         const { cur } = this.nowNext(ch);
-        const urls = [{ url: ch.url, ua: ch.ua, referer: ch.referer }, ...(ch.alts || [])];
+        const urls = [{ url: ch.url, ua: ch.ua, referer: ch.referer, kind: ch.kind, relay: ch.relay }, ...(ch.alts || [])];
         const u = urls[alt] || urls[0];
         return {
             url: u.url,
-            proxyUrl: streamProxyUrl(u.url, u.ua, u.referer),
-            kind: detectKind(u.url),
+            // 멀티캐스트(udp:// · rtp://) 채널은 이미 이 서버가 받아 보내는 주소 (/api/iptv/…/mcast/…) - 다시 중계할 것이 없다
+            proxyUrl: u.relay ? '' : streamProxyUrl(u.url, u.ua, u.referer),
+            kind: u.kind || detectKind(u.url),
             live: true,
             title: ch.name,
             subtitle: cur ? cur[2] : (ch.group || ''),

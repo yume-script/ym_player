@@ -18,7 +18,7 @@
 - /api/iptv/{id}/channels M3U를 받아 채널 목록 JSON으로
 - /api/iptv/{id}/epg      XMLTV(.gz 포함)를 받아 지금-3시간 ~ +24시간 편성표 JSON으로
 - /api/stream?url=        CORS/혼합콘텐츠로 막힌 스트림 중계 (.m3u8 안 주소까지 바꿔줌)
-- /api/udp/{id}/live/{ch} 멀티캐스트 IPTV(udp/rtp)를 받아 MPEG-TS로 (udpcast.py)
+- /api/iptv/{id}/mcast/{ch} M3U의 멀티캐스트(udp/rtp) 채널을 이 서버가 받아 MPEG-TS로 (udpcast.py)
 - /api/plex/{id}/...      Plex 서버 API/이미지/스트림 중계 - 토큰은 서버가 붙인다
 - /api/plex-sub/{id}      Plex 외부 자막(srt/smi/ass/vtt)을 WebVTT로 바꿔 줌
 - /api/tg/{id}/...        텔레그램 로그인/채널/영상 목록/스트림/썸네일/이어보기 (telegram_src.py),
@@ -425,8 +425,9 @@ def _short_url(url):
 
 
 async def _load_m3u(request, src, timeout=20):
-    """소스의 M3U 주소들을 받아 합친 채널 목록과 목록별 결과. 하나도 못 받으면 RuntimeError."""
-    urls = config_store.url_list(src["m3u"])
+    """소스의 M3U 주소들(과 붙여 넣은 M3U)을 받아 합친 채널 목록과 목록별 결과. 하나도 못 받으면 RuntimeError.
+    멀티캐스트(udp:// · rtp://) 채널은 이 서버가 받아 보내는 주소로 바꾼다 (_mark_mcast)"""
+    urls = config_store.url_list(src.get("m3u"))
     lists, report = [], []
     for url, got in await _fetch_all(request, urls, timeout):
         if isinstance(got, Exception):
@@ -439,9 +440,43 @@ async def _load_m3u(request, src, timeout=20):
             note = "로그인 화면(HTML)이 온 것 같습니다. apikey를 확인하세요"
         lists.append(chans)
         report.append({"url": _short_url(url), "ok": bool(chans), "count": len(chans), "error": note or ("" if chans else "채널 0개")})
+    if src.get("m3u_text"):
+        chans = iptv.parse_m3u(src["m3u_text"], src["name"], src["id"])
+        lists.append(chans)
+        report.append({"url": "붙여 넣은 M3U", "ok": bool(chans), "count": len(chans), "error": "" if chans else "채널 0개"})
     if not lists:
         raise RuntimeError(" / ".join(r["error"] for r in report) or "M3U 주소가 없습니다")
-    return iptv.merge_channels(lists), report
+    return _mark_mcast(iptv.merge_channels(lists), src["id"]), report
+
+
+def _mark_mcast(channels, sid):
+    """멀티캐스트 주소(udp:// · rtp://)인 채널·예비 주소 -> /api/iptv/{소스}/mcast/{키} (kind ts).
+    받을 주소는 _mcast에 두고 브라우저로는 보내지 않는다 (_public_channels)"""
+    base = f"/api/iptv/{quote(sid, safe='')}/mcast/"
+    for ch in channels:
+        for u in [ch, *ch.get("alts", [])]:
+            t = udpcast.parse_target(u.get("url"))
+            if t:
+                key = udpcast.channel_key(*t)
+                u.update(url=base + key, kind="ts", relay=True, _mcast=[*t])
+                u.pop("ua", None)
+                u.pop("referer", None)
+    return channels
+
+
+def _public_channels(data):
+    """채널 목록 응답에서 멀티캐스트 받을 주소(_mcast) 빼기"""
+    chans = data.get("channels") or []
+    if not any(c.get("relay") or any(a.get("relay") for a in c.get("alts", [])) for c in chans):
+        return data
+    strip = lambda d: {k: v for k, v in d.items() if k != "_mcast"}   # noqa: E731
+    return {**data, "channels": [{**strip(c), "alts": [strip(a) for a in c.get("alts", [])]} if c.get("alts") else strip(c) for c in chans]}
+
+
+def _m3u_cache_key(src):
+    """채널 목록 기억 키 (붙여 넣은 M3U가 바뀌어도 새로)"""
+    text = src.get("m3u_text")
+    return (src["id"], src.get("m3u", "")) if not text else (src["id"], src.get("m3u", ""), hashlib.sha1(text.encode()).hexdigest()[:16])
 
 
 # ----- 받아 둔 것 먼저 (stale-while-revalidate) -----
@@ -515,11 +550,15 @@ async def _iptv_channels_data(app, src):
 async def iptv_channels(request):
     src = _source_or_404(request.match_info["sid"], "iptv", request)
     try:
-        data = await _swr(request.app, request.app[CHANNEL_CACHE], "m3u", (src["id"], src["m3u"]), CHANNEL_CACHE_SEC,
-                          lambda: _iptv_channels_data(request.app, src), force=bool(request.query.get("refresh")))
+        data = await _iptv_channels_cached(request.app, src, force=bool(request.query.get("refresh")))
     except RuntimeError as e:
         return _json_error(502, f"M3U 받기 실패: {e}")
-    return web.json_response(data)
+    return web.json_response(_public_channels(data))
+
+
+async def _iptv_channels_cached(app, src, force=False):
+    return await _swr(app, app[CHANNEL_CACHE], "m3u", _m3u_cache_key(src), CHANNEL_CACHE_SEC,
+                      lambda: _iptv_channels_data(app, src), force=force)
 
 
 async def iptv_epg(request):
@@ -554,38 +593,25 @@ async def _iptv_epg_data(app, urls):
 
 
 # ---------------------------------------------------------------------------
-# 멀티캐스트 IPTV (udpcast.py) - 채널 목록은 설정의 M3U, 편성표는 IPTV와 같이, 재생은 서버가 그룹에 들어가 받아서
+# 멀티캐스트 채널 (udpcast.py) - IPTV 소스의 M3U에 있는 udp:// · rtp:// 채널은 이 서버가 그룹에 들어가 받아서 보낸다
 # ---------------------------------------------------------------------------
-def _udp_public(ch):
-    """브라우저로 보낼 채널 (멀티캐스트 주소는 빼고 재생 키만)"""
-    return {k: ch[k] for k in ("id", "key", "name", "logo", "group", "chno", "tvg_id")}
-
-
-async def udp_channels(request):
-    src = _source_or_404(request.match_info["sid"], "udp", request)
-    chans = udpcast.parse_m3u(src.get("m3u"), src["id"])
-    return web.json_response({"success": True, "channels": [_udp_public(c) for c in chans], "has_epg": bool(src.get("epg")),
-                              "transcode": src.get("transcode") or "off", "errors": []})
-
-
-async def udp_epg(request):
-    src = _source_or_404(request.match_info["sid"], "udp", request)
-    urls = config_store.url_list(src.get("epg"))
-    if not urls:
-        return web.json_response({"success": True, "names": {}, "icons": {}, "programmes": {}})
-    try:
-        data = await _swr(request.app, request.app[EPG_CACHE], "epg", (src["id"], src["epg"]), EPG_CACHE_SEC,
-                          lambda: _iptv_epg_data(request.app, urls), force=bool(request.query.get("refresh")))
-    except RuntimeError as e:
-        return _json_error(502, str(e))
-    return web.json_response(data)
-
-
-async def udp_live(request):
-    """GET /api/udp/{sid}/live/{key} -> 그 채널의 멀티캐스트를 MPEG-TS로 (끝나지 않는 응답)"""
-    src = _source_or_404(request.match_info["sid"], "udp", request)
+async def iptv_mcast(request):
+    """GET /api/iptv/{sid}/mcast/{key} -> 그 채널의 멀티캐스트를 MPEG-TS로 (끝나지 않는 응답).
+    소스의 채널 목록에 있는 주소만 연다 (주소를 요청에서 받지 않음)"""
+    src = _source_or_404(request.match_info["sid"], "iptv", request)
     key = request.match_info["key"]
-    ch = next((c for c in udpcast.parse_m3u(src.get("m3u"), src["id"]) if c["key"] == key), None)
+    try:
+        data = await _iptv_channels_cached(request.app, src)
+    except RuntimeError as e:
+        return _json_error(502, f"M3U 받기 실패: {e}")
+    ch = None
+    for c in data.get("channels") or []:
+        for u in [c, *c.get("alts", [])]:
+            if u.get("_mcast") and u["url"].endswith("/" + key):
+                ch = udpcast.channel(*u["_mcast"], name=c.get("name", ""))
+                break
+        if ch:
+            break
     if ch is None:
         raise web.HTTPNotFound(text="채널을 찾을 수 없습니다.")
     hub = request.app[UDP]
@@ -624,18 +650,19 @@ async def udp_live(request):
         relay.leave(q)
 
 
-async def _check_udp(request, src):
-    chans = udpcast.parse_m3u(src.get("m3u"), src["id"])
-    if not chans:
-        return False, "채널이 0개입니다"
+def _mcast_note(request, src, channels):
+    """상태 점검: 멀티캐스트 채널이 있으면 받을 준비가 됐는지 (문제면 (False, 이유))"""
+    n = sum(1 for c in channels if c.get("relay"))
+    if not n:
+        return True, ""
     if not udpcast.iface_ok(src.get("iface")):
         return False, f"이 서버에 {src['iface']} 주소가 없습니다 ('받을 네트워크 카드 IP' 확인)"
     missing = udpcast.ffmpeg_missing_note(src)
     if missing:
         return False, missing
     mode = {"off": "그대로", "audio": "소리만 AAC로", "video": "H.264로 변환"}.get(src.get("transcode") or "off", "")
-    note = f"채널 {len(chans)}개 · {mode}" + (" · EPG 있음" if src.get("epg") else "")
-    now = [r for r in request.app[UDP].active() if r["viewers"]]
+    note = f" · 멀티캐스트 {n}개({mode})"
+    now = [r for r in request.app[UDP].active() if r["viewers"] and r["source"] == src["id"]]
     if now:
         note += f" · 지금 받는 중 {len(now)}개"
     return True, note
@@ -4174,7 +4201,10 @@ async def _check_iptv(request, src):
         return False, str(e)
     if not channels:
         return False, "채널이 0개입니다" + "".join(f" - {r['error']}" for r in report if r["error"])
-    note = f"채널 {len(channels)}개" + (" · EPG 있음" if src.get("epg") else "")
+    ok, mnote = _mcast_note(request, src, channels)
+    if not ok:
+        return False, mnote
+    note = f"채널 {len(channels)}개" + (" · EPG 있음" if src.get("epg") else "") + mnote
     if len(report) > 1:
         ok = sum(r["ok"] for r in report)
         note += f" · M3U {ok}/{len(report)}개 받음"
@@ -4214,8 +4244,6 @@ async def admin_status(request):
             coro = _check_plex(request, cfg, src)
         elif src["type"] == "iptv":
             coro = _check_iptv(request, src)
-        elif src["type"] == "udp":
-            coro = _check_udp(request, src)
         elif src["type"] == "radio":
             coro = _check_radio(request, src)
         elif src["type"] == "podcast":
@@ -4804,9 +4832,8 @@ async def _warm_up(app):
         if not src.get("enabled", True):
             continue
         try:
-            if src["type"] == "iptv" and src.get("m3u"):
-                await _swr(app, app[CHANNEL_CACHE], "m3u", (src["id"], src["m3u"]), CHANNEL_CACHE_SEC,
-                           lambda src=src: _iptv_channels_data(app, src))
+            if src["type"] == "iptv" and (src.get("m3u") or src.get("m3u_text")):
+                await _iptv_channels_cached(app, src)
                 urls = config_store.url_list(src.get("epg"))
                 if urls:
                     await _swr(app, app[EPG_CACHE], "epg", (src["id"], src["epg"]), EPG_CACHE_SEC,
@@ -5010,9 +5037,7 @@ def create_app(require_auth=True):
     app.router.add_get("/api/iptv/{sid}/chat-url", iptv_chat_url)
     app.router.add_post("/api/iptv/{sid}/chat-url", iptv_chat_url_send)
     app.router.add_get("/api/stream", stream_proxy)
-    app.router.add_get("/api/udp/{sid}/channels", udp_channels)
-    app.router.add_get("/api/udp/{sid}/epg", udp_epg)
-    app.router.add_get(r"/api/udp/{sid}/live/{key:[0-9a-f]{10}}", udp_live)
+    app.router.add_get(r"/api/iptv/{sid}/mcast/{key:[0-9a-f]{10}}", iptv_mcast)
     app.router.add_get("/api/radio/{sid}/now", radio_now)
     app.router.add_get("/api/podcast/{sid}/shows", podcast_shows)
     app.router.add_get("/api/cctv/{sid}/cams", cctv_cams)

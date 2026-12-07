@@ -81,6 +81,16 @@ def parse_m3u(text, source_name="IPTV", source_id=""):
                 opts["ua"] = val.strip()
             elif key == "http-referrer":
                 opts["referer"] = val.strip()
+        elif not line.startswith("#") and cur is None and line.lower().startswith(("udp://", "rtp://")):
+            # 셋톱박스용 멀티캐스트 목록은 #EXTINF 없이 주소만 늘어놓기도 한다 -> 주소를 이름으로
+            cur = {"tvg_id": "", "name": line.split("://", 1)[1].lstrip("@").split("?")[0], "logo": "", "group": "멀티캐스트", "chno": ""}
+            opts = {}
+            cur["url"] = line
+            cur["source"] = source_name
+            cur["source_id"] = source_id
+            cur["id"] = f"{source_id}:{cur['name']}"
+            channels.append(cur)
+            cur = None
         elif not line.startswith("#") and cur is not None:
             cur["url"] = line
             cur.update(opts)
