@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 248,
+        "version": "1.3.89",
+        "date": "2026-12-07",
+        "title": "편성표 - 업데이트 뒤에도 예전에 받아 둔 채널 목록(주소 출처 없음)을 내놓아 출처 태그가 안 보이던 것 고침 (채널 목록 모양이 바뀌면 새로 받음)"
+    },
+    {
         "pr": 247,
         "version": "1.3.88",
         "date": "2026-12-07",

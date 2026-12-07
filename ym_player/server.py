@@ -536,10 +536,16 @@ def _public_channels(data):
     return {**data, "channels": [{**strip(c), "alts": [strip(a) for a in c.get("alts", [])]} if c.get("alts") else strip(c) for c in chans]}
 
 
+# 채널 목록에 담는 칸이 바뀌면 올린다 - 업데이트 뒤 서버를 다시 켜도 예전 모양(디스크에 남은 것)을 내놓지 않게
+# (2: 주소가 온 곳 via)
+CHANNEL_FORMAT = 2
+
+
 def _m3u_cache_key(src):
-    """채널 목록 기억 키 (붙여 넣은 M3U가 바뀌어도 새로)"""
+    """채널 목록 기억 키 (붙여 넣은 M3U가 바뀌어도, 채널 목록 모양이 바뀌어도 새로)"""
     text = src.get("m3u_text")
     key = (src["id"], src.get("m3u", "")) if not text else (src["id"], src.get("m3u", ""), hashlib.sha1(text.encode()).hexdigest()[:16])
+    key += (f"fmt{CHANNEL_FORMAT}",)
     stamp = config_store.local_stamp(src.get("m3u"))
     if stamp:   # 이 서버 안의 파일: 고치면 새로
         key += ("files", stamp)

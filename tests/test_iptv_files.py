@@ -55,3 +55,32 @@ def test_local_m3u_and_epg_files(monkeypatch, tmp_path):
             await client.close()
 
     asyncio.run(run())
+
+
+def test_old_cached_channel_list_is_not_reused(monkeypatch, tmp_path):
+    """업데이트 전에 디스크에 남은 채널 목록(주소 출처 via 없음)을 업데이트 뒤에 그대로 내놓지 않는다"""
+    pytest.importorskip("aiohttp")
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from ym_player import server
+
+    monkeypatch.setattr(config_store, "CONFIG_FILE", str(tmp_path / "config.json"))
+    monkeypatch.setattr(config_store, "DATA_DIR", str(tmp_path))
+    (tmp_path / "a.m3u").write_text("#EXTINF:-1,새 채널\nhttp://example/a.m3u8\n", encoding="utf-8")
+    cfg = config_store.load()
+    config_store.replace_sources(cfg, [{"id": "c", "type": "iptv", "m3u": "a.m3u"}])
+    config_store.save(cfg)
+    src = cfg["sources"][0]
+    old_key = tuple(k for k in server._m3u_cache_key(src) if not str(k).startswith("fmt"))   # (예전 키: fmt 없이)
+    server._swr_disk_save("m3u", old_key, 9e9, {"success": True, "channels": [{"name": "예전 채널", "url": "http://x", "alts": []}], "lists": []})
+
+    async def run():
+        client = TestClient(TestServer(server.create_app(require_auth=False)))
+        await client.start_server()
+        try:
+            data = await (await client.get("/api/iptv/c/channels")).json()
+            assert [c["name"] for c in data["channels"]] == ["새 채널"] and data["channels"][0]["via"] == "a.m3u"
+        finally:
+            await client.close()
+
+    asyncio.run(run())
