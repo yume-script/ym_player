@@ -90,6 +90,12 @@ export function parseVttCues(text) {
     return out;
 }
 
+/** 홈 화면에 추가한 앱(standalone)으로 열었는지 */
+function isStandaloneApp() {
+    return !!(navigator.standalone || (window.matchMedia && (matchMedia('(display-mode: standalone)').matches
+        || matchMedia('(display-mode: fullscreen)').matches)));
+}
+
 class Player {
     constructor() {
         this.pb = null;
@@ -1133,6 +1139,13 @@ class Player {
             if (!this.pb.audioOnly && window.documentPictureInPicture && await this._openDocPip()) return;
             await requestPip(this.video);
         } catch (e) {
+            // 아이폰·아이패드의 "홈 화면에 추가"한 앱: iOS가 화면 속 화면을 막는다 (Safari 탭에서는 같은 영상도 된다,
+            // WebKit 버그 303885). document.pictureInPictureEnabled는 true라 미리 알 수 없어서 거절된 뒤에 안내한다.
+            // (Plex로 바꿔도 똑같이 거절되므로 아래 드라이브 -> Plex 바꾸기도 하지 않는다)
+            if (IS_IOS && isStandaloneApp() && e && e.name === 'NotSupportedError') {
+                toast('아이폰·아이패드의 홈 화면 앱에서는 iOS가 화면 속 화면을 막습니다. 화면 속 화면이 필요하면 Safari에서 이 주소를 열어 주세요.', 'error', 9000);
+                return;
+            }
             // 구글 드라이브 직접 재생(서비스 워커로 받는 영상)은 아이패드·아이폰 Safari가 화면 속 화면을 거절한다 ->
             // 보던 자리에서 Plex로 바꾸고 다시 누르게 한다 (브라우저가 누른 그 순간에만 화면 속 화면을 열어 줘서 자동으로는 못 함)
             const pb = this.pb;

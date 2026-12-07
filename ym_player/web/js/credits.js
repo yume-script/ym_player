@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 240,
+        "version": "1.3.81",
+        "date": "2026-12-07",
+        "title": "아이폰·아이패드 홈 화면 앱에서 화면 속 화면이 거절되면 이유(iOS가 막음)와 Safari에서 열라는 안내"
+    },
+    {
         "pr": 239,
         "version": "1.3.80",
         "date": "2026-12-07",
