@@ -35,6 +35,7 @@ export class ShyniProvider {
         this.playMode = src.play_mode === 'hls' ? 'hls' : 'auto';
         this.base = `/api/shyni/${encodeURIComponent(src.id)}`;
         this._libs = null;
+        this._hidden = new Set((src.hidden_libraries || []).map(String));   // 설정에서 끈 라이브러리 (홈 섹션이 쓰는 보기는 서버가 목록에 남겨 둔다)
         this._lists = new Map();   // 라이브러리 id -> { at, rows } (목록은 한 번에 다 와서 여기서 나눠 보여 준다)
         this._eps = new Map();     // 작품 키 -> 회차 목록 (다음 회차 찾기)
     }
@@ -72,8 +73,8 @@ export class ShyniProvider {
 
     async getLibraries() {
         const libs = await this.libraries();
-        // home_feed: Shyni 홈 섹션("최근 추가된 영화" 등)이 쓰는 홈 전용 보기 - Shyni 앱 사이드바처럼 라이브러리에는 안 보인다 (서버가 표시)
-        return libs.filter((l) => KINDS[String(l.type).toLowerCase()] && !l.home_feed)
+        // 라이브러리는 모두 (홈 섹션이 쓰는 보기 home_feed도 - "드라마 방영중"처럼 홈에 올린 진짜 라이브러리일 수 있다). 설정에서 끈 것만 뺀다
+        return libs.filter((l) => KINDS[String(l.type).toLowerCase()] && !this._hidden.has(String(l.id)))
             .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
             .map((l) => { const k = KINDS[String(l.type).toLowerCase()]; return { id: String(l.id), title: l.name, type: k.type, icon: k.icon }; });
     }
