@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 250,
+        "version": "1.3.91",
+        "date": "2026-12-07",
+        "title": "Shyni: 홈에 올린 라이브러리(드라마 방영중·영화 더빙처럼 홈 섹션과 이름이 같은 것)가 사이드바 라이브러리에서 빠지던 문제 - 홈 전용으로 숨기는 것은 '최근 추가' 섹션의 보기만"
+    },
+    {
         "pr": 249,
         "version": "1.3.90",
         "date": "2026-12-07",

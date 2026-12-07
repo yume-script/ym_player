@@ -1492,7 +1492,12 @@ async def admin_shyni_test(request):
             kinds[t] = kinds.get(t, 0) + 1
         feeds = set()
         try:
-            feeds = shyni.home_feed_ids(libs, await client.json("GET", "home/layout"))
+            layout = await client.json("GET", "home/layout")
+            try:
+                sections = await client.json("GET", "home/sections")
+            except Exception:  # noqa: BLE001
+                sections = None
+            feeds = shyni.home_feed_ids(libs, layout, sections)
         except Exception:  # noqa: BLE001
             pass
         listing = [{"id": str(x.get("id")), "name": x.get("name") or "", "type": str(x.get("type") or ""), "sort_order": x.get("sort_order") or 0,

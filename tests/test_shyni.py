@@ -21,6 +21,17 @@ def test_settings_and_rules():
     lay = {"sections": [{"title": "최근 추가된 TV", "library_view_ids": [28]}, {"title": "최근 추가된 애니", "library_view_ids": [31]},
                         {"title": "방영 한국드라마", "library_view_ids": [99]}]}
     assert shyni.home_feed_ids(libs, lay) == {"28", "30"} and shyni.home_feed_ids(libs, None) == set()
+    # 사용자가 라이브러리를 홈에 올린 섹션 (이름·보기가 라이브러리와 같음): 섹션 종류를 알면 "최근 추가"(recent_…)만 홈 전용
+    libs2 = libs + [{"id": 40, "name": "드라마 방영중", "library_view_id": 40}, {"id": 41, "name": "영화 더빙", "library_view_id": 41}]
+    lay2 = {"sections": [{"id": 1, "title": "최근 추가된 TV", "library_view_ids": [28], "preset_key": "recent_episodes"},
+                         {"id": 2, "title": "최근 추가된 애니", "library_view_ids": [31], "preset_key": "recent_episodes"},
+                         {"id": 3, "title": "드라마 방영중", "library_view_ids": [40], "preset_key": "library"},
+                         {"id": 4, "title": "영화 더빙", "library_view_ids": [41], "preset_key": None}]}
+    assert shyni.home_feed_ids(libs2, lay2) == {"28", "30"}
+    # 홈 구성에 종류가 없으면 홈 섹션 목록(home/sections)의 preset_key로 (id나 제목으로 맞춤)
+    lay3 = {"sections": [{k: v for k, v in s.items() if k != "preset_key"} for s in lay2["sections"]]}
+    assert shyni.home_feed_ids(libs2, lay3) == {"28", "30", "40", "41"}           # (종류를 모르면 예전처럼)
+    assert shyni.home_feed_ids(libs2, lay3, {"sections": lay2["sections"]}) == {"28", "30"}
     assert shyni.hidden_ids({"hidden_libraries": ["28", "2"]}, {}, {"28"}) == {"2"}       # (홈 전용 보기는 막지 않음)
     kept = shyni.clean_settings({"url": "https://shyni.example", "username": "me", "password": "", "play_mode": "hls"}, s)
     assert kept["password"] == "pw" and kept["play_mode"] == "hls"
