@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 244,
+        "version": "1.3.85",
+        "date": "2026-12-07",
+        "title": "설정 > 소스 - 라디오·공중파 라디오를 한 [라디오] 탭으로 묶고 항목마다 탭, Plex·텔레그램도 하나여도 항목 탭 (탭에 종류 아이콘)"
+    },
+    {
         "pr": 243,
         "version": "1.3.84",
         "date": "2026-12-07",

@@ -49,8 +49,11 @@ export async function renderSettings(main, _params, query, ctx) {
             + '먼저 넣은 계정의 값을 같이 씁니다. API Hash는 이 서버에만 저장됩니다.'],
         ['radio', 'radio', '라디오', () => [
             h('button', { class: 'btn', on: { click: () => add({ type: 'radio', name: '라디오', enabled: true }) } },
-                icon('radio'), ' 라디오 추가')],
-        ''],
+                icon('radio'), ' 라디오 추가'),
+            h('button', { class: 'btn', on: { click: () => add({ type: 'kradio', name: '공중파 라디오', enabled: true }) } },
+                icon('tower-cell'), ' 공중파 라디오 추가')],
+        '라디오는 직접 넣은 방송 주소 목록, 공중파 라디오는 한국 지상파·지역 라디오(KBS·MBC·SBS와 지역국, EBS, CBS, TBN, 공동체 라디오 등)를 지역별 채널로 보여 줍니다. '
+            + '공중파 채널 목록과 방송 주소는 공개 저장소 BSofDeath/radio.bsod.kr에서 하루에 한 번 받아 오고, 접속할 때마다 주소가 바뀌는 방송(KBS·MBC·SBS 등)은 서버가 방송사에 물어 받습니다.'],
         ['podcast', 'podcast', '팟캐스트', () => [
             h('button', { class: 'btn', on: { click: () => add({ type: 'podcast', name: '팟캐스트', feeds: [], enabled: true }) } },
                 icon('podcast'), ' 팟캐스트 추가')],
@@ -67,11 +70,6 @@ export async function renderSettings(main, _params, query, ctx) {
             h('button', { class: 'btn', on: { click: () => add({ type: 'recipe', name: '만개의레시피', enabled: true }) } },
                 icon('utensils'), ' 만개의레시피 추가')],
         '만개의레시피(10000recipe.com)의 인기 랭킹·분류·검색. 레시피를 누르면 재료와 만드는 순서를 한 페이지로 봅니다.'],
-        ['kradio', 'tower-cell', '공중파 라디오', () => [
-            h('button', { class: 'btn', on: { click: () => add({ type: 'kradio', name: '공중파 라디오', enabled: true }) } },
-                icon('tower-cell'), ' 공중파 라디오 추가')],
-        '한국 지상파·지역 라디오(KBS·MBC·SBS와 지역국, EBS, CBS, TBN, 공동체 라디오 등)를 지역별 채널로. 채널 목록과 방송 주소는 공개 저장소 '
-            + 'BSofDeath/radio.bsod.kr에서 하루에 한 번 받아 오고, 접속할 때마다 주소가 바뀌는 방송(KBS·MBC·SBS 등)은 서버가 방송사에 물어 받습니다.'],
         ['bookoasis', 'book', 'BookOasis', () => [
             h('button', { class: 'btn', on: { click: () => add({ type: 'bookoasis', name: 'BookOasis', url: '', username: '', password: '',
                 sessions: ['general', 'audiobook', 'video'], verify_ssl: true, enabled: true }) } },
@@ -85,15 +83,20 @@ export async function renderSettings(main, _params, query, ctx) {
         'Shyni 서버의 영화·TV·음악을 YMPlayer에서 봅니다. 이 서버가 아래 계정으로 Shyni에 로그인해 이어 주고(비밀번호는 이 서버에만 저장), '
             + '보던 위치는 Shyni의 그 계정에 남습니다. Shyni에서 친구로 초대한 YMPlayer 전용 계정(2단계 인증 없이)을 권합니다 - 그 계정이 볼 수 있는 라이브러리만 나옵니다.'],
     ];
-    let srcType = storeGet('yp_settings_srctype', '');
-    if (!SRC_TYPES.some(([t]) => t === srcType)) srcType = (drafts[0] && drafts[0].type) || 'plex';
+    // 설정에서 한 탭으로 묶는 종류 (공중파 라디오는 라디오 탭 안의 항목 탭으로)
+    const GROUP = { kradio: 'radio' };
+    const groupOf = (t) => GROUP[t] || t;
+    let srcType = groupOf(storeGet('yp_settings_srctype', ''));
+    if (!SRC_TYPES.some(([t]) => t === srcType)) srcType = groupOf((drafts[0] && drafts[0].type) || 'plex');
     const srcTabs = h('div', { class: 'tabs src-tabs', role: 'tablist' });
     const addBar = h('div', { class: 'toolbar pane-toolbar' });
     const srcNote = h('p', { class: 'muted settings-note' });
     const epgBox = h('div', { class: 'hidden' });   // IPTV 탭의 "공통": 내장 EPG (epgmaker.py)
     // 한 종류에 소스가 여럿(또는 공통 설정이 있으면): 소스마다 탭 - 한 화면에 카드를 다 늘어놓으면 알아보기 어려워서
     const itemTabs = h('div', { class: 'tabs item-tabs', role: 'tablist' });
-    const COMMON = { iptv: '공통' };   // 종류별 공통 설정 탭 (IPTV: 내장 EPG)
+    const COMMON = { iptv: '공통' };
+    // 항목이 하나여도 탭을 보이는 종류 (여러 개 넣는 일이 많은 것들)
+    const ALWAYS_TABS = new Set(['plex', 'iptv', 'telegram', 'radio']);   // 종류별 공통 설정 탭 (IPTV: 내장 EPG)
     const itemSel = storeGet('yp_settings_item', {}) || {};
     const newKeys = new WeakMap();   // 아직 저장 안 한 소스(id 없음)의 탭 키
     const keyOf = (src) => src.id || newKeys.get(src) || (newKeys.set(src, `new-${Math.random().toString(36).slice(2)}`), newKeys.get(src));
@@ -306,9 +309,9 @@ export async function renderSettings(main, _params, query, ctx) {
 
     function add(src) {
         drafts.push(src);
-        itemSel[src.type] = keyOf(src);   // 새로 넣은 소스의 탭으로
+        itemSel[groupOf(src.type)] = keyOf(src);   // 새로 넣은 소스의 탭으로
         touch();
-        if (src.type !== srcType) showSrcType(src.type); else draw();
+        if (groupOf(src.type) !== srcType) showSrcType(groupOf(src.type)); else draw();
         list.lastElementChild && list.lastElementChild.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
 
@@ -705,9 +708,9 @@ export async function renderSettings(main, _params, query, ctx) {
 
     /** 지금 종류의 소스 탭을 그리고 고른 탭 키를 돌려준다 (탭이 없으면 '' - 카드를 다 보임) */
     function drawItemTabs() {
-        const mine = drafts.filter((d) => d.type === srcType);
+        const mine = drafts.filter((d) => groupOf(d.type) === srcType);
         const common = COMMON[srcType];
-        if (!common && mine.length < 2) { clear(itemTabs).classList.add('hidden'); return ''; }
+        if (!common && mine.length < (ALWAYS_TABS.has(srcType) ? 1 : 2)) { clear(itemTabs).classList.add('hidden'); return ''; }
         const keys = [...(common ? ['common'] : []), ...mine.map(keyOf)];
         let sel = itemSel[srcType];
         if (!keys.includes(sel)) sel = keys[0];
@@ -720,7 +723,7 @@ export async function renderSettings(main, _params, query, ctx) {
             ...mine.map((src) => h('button', {
                 class: `tab${keyOf(src) === sel ? ' active' : ''}${src.enabled ? '' : ' off'}`, role: 'tab', title: src.enabled ? '' : '꺼 둠',
                 on: { click: () => pick(keyOf(src)) },
-            }, src.icon ? icon(src.icon) : null, `${src.icon ? ' ' : ''}${src.name || '(이름 없음)'}`)));
+            }, icon(src.icon || TYPE_ICON[src.type] || 'circle'), ` ${src.name || '(이름 없음)'}`)));
         return sel;
     }
 
@@ -728,19 +731,19 @@ export async function renderSettings(main, _params, query, ctx) {
         clear(list);
         // 하위 탭 (소스 수와 함께)
         clear(srcTabs).append(...SRC_TYPES.map(([t, ic, label]) => {
-            const n = drafts.filter((d) => d.type === t).length;
+            const n = drafts.filter((d) => groupOf(d.type) === t).length;
             return h('button', {
                 class: `tab${t === srcType ? ' active' : ''}`, role: 'tab', on: { click: () => showSrcType(t) },
             }, icon(ic), ` ${label}`, n ? h('span', { class: 'tab-count', text: String(n) }) : null);
         }));
         const sel = drawItemTabs();
         epgBox.classList.toggle('hidden', !(srcType === 'iptv' && sel === 'common'));
-        if (!drafts.some((d) => d.type === srcType) && sel !== 'common') {
+        if (!drafts.some((d) => groupOf(d.type) === srcType) && sel !== 'common') {
             const label = SRC_TYPES.find(([t]) => t === srcType)[2];
             list.appendChild(h('div', { class: 'empty small' }, h('p', { text: `${label} 소스가 없습니다. 위 버튼으로 추가하세요.` })));
         }
         drafts.forEach((src, i) => {
-            if (src.type !== srcType) return;
+            if (groupOf(src.type) !== srcType) return;
             if (sel && keyOf(src) !== sel) return;   // (탭이 있으면 고른 소스만)
             const isPlex = src.type === 'plex';
             const isTg = src.type === 'telegram';
@@ -808,7 +811,7 @@ export async function renderSettings(main, _params, query, ctx) {
             // 같은 종류끼리만 자리를 바꾼다 (다른 탭의 소스를 건너뛰고 가장 가까운 같은 종류와)
             const move = (d) => {
                 let j = i + d;
-                while (j >= 0 && j < drafts.length && drafts[j].type !== src.type) j += d;
+                while (j >= 0 && j < drafts.length && groupOf(drafts[j].type) !== groupOf(src.type)) j += d;
                 if (j < 0 || j >= drafts.length) return;
                 [drafts[i], drafts[j]] = [drafts[j], drafts[i]]; touch(); draw();
             };

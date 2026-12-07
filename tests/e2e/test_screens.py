@@ -26,7 +26,7 @@ def test_login_page(browser, server):
 def test_settings_tabs(page, server):
     page.goto(server + "/#/settings")
     page.wait_for_selector(".src-tabs")
-    tabs = page.locator(".tabs:not(.src-tabs) > button.tab, .tabs:not(.src-tabs) > .tab")
+    tabs = page.locator(".tabs:not(.src-tabs):not(.item-tabs) > .tab")
     names = tabs.all_inner_texts()
     assert len(names) >= 8, names
     for i in range(len(names)):                                 # 모든 탭이 오류 없이 그려지는지
@@ -1389,7 +1389,7 @@ def test_builtin_epg_panel(page, server, upstream):
     assert "WAVVE" in st["providers"] and "SPOTV" not in st["providers"], st
     # IPTV 탭 줄: [공통] [E2E TV5] - 공통에는 내장 EPG만, 소스 탭에는 그 소스 카드만
     tabs = page.locator(".item-tabs .tab")
-    assert tabs.all_inner_texts()[0].strip() == "공통" and "E2E TV5" in tabs.all_inner_texts()
+    assert [t.strip() for t in tabs.all_inner_texts()] == ["공통", "E2E TV5"]
     assert page.locator(".src-card:has(.src-name)").count() == 0
     page.locator(".item-tabs .tab:has-text('E2E TV5')").click()
     assert not card.is_visible() and page.locator(".src-card:has(.src-name)").count() == 1
@@ -1398,3 +1398,29 @@ def test_builtin_epg_panel(page, server, upstream):
     page.wait_for_function("() => document.querySelector('.item-tabs .tab.active').textContent.trim() === '새 이름'", timeout=3000)
     page.locator(".src-tabs .tab:has-text('Plex')").click()           # 다른 종류에서는 안 보임
     assert not card.is_visible()
+
+
+def test_settings_radio_group_and_single_tabs(page, server):
+    """라디오·공중파 라디오는 설정에서 한 [라디오] 탭 - 항목마다 탭. Plex·텔레그램은 하나여도 항목 탭"""
+    set_sources(page, server, [
+        {"id": "px1", "type": "plex", "name": "E2E Plex", "enabled": True, "url": "http://127.0.0.1:9", "token": "x"},
+        {"id": "rd1", "type": "radio", "name": "E2E 라디오", "enabled": True, "stations": []},
+        {"id": "kr1", "type": "kradio", "name": "E2E 공중파", "enabled": False},
+    ])
+    page.goto(server + "/#/settings")
+    page.wait_for_selector(".src-tabs")
+    names = " ".join(page.locator(".src-tabs .tab").all_inner_texts())
+    assert "공중파" not in names, names
+    page.locator(".src-tabs .tab:has-text('Plex')").click()
+    assert [t.strip() for t in page.locator(".item-tabs .tab").all_inner_texts()] == ["E2E Plex"]
+    page.locator(".src-tabs .tab:has-text('라디오')").click()
+    assert page.locator(".src-tabs .tab.active .tab-count").inner_text() == "2"
+    tabs = [t.strip() for t in page.locator(".item-tabs .tab").all_inner_texts()]
+    assert tabs == ["E2E 라디오", "E2E 공중파"], tabs
+    assert page.locator(".item-tabs .tab.off").inner_text().strip() == "E2E 공중파"
+    page.locator(".item-tabs .tab:has-text('E2E 공중파')").click()
+    assert page.locator(".src-card:has(.src-name)").count() == 1 and "공중파 라디오" in page.locator(".src-card .src-type").inner_text()
+    page.locator(".pane-toolbar button:has-text('공중파 라디오 추가')").click()     # 라디오 탭 안에 그대로, 새 항목 탭으로
+    assert page.locator(".src-tabs .tab.active").inner_text().strip().startswith("라디오")
+    assert len(page.locator(".item-tabs .tab").all()) == 3
+    assert page.locator(".item-tabs .tab.active").inner_text().strip() == "공중파 라디오"
