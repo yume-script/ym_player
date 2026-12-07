@@ -1142,7 +1142,9 @@ def test_auto_lower_quality(page, server):
     js_modules(page)
     r = page.evaluate("""(async () => {
         const pl = window._pl, v = pl.video, calls = [];
-        const mk = (transcoding) => ({ transcoding, activeQuality: 'original', qualities: [{ id: 'original' }, { id: '20000', label: '1080p 20Mbps' }, { id: '8000' }],
+        const Q = [{ id: 'original' }, { id: '20000', res: '1920x1080' }, { id: '8000', res: '1920x1080' }, { id: '4000', res: '1280x720' },
+                   { id: '2000', res: '1280x720' }, { id: '1000', res: '854x480' }];
+        const mk = (transcoding) => ({ transcoding, activeQuality: 'original', qualities: Q,
             lowerQuality: async (qid, at) => { calls.push([transcoding, qid]); return { reload: null }; } });
         const stall = () => { v.dispatchEvent(new Event('playing')); v.dispatchEvent(new Event('waiting')); };
         pl.pb = mk(false);                                    // 원본 재생: 낮추지 않음
@@ -1153,9 +1155,14 @@ def test_auto_lower_quality(page, server):
         stall(); stall(); stall();
         await new Promise((r) => setTimeout(r, 50));
         pl.pb = null;
-        return { before, calls };
+        // 원본·1080p에서는 1080p끼리 옮기지 않고 바로 720p, 그 아래는 한 단계씩
+        const base = [...document.scripts].map((x) => x.src).find((x) => x.includes('/js/app.js')).replace('app.js', '');
+        const { nextLowerQuality: nl } = await import(base + 'player.js');
+        const steps = ['original', '20000', '8000', '4000', '2000', '1000'].map((a) => (nl(Q, a) || {}).id || null);
+        return { before, calls, steps, plain: nl([{ id: 'a' }, { id: 'b' }], 'a').id };
     })()""")
-    assert r["before"] == 0 and r["calls"] == [[True, "20000"]], r
+    assert r["before"] == 0 and r["calls"] == [[True, "4000"]], r
+    assert r["steps"] == ["4000", "4000", "4000", "2000", "1000", None] and r["plain"] == "b", r
 
 
 def test_quiet_quality_swap(page, server, upstream):
