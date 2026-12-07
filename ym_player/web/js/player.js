@@ -309,6 +309,7 @@ class Player {
         v.addEventListener('volumechange', () => this._syncVolume());
         v.addEventListener('waiting', () => { if (this.pb && !this.msgEl.classList.contains('error')) this._spinner(true); });
         v.addEventListener('playing', () => this._spinner(false));
+        v.addEventListener('playing', () => this._unfreeze());   // 갈아탄 영상이 나오면 멈춰 둔 마지막 장면을 걷는다
         // 재생 준비 중 소스가 알리는 문구 (MP4로 바꾸는 중 n% 등 - util.js prepStatus)
         window.addEventListener('yp-prep', (e) => { if (!this.pb) this._showMsg(String(e.detail || ''), { spinner: true }); });
         // 버벅임: 한 번 재생이 시작된 뒤 버퍼가 바닥나 멈춘 것만 (처음 불러오기·탐색 직후는 빼고, 한 번 멈춤에 한 번)
@@ -391,7 +392,8 @@ class Player {
             body: JSON.stringify({ event, kind }) }).catch(() => {});
     }
 
-    async start(pb, playlist = null, { auto = false, forceProxy = false } = {}) {
+    async start(pb, playlist = null, { auto = false, forceProxy = false, quiet = false } = {}) {
+        // quiet: 같은 영상을 조용히 갈아탈 때 (자동 화질 낮추기) - 창 크기·"연결 중" 화면·포스터를 건드리지 않고 작은 빙글이만
         this._played = false;   // 새로 불러오는 동안의 기다림은 버벅임으로 세지 않는다
         if (!auto) { this.recoverCount = 0; pb.startRetried = false; }
         if (this.pb && this.pb !== pb) this._finishCurrent();
@@ -402,7 +404,7 @@ class Player {
         const token = ++this.token;
         this.lastReport = 0;
 
-        if (this._resuming) { this._resuming = false; this.minimize(); }   // 새로고침 뒤 이어 틀기는 작은 막대로
+        if (quiet) { /* 지금 창 그대로 */ } else if (this._resuming) { this._resuming = false; this.minimize(); }   // 새로고침 뒤 이어 틀기는 작은 막대로
         else if (!this.inPip) this.expand(); // 화면 속 화면에서 채널을 바꾸면 그 창에서 그대로
         this.root.classList.toggle('is-live', !!pb.live);
         this.root.classList.toggle('is-audio', !!pb.audioOnly);
@@ -424,7 +426,7 @@ class Player {
         this.miniArt.classList.toggle('hidden', !pb.audioOnly);
         this._setMiniArt(pb.audioOnly ? pb.poster : '');
         this.posterEl.style.backgroundImage = pb.audioOnly && pb.poster ? `url("${pb.poster}")` : '';
-        const art = !pb.audioOnly && !pb.live && pb.poster;
+        const art = !quiet && !pb.audioOnly && !pb.live && pb.poster;
         this.root.classList.add('connecting');
         this.msgArt.classList.toggle('hidden', !art);
         if (art) this.msgArt.src = pb.poster; else this.msgArt.removeAttribute('src');
@@ -436,8 +438,9 @@ class Player {
         this.optBtn.classList.toggle('hidden', !((pb.audios && pb.audios.length > 1) || (pb.qualities && pb.qualities.length)));
         this._syncCc();
         this._syncFav();
-        this._showMsg(`"${pb.title}" 연결 중...`, { spinner: true });
-        setTimeout(() => {   // 오래 걸리면 고장이 아니라 준비 중이라고 알려 준다
+        if (quiet) this._spinner(true);
+        else this._showMsg(`"${pb.title}" 연결 중...`, { spinner: true });
+        if (!quiet) setTimeout(() => {   // 오래 걸리면 고장이 아니라 준비 중이라고 알려 준다
             if (this.token === token && this.root.classList.contains('connecting') && !this.msgEl.classList.contains('error')) {
                 this._showMsg(`"${pb.title}" 원본을 준비하는 중... (처음 여는 파일·채널은 조금 걸릴 수 있어요)`, { spinner: true });
             }
@@ -1984,6 +1987,8 @@ class Player {
     /**
      * 서버 변환(HLS) 재생이 자꾸 끊기면(90초 안에 3번 버퍼가 바닥남) 한 단계 낮은 화질로 그 자리부터 다시 (한 번 낮추면 60초는 지켜봄).
      * 변환 부담·보내는 양이 같이 줄어 끊김이 덜하다. 원본·MP4 재생(변환 없음)은 낮추면 오히려 변환이 생겨 손대지 않는다.
+     * 보는 데 방해되지 않게: 지금 영상은 계속 틀어 둔 채 새 화질 변환을 뒤에서 깨워(첫 조각까지 받아) 두고,
+     * 다 되면 마지막 장면을 멈춘 그림으로 덮은 채 조용히 갈아탄다 ("연결 중" 화면·포스터·창 크기 변화 없이, 알림은 짧게).
      */
     _maybeLowerQuality() {
         const pb = this.pb;
@@ -1999,10 +2004,83 @@ class Player {
         const at = this._pos();
         pb.lowerQuality(next.id, at).then(async (res) => {
             if (this.pb !== pb || !res || !res.reload) return;
-            toast(`끊김이 잦아 화질을 ${next.label}(으)로 낮춥니다 - 화질 메뉴에서 다시 올릴 수 있음`, 'info', 6000);
-            res.reload._startedAt = Date.now();
-            await this.start(res.reload);
+            const nx = res.reload;
+            if (nx.kind === 'hls' && nx.url) {
+                const warm = await this._prewarmHls(nx.url, () => this.pb === pb);
+                if (this.pb !== pb) return;
+                if (warm) nx.url = warm;   // 이미 돌고 있는 변환의 재생목록으로 (시작 주소를 다시 부르면 변환을 새로 시작할 수 있어서)
+            }
+            nx._startedAt = Date.now();
+            await this._quietSwap(nx);
+            if (this.pb === nx) toast(`끊김이 잦아 화질을 ${next.label}(으)로 낮췄습니다`, 'info', 3000);
         }).catch((e) => { pb._lowering = false; console.warn('[Player] 화질 자동 낮추기 실패:', e.message); });
+    }
+
+    /**
+     * 서버 변환 HLS를 미리 깨운다: 마스터 -> 화질 재생목록 -> 첫 조각까지 받아 변환이 돌기 시작하게.
+     * 돌려주는 것은 화질 재생목록 주소 (마스터가 없거나 실패·시간 초과면 null - 그때는 원래 주소로 그냥 갈아탄다)
+     */
+    async _prewarmHls(url, alive, ms = 25000) {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), ms);
+        const get = async (u) => {
+            const r = await fetch(u, { signal: ctl.signal });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r;
+        };
+        const firstUri = (text, base) => {
+            const line = text.split(/\r?\n/).map((x) => x.trim()).find((x) => x && !x.startsWith('#'));
+            return line ? new URL(line, base).href : null;
+        };
+        try {
+            const master = new URL(url, location.href).href;
+            let text = await (await get(master)).text();
+            if (!/#EXT-X-STREAM-INF/.test(text)) return null;
+            const variant = firstUri(text, master);
+            if (!variant || !alive()) return null;
+            text = await (await get(variant)).text();
+            const seg = firstUri(text, variant);
+            if (!seg || !alive()) return null;
+            await (await get(seg)).arrayBuffer();   // 첫 조각이 나올 때까지 (변환이 실제로 돌고 있다)
+            return variant;
+        } catch (e) {
+            return null;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    /** 같은 영상을 다른 주소로 조용히 갈아탄다: 마지막 장면을 덮어 두고, 멈춰 있었으면 멈춘 채로 */
+    async _quietSwap(next) {
+        const paused = this.video.paused;
+        this._freezeFrame();
+        try {
+            await this.start(next, null, { quiet: true });
+            if (paused && this.pb === next) { try { this.video.pause(); } catch (e) { /* 무시 */ } }
+        } finally {
+            if (this.video.paused || this.pb !== next) this._unfreeze();   // (재생 중이면 'playing'에서 걷힘)
+        }
+    }
+
+    /** 지금 화면을 그림으로 덮어 둔다 (갈아타는 동안 검은 화면 대신) */
+    _freezeFrame() {
+        this._unfreeze(true);
+        const v = this.video;
+        if (!v.videoWidth || !v.videoHeight || this.minimized) return;
+        const c = h('canvas', { class: 'player-freeze', width: v.videoWidth, height: v.videoHeight });
+        try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); } catch (e) { return; }
+        v.after(c);
+        this._freeze = c;
+        setTimeout(() => { if (this._freeze === c) this._unfreeze(); }, 30000);   // (혹시 안 걷히면)
+    }
+
+    _unfreeze(now = false) {
+        const c = this._freeze;
+        if (!c) return;
+        this._freeze = null;
+        if (now) { c.remove(); return; }
+        c.classList.add('fade');
+        setTimeout(() => c.remove(), 350);
     }
 
     async _reloadWith(method, value, same) {

@@ -543,6 +543,9 @@ body.player-open { overflow: hidden; }
 .player { position: fixed; inset: 0; z-index: 100; background: #000; overflow: hidden; }
 .player-stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .player-stage video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+/* 화질을 갈아타는 동안 덮어 두는 마지막 장면 (player.js _freezeFrame) */
+.player-freeze { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; pointer-events: none; transition: opacity .3s ease; }
+.player-freeze.fade { opacity: 0; }
 .player-poster {
     position: absolute; inset: 0; background-size: contain; background-position: center; background-repeat: no-repeat;
     background-color: #000; pointer-events: none;

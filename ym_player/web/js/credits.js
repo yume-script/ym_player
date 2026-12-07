@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 252,
+        "version": "1.3.93",
+        "date": "2026-12-07",
+        "title": "끊김이 잦아 화질을 자동으로 낮출 때 자연스럽게: 지금 영상을 계속 틀어 둔 채 낮은 화질 변환을 뒤에서 미리 준비하고, 다 되면 마지막 장면을 덮어 둔 채 조용히 갈아타기 (\"연결 중\" 화면·포스터·창 크기 변화 없이, 알림은 짧게)"
+    },
+    {
         "pr": 251,
         "version": "1.3.92",
         "date": "2026-12-07",
