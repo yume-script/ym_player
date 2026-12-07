@@ -157,19 +157,36 @@ def filter_json(tail, data, hidden):
 FILTERED = ("libraries", "search", "home/sections", "continue-watching")
 
 
-def home_feed_ids(libs, layout):
+def home_feed_ids(libs, layout, sections=None):
     """Shyni 홈 섹션이 쓰는 홈 전용 보기("최근 추가된 영화" 같은 라이브러리) id들.
-    같은 이름의 홈 섹션이 그 보기를 쓰면 홈 전용으로 본다 (Shyni 앱 사이드바에 안 나오는 것) - 이름만 같거나 보기만 같으면 아님"""
-    secs = (layout or {}).get("sections") if isinstance(layout, dict) else None
+    같은 이름의 홈 섹션이 그 보기를 쓰면 홈 전용으로 본다 (Shyni 앱 사이드바에 안 나오는 것) - 이름만 같거나 보기만 같으면 아님.
+    섹션 종류(preset_key)를 알면 "최근 추가"(recent_…) 섹션만 홈 전용 - 사용자가 라이브러리를 홈에 올린 섹션
+    ("드라마 방영중"처럼 이름·보기가 라이브러리와 같은 것)은 진짜 라이브러리라 사이드바에 그대로 둔다"""
+    secs = [s for s in ((layout or {}).get("sections") if isinstance(layout, dict) else None) or [] if isinstance(s, dict)]
+    more = [s for s in ((sections or {}).get("sections") if isinstance(sections, dict) else None) or [] if isinstance(s, dict)]
+    presets = {}                                  # 섹션 id·제목 -> preset_key (홈 구성에 없으면 홈 섹션 목록에서)
+    for s in secs + more:
+        if s.get("preset_key") is None:
+            continue
+        for k in (("id", s.get("id")), ("title", str(s.get("title") or "").strip())):
+            if k[1] not in (None, ""):
+                presets.setdefault(k, str(s.get("preset_key") or ""))
+    known = bool(presets)
+
+    def preset(s):
+        if s.get("preset_key") is not None:
+            return str(s.get("preset_key") or "")
+        return presets.get(("id", s.get("id")), presets.get(("title", str(s.get("title") or "").strip()), ""))
     out = set()
     for lib in libs if isinstance(libs, list) else []:
         if not isinstance(lib, dict):
             continue
         name = str(lib.get("name") or "").strip()
         views = {str(lib.get("library_view_id")), str(lib.get("id"))}
-        for s in secs or []:
-            if isinstance(s, dict) and str(s.get("title") or "").strip() == name and views & {str(v) for v in s.get("library_view_ids") or []}:
-                out.add(str(lib.get("id")))
+        for s in secs:
+            if str(s.get("title") or "").strip() == name and views & {str(v) for v in s.get("library_view_ids") or []}:
+                if not known or preset(s).startswith("recent_"):
+                    out.add(str(lib.get("id")))
     return out
 
 
@@ -292,7 +309,12 @@ class Client:
         """홈 전용 보기 id들 (홈 구성은 10분 기억)"""
         if time.time() - self.feeds_at > 600:
             try:
-                self.feeds = home_feed_ids(libs, await self.json("GET", "home/layout"))
+                layout = await self.json("GET", "home/layout")
+                try:
+                    sections = await self.json("GET", "home/sections")
+                except Exception:  # noqa: BLE001
+                    sections = None
+                self.feeds = home_feed_ids(libs, layout, sections)
             except Exception as e:  # noqa: BLE001
                 log.info("Shyni 홈 구성을 못 받음: %s", e)
             self.feeds_at = time.time()
