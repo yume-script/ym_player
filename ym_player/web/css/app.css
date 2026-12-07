@@ -479,6 +479,10 @@ body.lib-route .view-modes { display: block; border-bottom: 1px solid var(--bord
 .guide-ch-name .chno { font-size: 0.72rem; color: var(--accent); font-weight: 700; }
 .guide-ch-name .muted { font-size: 0.72rem; }
 .guide-via { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prio-list { list-style: none; margin: 0.5rem 0 0.75rem; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; max-width: 34rem; }
+.prio-item { display: flex; align-items: center; gap: 0.5rem; padding: 0.35rem 0.5rem; border: 1px solid var(--border); border-radius: var(--radius); }
+.prio-item .prio-no { color: var(--accent); font-weight: 700; min-width: 1.2rem; text-align: center; }
+.prio-item .prio-name { flex: 1; }
 .guide-via .via-tag { padding: 0 0.3em; border: 1px solid rgba(var(--fg-rgb), 0.25); border-radius: 4px; }
 .guide-via .via-tag.builtin { color: var(--accent); border-color: var(--accent); }
 .guide-via .via-alts { opacity: 0.8; }

@@ -459,7 +459,7 @@ async def _load_m3u(request, src, timeout=20):
         chans = _with_via(iptv.parse_m3u(src["m3u_text"], src["name"], src["id"]), "붙여 넣은 M3U")
         lists.append(chans)
         report.append({"url": "붙여 넣은 M3U", "ok": bool(chans), "count": len(chans), "error": "" if chans else "채널 0개"})
-    # 내장 라이브 (livetv.py - KBS·MBC·SBS 온에어). 같은 이름의 채널이 M3U에 있으면 그 채널의 첫 주소로 (_live_first)
+    # 내장 라이브 (livetv.py - KBS·MBC·SBS 온에어). 같은 이름의 채널이 M3U에도 있으면 어느 주소를 먼저 쓸지는 출처 순서로 (iptv.apply_priority)
     for prov in src.get("live") or []:
         label = f"내장 라이브 {livetv.PROVIDERS[prov]}"
         try:
@@ -473,7 +473,13 @@ async def _load_m3u(request, src, timeout=20):
         report.append({"url": label, "ok": bool(chans), "count": len(chans), "error": "" if chans else "채널 0개"})
     if not lists:
         raise RuntimeError(" / ".join(r["error"] for r in report) or "M3U 주소가 없습니다")
-    return _mark_mcast(_live_first(iptv.merge_channels(lists)), src["id"]), report
+    channels = _mark_mcast(iptv.merge_channels(lists), src["id"])
+    return iptv.apply_priority(channels, _iptv_priority()), report
+
+
+def _iptv_priority():
+    """설정 > 소스 > IPTV > [공통]의 출처 순서"""
+    return iptv.clean_priority(config_store.load().get("iptv_priority"))
 
 
 def _via_label(url):
@@ -492,23 +498,6 @@ def _via_label(url):
 def _with_via(channels, via):
     for ch in channels:
         ch["via"] = via
-    return channels
-
-
-def _live_first(channels):
-    """M3U(예: alive가 만든 목록)와 이름이 같은 내장 라이브 채널은 내장 라이브 주소를 먼저, M3U 주소는 예비로.
-    채널 id·순서·로고는 M3U 것 그대로 (즐겨찾기가 안 깨지게)"""
-    keys = ("url", "ua", "referer", "kind", "relay", "via")
-    for ch in channels:
-        alts = ch.get("alts") or []
-        i = next((n for n, a in enumerate(alts) if livetv.is_live_url(a.get("url"))), None)
-        if i is None or livetv.is_live_url(ch.get("url")):
-            continue
-        live = alts.pop(i)
-        alts.insert(0, {k: ch[k] for k in keys if ch.get(k)})
-        for k in keys:
-            ch.pop(k, None)
-        ch.update(live)
     return channels
 
 
@@ -549,6 +538,7 @@ def _m3u_cache_key(src):
     stamp = config_store.local_stamp(src.get("m3u"))
     if stamp:   # 이 서버 안의 파일: 고치면 새로
         key += ("files", stamp)
+    key += ("prio", ",".join(_iptv_priority()))   # 출처 순서를 바꾸면 새로
     if src.get("live"):   # 내장 라이브를 켜고 끄면 새로
         key += ("live", ",".join(src["live"]), bool(src.get("live_radio")))
     return key
@@ -743,6 +733,22 @@ def _epg_maker_state(app):
 @admin_only
 async def admin_epg_maker(request):
     return web.json_response(_epg_maker_state(request.app))
+
+
+@admin_only
+async def admin_iptv_priority(request):
+    """GET /api/admin/iptv-priority -> {"priority": [출처…], "origins": {키: 이름}}"""
+    return web.json_response({"success": True, "priority": _iptv_priority(), "origins": iptv.ORIGINS})
+
+
+@admin_only
+async def admin_iptv_priority_save(request):
+    """PUT /api/admin/iptv-priority {"priority": [출처…]} - 같은 채널에 주소가 여럿일 때 먼저 쓸 출처 순서"""
+    body = await request.json()
+    cfg = config_store.load()
+    cfg["iptv_priority"] = iptv.clean_priority((body or {}).get("priority"))
+    config_store.save(cfg)
+    return web.json_response({"success": True, "priority": cfg["iptv_priority"], "origins": iptv.ORIGINS})
 
 
 @admin_only
@@ -5241,6 +5247,8 @@ def create_app(require_auth=True):
     app.router.add_get("/api/stream", stream_proxy)
     app.router.add_get(r"/api/iptv/{sid}/mcast/{key:[0-9a-f]{10}}", iptv_mcast)
     app.router.add_get(r"/api/iptv/{sid}/live/{prov:kbs|mbc|sbs}/{ch:[\w.\-]{1,40}}", iptv_live)
+    app.router.add_get("/api/admin/iptv-priority", admin_iptv_priority)
+    app.router.add_put("/api/admin/iptv-priority", admin_iptv_priority_save)
     app.router.add_get("/api/admin/epg-maker", admin_epg_maker)
     app.router.add_put("/api/admin/epg-maker", admin_epg_maker_save)
     app.router.add_post("/api/admin/epg-maker/run", admin_epg_maker_run)

@@ -137,6 +137,56 @@ def merge_channels(lists):
     return merged
 
 
+# 같은 채널에 주소가 여럿일 때(여러 M3U·내장 라이브) 어느 출처의 주소를 먼저 쓸지 - 설정 > 소스 > IPTV > [공통]
+ORIGINS = {
+    "builtin": "내장 라이브 (KBS·MBC·SBS)",
+    "alive": "alive",
+    "mcast": "멀티캐스트 (집 안 IPTV)",
+    "m3u": "그 밖의 M3U (주소·파일·붙여 넣은 목록)",
+}
+DEFAULT_PRIORITY = ["builtin", "mcast", "alive", "m3u"]
+ADDR_KEYS = ("url", "ua", "referer", "kind", "relay", "via", "_mcast")
+
+
+def clean_priority(raw):
+    """출처 순서 목록 -> 알려진 것만, 빠진 것은 기본 순서대로 뒤에"""
+    got = [x for x in (raw if isinstance(raw, list) else []) if x in ORIGINS]
+    out = list(dict.fromkeys(got))
+    return out + [x for x in DEFAULT_PRIORITY if x not in out]
+
+
+def origin_of(entry):
+    """채널 주소 하나의 출처 (ORIGINS의 키)"""
+    url = str(entry.get("url") or "")
+    parts = url.split("/")
+    if len(parts) == 7 and parts[1:3] == ["api", "iptv"] and parts[4] == "live":
+        return "builtin"
+    if entry.get("_mcast") or entry.get("via") == "멀티캐스트" or url.lower().startswith(("udp://", "rtp://")):
+        return "mcast"
+    if entry.get("via") == "alive":
+        return "alive"
+    return "m3u"
+
+
+def apply_priority(channels, priority=None):
+    """채널마다 [첫 주소, 예비 주소…]를 출처 순서대로 다시 줄 세운다 (같은 출처끼리는 원래 순서 - M3U를 넣은 순서).
+    채널 id·이름·로고·자리는 그대로 (즐겨찾기가 안 깨지게)"""
+    rank = {k: i for i, k in enumerate(clean_priority(priority))}
+    for ch in channels:
+        alts = ch.get("alts") or []
+        if not alts:
+            continue
+        cands = [{k: ch[k] for k in ADDR_KEYS if k in ch}, *alts]
+        order = sorted(cands, key=lambda e: rank[origin_of(e)])   # (sorted는 같은 순위끼리 순서를 지킨다)
+        if order[0] is cands[0] and order == cands:
+            continue
+        for k in ADDR_KEYS:
+            ch.pop(k, None)
+        ch.update(order[0])
+        ch["alts"] = order[1:]
+    return channels
+
+
 def merge_epg(parsed_list):
     """parse_xmltv 결과 여러 개를 하나로. 같은 채널이 여러 편성표에 있으면 앞 편성표 것을 쓴다."""
     out = {"names": {}, "icons": {}, "programmes": {}}
