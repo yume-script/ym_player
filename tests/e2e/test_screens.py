@@ -1503,6 +1503,26 @@ def test_guide_shows_stream_origin(page, server, upstream):
     pasted = page.locator(".guide-row:has(.guide-ch-name b:text-is('붙인 채널')) .via-tag")
     assert pasted.inner_text() == "붙여 넣은 M3U"
 
+    # 출처 직접 고르기: 출처 줄을 누르면 고르는 창 -> 고른 출처로 바로 틀고, 그 채널은 다음에도 그 출처부터 (이 브라우저에 기억)
+    js_modules(page)
+    row.locator(".via-pick").click()
+    picks = page.locator(".modal .src-pick")
+    assert picks.count() == 2 and "기본" in picks.nth(0).inner_text() and "on" in (picks.nth(0).get_attribute("class") or "")
+    picks.nth(1).click()
+    page.wait_for_function("() => window._pl.pb && window._pl.pb.channel && window._pl.pb.channel.name === '뉴스 채널'")
+    first = page.evaluate("() => [window._pl.pb.url, window._pl.pb.altNote]")
+    assert first == ["http://127.0.0.1:9/backup.m3u8", "고른 출처 (붙여 넣은 M3U)"], first
+    page.evaluate("window._pl.stop()")
+    assert row.locator(".via-tag").inner_text() == "붙여 넣은 M3U" and "picked" in row.locator(".via-tag").get_attribute("class")
+    assert "backup.m3u8" in page.evaluate("() => JSON.stringify(JSON.parse(localStorage.getItem('yp_iptv_pick')))")
+    # 다시 [기본]으로
+    row.locator(".via-pick").click()
+    page.locator(".modal .src-pick").nth(0).click()
+    page.wait_for_function("() => window._pl.pb && window._pl.pb.altNote === ''")
+    page.evaluate("window._pl.stop()")
+    assert row.locator(".via-tag").inner_text() == "127.0.0.1"
+    assert page.evaluate("() => localStorage.getItem('yp_iptv_pick')") == "{}"
+
 
 def test_iptv_priority_card(page, server):
     """IPTV [공통] 탭의 출처 우선순위: 위·아래로 옮기고 저장"""
