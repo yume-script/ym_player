@@ -9,8 +9,11 @@
     {"id": "pod1", "type": "podcast", "name": "팟캐스트", "enabled": true,
      "feeds": [{"id": "주소에서 만든 id", "url": "https://.../rss", "title": "프로그램 이름"}]}
     {"id": "def456", "type": "iptv", "name": "개인", "enabled": true,
-     "m3u": "http://.../playlist.m3u", "epg": "http://.../epg.xml.gz"}
-        m3u/epg에는 주소를 한 줄에 하나씩 여러 개 넣을 수 있다 (합쳐서 한 채널 목록/편성표로 보여 줌)
+     "m3u": "http://.../playlist.m3u", "m3u_text": "#EXTM3U ...", "epg": "http://.../epg.xml.gz",
+     "iface": "", "transcode": "off", "hwaccel": "none", "height": 720, "device": "/dev/dri/renderD128"}
+        m3u/epg에는 주소를 한 줄에 하나씩 여러 개 넣을 수 있다 (합쳐서 한 채널 목록/편성표로 보여 줌).
+        m3u_text는 붙여 넣은(파일로 올린) M3U 내용. 채널 주소가 udp:// · rtp:// 멀티캐스트면 이 서버가 받아 보낸다
+        (udpcast.py - iface·transcode…는 그 설정). 예전의 "udp"(멀티캐스트 IPTV) 소스는 불러올 때 이 모양으로 바꾼다
 
 Plex 토큰은 브라우저로 내보내지 않는다(public_config가 has_token만 알려준다). 화면에서
 저장할 때 토큰 칸을 비워 보내면 기존 토큰을 그대로 둔다.
@@ -25,7 +28,7 @@ import uuid
 DATA_DIR = os.environ.get("MP_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
 
-SOURCE_TYPES = ("plex", "iptv", "telegram", "radio", "podcast", "cctv", "brunch", "recipe", "bookoasis", "kradio", "shyni", "udp")
+SOURCE_TYPES = ("plex", "iptv", "telegram", "radio", "podcast", "cctv", "brunch", "recipe", "bookoasis", "kradio", "shyni")
 _SECRET_FIELDS = ("token", "api_hash", "tmdb_key", "api_key", "password", "totp_secret", "session_token", "trust_cookies")
 _lock = threading.Lock()
 
@@ -45,6 +48,8 @@ def load():
         save(cfg)
     cfg.setdefault("client_id", str(uuid.uuid4()))
     cfg.setdefault("sources", [])
+    if _migrate(cfg):
+        save(cfg)
     return cfg
 
 
@@ -116,7 +121,25 @@ def clean_names(raw):
     return [{"from": k, "to": v} for k, v in out.items()][:500]
 
 
+def _udp_to_iptv(src):
+    """예전 "udp"(멀티캐스트 IPTV) 소스 -> IPTV 소스 (붙여 넣은 M3U는 m3u_text로). id는 그대로 - 즐겨찾기가 안 깨지게"""
+    return {**src, "type": "iptv", "m3u": "", "m3u_text": src.get("m3u") or ""}
+
+
+def _migrate(cfg):
+    """예전 설정을 지금 모양으로. 바꾼 것이 있으면 True"""
+    changed = False
+    sources = cfg.get("sources") if isinstance(cfg.get("sources"), list) else []
+    for i, s in enumerate(sources):
+        if isinstance(s, dict) and s.get("type") == "udp":
+            sources[i] = _udp_to_iptv(s)
+            changed = True
+    return changed
+
+
 def _clean_source(raw, old):
+    if raw.get("type") == "udp":   # (예전 화면이 보낸 것)
+        raw = _udp_to_iptv(raw)
     stype = raw.get("type")
     if stype not in SOURCE_TYPES:
         raise ValueError(f"알 수 없는 소스 종류: {stype}")
@@ -124,7 +147,7 @@ def _clean_source(raw, old):
         "id": str(raw.get("id") or secrets.token_hex(4)),
         "type": stype,
         "name": str(raw.get("name") or {"plex": "Plex", "iptv": "IPTV", "telegram": "Telegram", "radio": "라디오", "podcast": "팟캐스트", "cctv": "도로 CCTV",
-                                   "brunch": "브런치 연재", "recipe": "만개의레시피", "bookoasis": "BookOasis", "kradio": "공중파 라디오", "shyni": "Shyni", "udp": "멀티캐스트 IPTV"}[stype]).strip(),
+                                   "brunch": "브런치 연재", "recipe": "만개의레시피", "bookoasis": "BookOasis", "kradio": "공중파 라디오", "shyni": "Shyni"}[stype]).strip(),
         "enabled": bool(raw.get("enabled", True)),
     }
     # 사이드바·화면 제목에 쓸 아이콘(Font Awesome 이름)과 색 (비우면 소스 종류의 기본 아이콘·글자색)
@@ -192,20 +215,27 @@ def _clean_source(raw, old):
     elif stype == "kradio":
         src["logos"] = clean_logos(raw.get("logos"))   # 관리자가 정한 채널 로고 (없으면 화면이 글자 로고를 그린다)
         src["names"] = clean_names(raw.get("names"))   # 관리자가 바꾼 채널 이름 (주파수를 붙이는 등)
-    elif stype == "udp":
-        from .udpcast import clean_settings as clean_udp
-        try:
-            src.update(clean_udp(raw, old))
-        except ValueError as e:
-            raise ValueError(f"[{src['name']}] {e}")
     elif stype in ("brunch", "recipe"):
         pass   # 설정 칸 없음 (정해진 사이트의 공개 목록을 읽는다)
     elif stype == "podcast":
         from .podcast import clean_feeds   # (podcast가 config_store를 가져다 쓴다)
         src["feeds"] = clean_feeds(raw.get("feeds"))
     else:
+        from . import iptv, udpcast
         src["m3u"] = "\n".join(url_list(raw.get("m3u")))
         src["epg"] = "\n".join(url_list(raw.get("epg")))
+        # 붙여 넣은(파일로 올린) M3U 내용 - 주소로 받을 수 없는 목록 (셋톱박스용 멀티캐스트 목록 등)
+        text = str(raw.get("m3u_text") or "").replace("\r\n", "\n").strip()
+        if len(text.encode("utf-8")) > udpcast.M3U_MAX:
+            raise ValueError(f"[{src['name']}] 붙여 넣은 M3U가 너무 깁니다 (최대 {udpcast.M3U_MAX // 1024}KB).")
+        if text and not iptv.parse_m3u(text):
+            raise ValueError(f"[{src['name']}] 붙여 넣은 M3U에서 채널을 찾지 못했습니다 (#EXTINF 다음 줄에 주소).")
+        src["m3u_text"] = text
+        # 멀티캐스트(udp:// · rtp://) 채널을 받을 네트워크 카드·변환
+        try:
+            src.update(udpcast.clean_options(raw))
+        except ValueError as e:
+            raise ValueError(f"[{src['name']}] {e}")
         # 채팅 패널: 채널 이름이 접두어로 시작하면 재생 화면 오른쪽에 이 주소를 띄운다 (브라우저가 바로 엶 - 서버는 받지 않음).
         # 접두어가 비어 있으면 이 소스의 모든 채널
         chat_url = str(raw.get("chat_url") or "").strip()[:1000]
@@ -223,8 +253,8 @@ def _clean_source(raw, old):
         if host and not re.fullmatch(r"[a-z0-9.-]+", host):
             raise ValueError(f"[{src['name']}] 채팅 주소의 호스트는 bizchataicloud.com 같은 이름만 넣어 주세요.")
         src["chat_host"] = host
-        if not src["m3u"]:
-            raise ValueError(f"[{src['name']}] M3U 주소가 비어 있습니다.")
+        if not src["m3u"] and not src["m3u_text"]:
+            raise ValueError(f"[{src['name']}] M3U 주소도, 붙여 넣은 M3U도 비어 있습니다.")
     return src
 
 

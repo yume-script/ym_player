@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 241,
+        "version": "1.3.82",
+        "date": "2026-12-07",
+        "title": "멀티캐스트 IPTV를 IPTV 소스로 합침 - M3U 주소나 붙여 넣은(파일로 불러온) M3U에 udp:// · rtp:// 채널이 있으면 서버가 받아 재생. 예전 멀티캐스트 소스는 자동으로 IPTV로 옮김(즐겨찾기 유지)"
+    },
+    {
         "pr": 240,
         "version": "1.3.81",
         "date": "2026-12-07",

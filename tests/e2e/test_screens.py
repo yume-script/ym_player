@@ -1342,3 +1342,28 @@ def test_ios_home_screen_app_pip_message(browser, server):
         pg.evaluate("window._pl.stop()")
     finally:
         ctx.close()
+
+
+def test_iptv_with_multicast_channels(page, server, upstream):
+    """IPTV 소스 하나에 M3U 주소 + 붙여 넣은 멀티캐스트 목록: 채널이 합쳐지고, 멀티캐스트 채널은 서버가 받는 주소(mpegts)로 연다.
+    설정 화면에는 붙여 넣기 칸과 멀티캐스트 설정이 IPTV 안에 있고, 따로 "멀티캐스트" 탭은 없다"""
+    m3u = '#EXTM3U\n#EXTINF:-1 group-title="지상파",멀티캐스트 KBS\nudp://@239.192.67.100:49220\n'
+    set_sources(page, server, [{"id": "tv4", "type": "iptv", "name": "E2E TV4", "enabled": True, "m3u": f"{upstream.base}/list.m3u",
+                                "m3u_text": m3u, "iface": "192.168.0.20"}])
+    page.goto(server + "/#/live/tv4")
+    page.wait_for_selector("text=멀티캐스트 KBS", timeout=15000)
+    page.wait_for_selector("text=뉴스 채널", timeout=5000)        # (주소로 받은 M3U의 채널도 같이)
+    js_modules(page)
+    pb = page.evaluate("""() => { const p = window._reg.byId('tv4');
+        return p.loadChannels().then((chs) => { const b = p.getPlayback(chs.find((c) => c.name === '멀티캐스트 KBS'));
+            return {url: b.url, kind: b.kind, proxy: b.proxyUrl, raw: JSON.stringify(chs)}; }); }""")
+    assert pb["url"].startswith("/api/iptv/tv4/mcast/") and pb["kind"] == "ts" and pb["proxy"] == "", pb
+    assert "239.192.67.100" not in pb["raw"]                    # 멀티캐스트 주소는 브라우저로 안 보낸다
+
+    page.goto(server + "/#/settings")
+    page.wait_for_selector(".src-tabs")
+    assert "멀티캐스트" not in " ".join(page.locator(".src-tabs .tab").all_inner_texts())
+    page.locator(".src-tabs .tab:has-text('IPTV')").click()
+    page.wait_for_selector("textarea:has-text('udp://@239.192.67.100:49220')", timeout=5000)
+    assert page.locator("details:has(summary:has-text('멀티캐스트 채널'))").evaluate("e => e.open")
+    assert page.locator("input[value='192.168.0.20']").count() == 1
