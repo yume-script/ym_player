@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 246,
+        "version": "1.3.87",
+        "date": "2026-12-07",
+        "title": "IPTV - M3U·EPG 주소 칸에 이 서버 안의 파일 경로도 (/경로/파일.m3u, file://, 데이터 폴더 기준 상대 경로 - 고치면 바로 새로 읽음)"
+    },
+    {
         "pr": 245,
         "version": "1.3.86",
         "date": "2026-12-07",

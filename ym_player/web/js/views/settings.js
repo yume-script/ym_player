@@ -782,13 +782,14 @@ export async function renderSettings(main, _params, query, ctx) {
             ] : [
                 field('M3U 주소', bindInput(src, 'm3u', h('textarea', {
                     class: 'input url-list', rows: Math.max(2, (src.m3u || '').split('\n').length), spellcheck: false, text: src.m3u || '',
-                    placeholder: 'https://iptv-org.github.io/iptv/countries/kr.m3u\n(여러 개면 한 줄에 하나씩)',
-                })), '여러 개를 넣으면 한 채널 목록으로 합칩니다. 같은 채널은 위 주소의 것을 쓰고, 아래 주소는 예비로 둡니다.'),
+                    placeholder: 'https://iptv-org.github.io/iptv/countries/kr.m3u\n/home/me/iptv/my.m3u (이 서버 안의 파일)\n(여러 개면 한 줄에 하나씩)',
+                })), '여러 개를 넣으면 한 채널 목록으로 합칩니다. 같은 채널은 위 주소의 것을 쓰고, 아래 주소는 예비로 둡니다. '
+                    + '이 서버 안의 파일은 경로를 그대로 넣습니다 (/경로/파일.m3u, file:///경로, 또는 데이터 폴더 기준 상대 경로 - 도커면 컨테이너 안의 경로). 파일을 고치면 다음에 열 때 새로 읽습니다.'),
                 m3uTextField(src),
                 field('EPG(XMLTV) 주소', bindInput(src, 'epg', h('textarea', {
                     class: 'input url-list', rows: Math.max(1, (src.epg || '').split('\n').length), spellcheck: false, text: src.epg || '',
                     placeholder: '선택 - .xml 또는 .xml.gz (여러 개면 한 줄에 하나씩)',
-                })), '편성표 채널 매칭: tvg-id → 채널 표시명 순서로 찾습니다.'),
+                })), '편성표 채널 매칭: tvg-id → 채널 표시명 순서로 찾습니다. 이 서버 안의 파일(.xml · .xml.gz)도 경로로 넣을 수 있습니다.'),
                 h('label', { class: 'check' }, bindInput(src, 'epg_builtin', h('input', { type: 'checkbox', checked: !!src.epg_builtin }), 'checked'),
                     ' 내장 EPG 사용 (위 "내장 EPG"가 이 소스의 채널 이름으로 만든 편성표를 합침)'),
                 h('div', { class: 'row-2' },

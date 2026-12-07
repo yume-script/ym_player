@@ -407,10 +407,25 @@ async def _fetch_all(request, urls, timeout):
 
     async def one(url):
         try:
+            path = config_store.local_path(url)
+            if path is not None:   # 이 서버 안의 파일 (M3U·EPG)
+                return url, await asyncio.to_thread(_read_local, path)
             return url, await _fetch_bytes(app[HTTP], url, timeout=timeout)
         except Exception as e:  # 네트워크 오류 종류가 많아서 넓게 잡는다
             return url, e
     return await asyncio.gather(*(one(u) for u in urls))
+
+
+def _read_local(path, max_bytes=TEXT_MAX_BYTES):
+    """이 서버 안의 M3U·EPG 파일 읽기 (.m3u·.m3u8·.txt·.xml·.gz만, 너무 크면 거절)"""
+    if not path.lower().endswith(config_store.LOCAL_EXTS):
+        raise RuntimeError(f"{'·'.join(config_store.LOCAL_EXTS)} 파일만 읽습니다")
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"이 서버에 파일이 없습니다: {path}")
+    if os.path.getsize(path) > max_bytes:
+        raise RuntimeError(f"파일이 너무 큽니다 (최대 {max_bytes // 1024 // 1024}MB)")
+    with open(path, "rb") as f:
+        return f.read()
 
 
 def _fetch_error(e):
@@ -506,6 +521,9 @@ def _m3u_cache_key(src):
     """채널 목록 기억 키 (붙여 넣은 M3U가 바뀌어도 새로)"""
     text = src.get("m3u_text")
     key = (src["id"], src.get("m3u", "")) if not text else (src["id"], src.get("m3u", ""), hashlib.sha1(text.encode()).hexdigest()[:16])
+    stamp = config_store.local_stamp(src.get("m3u"))
+    if stamp:   # 이 서버 안의 파일: 고치면 새로
+        key += ("files", stamp)
     if src.get("live"):   # 내장 라이브를 켜고 끄면 새로
         key += ("live", ",".join(src["live"]), bool(src.get("live_radio")))
     return key
@@ -613,6 +631,9 @@ async def _iptv_epg_cached(app, src, force=False):
     urls = config_store.url_list(src.get("epg"))
     builtin = bool(src.get("epg_builtin"))
     key = (src["id"], src.get("epg", "")) if not builtin else (src["id"], src.get("epg", ""), "builtin", epgmaker.xml_mtime())
+    stamp = config_store.local_stamp(src.get("epg"))
+    if stamp:   # 이 서버 안의 파일: 고치면 새로
+        key += ("files", stamp)
     return await _swr(app, app[EPG_CACHE], "epg", key, EPG_CACHE_SEC, lambda: _iptv_epg_data(app, urls, builtin), force=force)
 
 

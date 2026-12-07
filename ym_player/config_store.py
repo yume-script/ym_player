@@ -224,6 +224,8 @@ def _clean_source(raw, old):
         from . import iptv, udpcast
         src["m3u"] = "\n".join(url_list(raw.get("m3u")))
         src["epg"] = "\n".join(url_list(raw.get("epg")))
+        check_local_list(src["m3u"], f"[{src['name']}] M3U 주소")
+        check_local_list(src["epg"], f"[{src['name']}] EPG 주소")
         # 붙여 넣은(파일로 올린) M3U 내용 - 주소로 받을 수 없는 목록 (셋톱박스용 멀티캐스트 목록 등)
         text = str(raw.get("m3u_text") or "").replace("\r\n", "\n").strip()
         if len(text.encode("utf-8")) > udpcast.M3U_MAX:
@@ -312,6 +314,48 @@ def url_list(value):
         if line and not line.startswith("#") and line not in out:
             out.append(line)
     return out
+
+
+LOCAL_EXTS = (".m3u", ".m3u8", ".txt", ".xml", ".gz", ".xmltv")
+
+
+def local_path(entry):
+    """M3U/EPG 칸의 한 줄이 이 서버 안의 파일이면 그 절대 경로, 주소(http:// 등)면 None.
+    file:///경로, /절대/경로, C:\경로, 상대 경로(데이터 폴더 기준 - 도커면 볼륨 안) 모두 된다"""
+    entry = str(entry or "").strip()
+    if entry.lower().startswith("file://"):
+        from urllib.parse import unquote, urlparse
+        entry = unquote(urlparse(entry).path)
+        if re.match(r"^/[A-Za-z]:[/\\]", entry):   # file:///C:/… (윈도우)
+            entry = entry[1:]
+    elif "://" in entry:
+        return None
+    entry = os.path.expanduser(entry)
+    if not os.path.isabs(entry):
+        entry = os.path.join(DATA_DIR, entry)
+    return os.path.normpath(entry)
+
+
+def check_local_list(value, label):
+    """칸 안의 파일 줄이 받을 수 있는 종류(.m3u·.m3u8·.txt·.xml·.gz)인지 - 아니면 ValueError"""
+    for line in url_list(value):
+        path = local_path(line)
+        if path is not None and not path.lower().endswith(LOCAL_EXTS):
+            raise ValueError(f"{label}: 이 서버 안의 파일은 {'·'.join(LOCAL_EXTS)} 파일만 읽습니다 ({line}).")
+
+
+def local_stamp(value):
+    """칸 안의 파일들의 (경로, 고친 시각, 크기) - 파일을 고치면 기억해 둔 목록을 새로 읽게 (캐시 키에 넣는다)"""
+    out = []
+    for line in url_list(value):
+        path = local_path(line)
+        if path is not None:
+            try:
+                st = os.stat(path)
+                out.append((path, st.st_mtime_ns, st.st_size))
+            except OSError:
+                out.append((path, 0, 0))
+    return tuple(out)
 
 
 def replace_sources(cfg, raw_sources):
