@@ -1577,8 +1577,9 @@ async function renderEpgMaker(box) {
     const provIns = d.providers.map((p) => [p, h('input', { type: 'checkbox', checked: st.providers.includes(p) })]);
     const hourIn = h('select', { class: 'select' }, Array.from({ length: 24 }, (_, i) => h('option', { value: String(i), text: `${i}시`, selected: st.hour === i })));
     const proxyIn = h('input', { class: 'input', value: st.proxy || '', placeholder: '선택 - http://… 또는 socks5://… (해외 서버에서 웨이브가 막힐 때)', spellcheck: false });
+    const timeoutIn = h('input', { class: 'input', type: 'number', min: '10', max: '360', step: '5', value: String(st.timeout ?? 60) });
     const body = () => ({ enabled: onIn.checked, mode: modeIn.value, providers: provIns.filter(([, c]) => c.checked).map(([p]) => p),
-        hour: Number(hourIn.value), proxy: proxyIn.value.trim() });
+        hour: Number(hourIn.value), timeout: Number(timeoutIn.value), proxy: proxyIn.value.trim() });
     const out = h('div', { class: 'cloud-test' });
     const when = (t) => (t ? new Date(t * 1000).toLocaleString() : '');
     const showStatus = (x) => {
@@ -1621,6 +1622,7 @@ async function renderEpgMaker(box) {
             + '매일 정한 시각에 새로 만들고, 다른 프로그램에서는 /api/epg/xmltv.xml (로그인 필요)로 받을 수 있습니다.' }),
         h('label', { class: 'check' }, onIn, ' 켜기 (매일 자동으로 만들기)'),
         h('div', { class: 'row-2' }, field('만들 채널', modeIn), field('매일 만들 시각', hourIn)),
+        field('시간 제한 (분)', timeoutIn, '편성표를 받는 데 이보다 오래 걸리면 멈추고 실패로 칩니다 (10~360분). 채널이 많거나 "모든 채널"이면 넉넉하게.'),
         field('편성표를 받을 곳 (위가 먼저)', h('div', { class: 'row-gap epg-providers' },
             ...provIns.map(([p, c]) => h('label', { class: 'check' }, c, ` ${NAMES[p] || p}`)))),
         field('웨이브 프록시', proxyIn, '웨이브는 해외(오라클 등) 서버에서 막힙니다. 프록시가 없으면 웨이브를 끄세요.'),

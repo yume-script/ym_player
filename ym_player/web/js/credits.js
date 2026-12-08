@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 265,
+        "version": "1.4.5",
+        "date": "2026-12-08",
+        "title": "내장 EPG 시간 제한을 설정으로 (기본 60분, 10~360분) - 편성표 받기가 30분을 넘으면 실패하던 것"
+    },
+    {
         "pr": 264,
         "version": "1.4.4",
         "date": "2026-12-08",
