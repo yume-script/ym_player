@@ -276,6 +276,16 @@ export class PlexProvider {
         return items.length ? [{ title: '최근 추가된 음악', source: this.name, items, recent: true, music: true }] : [];
     }
 
+    /** 홈 "최근 추가"에 쓸 그 라이브러리의 최근 추가 (음악은 앨범, 그 밖은 Plex의 최근 추가 - TV는 새 회차) */
+    async recentOfLibrary(libId) {
+        const lib = (await this.getLibraries()).find((l) => String(l.id) === String(libId));   // (설정에서 숨긴 라이브러리는 없음)
+        if (!lib) return [];
+        const mc = lib.type === 'artist'
+            ? await this.req(`/library/sections/${libId}/all`, { type: 9, sort: 'addedAt:desc', 'X-Plex-Container-Start': 0, 'X-Plex-Container-Size': 18 })
+            : await this.req(`/library/sections/${libId}/recentlyAdded`, { 'X-Plex-Container-Start': 0, 'X-Plex-Container-Size': 18 });
+        return (mc.Metadata || []).filter((m) => this.visible(m)).map((m) => this.toItem(m));
+    }
+
     async getLibraryHubs(libId) {
         const mc = await this.req(`/hubs/sections/${libId}`, { count: 18 });
         return (mc.Hub || [])

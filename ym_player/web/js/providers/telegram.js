@@ -321,6 +321,12 @@ export class TelegramProvider {
         return hubs;
     }
 
+    /** 홈 "새 영상"에 쓸 그 채널의 최근 것 */
+    async recentOfLibrary(channel) {
+        const { items } = await this.getLibraryItems(channel, { start: 0, size: 18 });
+        return items;
+    }
+
     /** 정렬 ([값, 이름, 기본 방향] - 같은 항목을 다시 누르면 방향이 바뀐다) */
     librarySorts() {
         return [['added', '추가된 날짜', 'desc'], ['title', '제목']];

@@ -702,6 +702,9 @@ def test_home_recent_split_by_source_kind(page, server, upstream):
                  "Metadata": [{"ratingKey": "500", "key": "/library/metadata/500", "title": "플렉스 영화", "type": "movie", "addedAt": 1764200000}]},
                 {"hubIdentifier": "home.music.recent.played", "title": "최근 재생한 음악", "type": "album",   # 새로 들어온 것이 아님
                  "Metadata": [{"ratingKey": "700", "key": "/library/metadata/700", "title": "들었던 앨범", "type": "album", "addedAt": 1764300000}]}]}})
+        if "/library/sections/1/recentlyAdded" in u:                                             # 영화 라이브러리의 최근 추가
+            return r.fulfill(json={"MediaContainer": {"Metadata": [{"ratingKey": "501", "key": "/library/metadata/501", "title": "라이브러리 영화",
+                                                                    "type": "movie", "addedAt": 1764400000, "librarySectionID": 1}]}})
         if "/library/sections/3/all" in u:                                                       # 음악 라이브러리의 최근 추가 앨범
             return r.fulfill(json={"MediaContainer": {"Metadata": [{"ratingKey": "800", "key": "/library/metadata/800", "title": "새 앨범",
                                                                     "type": "album", "addedAt": 1764250000, "librarySectionID": 3}]}})
@@ -731,7 +734,21 @@ def test_home_recent_split_by_source_kind(page, server, upstream):
     page.wait_for_timeout(500)
     assert page.locator(".row-head h3:text-is('텔레그램 새 영상')").count() == 0
     assert page.locator(".row-head h3:text-is('새로 올라온 것')").count() == 1
-    page.evaluate("fetch('/api/me/prefs', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({home_hidden: []})})")
+
+    # 최근 추가에 쓸 라이브러리 고르기: Plex는 '영화'만 -> 그 라이브러리의 최근 추가로 (음악 앨범은 빠짐), 텔레그램은 다 켜 두면 그대로
+    page.click(".home-foot button")
+    box = page.locator(".home-lib-box:has(.home-lib-name:text-is('우리집 Plex'))")
+    box.locator(".home-src-row:has-text('음악') input").wait_for(timeout=10000)
+    assert box.locator(".home-src-row:has-text('영화') input").is_checked()
+    box.locator(".home-src-row:has-text('음악') input").uncheck()
+    page.locator(".home-lib-box:has(.home-lib-name:text-is('Telegram')) .home-src-row:has-text('예능')").wait_for(timeout=10000)
+    page.click(".modal button:has-text('저장')")
+    page.wait_for_function("() => document.body.innerText.includes('라이브러리 영화')", timeout=15000)
+    assert "라이브러리 영화" in row("Plex 최근 추가").inner_text() and "새 앨범" not in row("Plex 최근 추가").inner_text()
+    assert "라이브러리 영화" in row("새로 올라온 것").inner_text() and "텔레 새 것" in row("새로 올라온 것").inner_text()
+    saved = page.evaluate("fetch('/api/me/prefs').then(r => r.json())")
+    assert saved["prefs"]["home_recent_libs"] == {"px": ["1"]}, saved
+    page.evaluate("fetch('/api/me/prefs', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({home_hidden: [], home_recent_libs: {}})})")
 
 
 def test_plex_direct_fails_then_plex_transcode(page, server, upstream):
