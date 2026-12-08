@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 257,
+        "version": "1.3.98",
+        "date": "2026-12-08",
+        "title": "홈 최근 추가: 라이브러리마다 [합친 줄에]와 [따로 한 줄]을 각각 - 따로 한 줄을 켠 라이브러리는 '영화 최근 추가 · 소스' 줄이 홈에 따로 생긴다 (합친 줄과 둘 다 가능)"
+    },
+    {
         "pr": 256,
         "version": "1.3.97",
         "date": "2026-12-08",

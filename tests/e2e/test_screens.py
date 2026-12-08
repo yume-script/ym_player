@@ -738,17 +738,23 @@ def test_home_recent_split_by_source_kind(page, server, upstream):
     # 최근 추가에 쓸 라이브러리 고르기: Plex는 '영화'만 -> 그 라이브러리의 최근 추가로 (음악 앨범은 빠짐), 텔레그램은 다 켜 두면 그대로
     page.click(".home-foot button")
     box = page.locator(".home-lib-box:has(.home-lib-name:text-is('우리집 Plex'))")
-    box.locator(".home-src-row:has-text('음악') input").wait_for(timeout=10000)
-    assert box.locator(".home-src-row:has-text('영화') input").is_checked()
-    box.locator(".home-src-row:has-text('음악') input").uncheck()
-    page.locator(".home-lib-box:has(.home-lib-name:text-is('Telegram')) .home-src-row:has-text('예능')").wait_for(timeout=10000)
+    box.locator(".home-lib-row:has-text('음악') .lib-merge").wait_for(timeout=10000)
+    assert box.locator(".home-lib-row:has-text('영화') .lib-merge").is_checked()
+    assert not box.locator(".home-lib-row:has-text('영화') .lib-own").is_checked()
+    box.locator(".home-lib-row:has-text('음악') .lib-merge").uncheck()
+    box.locator(".home-lib-row:has-text('영화') .lib-own").check()                 # 영화는 따로 한 줄로도
+    page.locator(".home-lib-box:has(.home-lib-name:text-is('Telegram')) .home-lib-row:has-text('예능')").wait_for(timeout=10000)
     page.click(".modal button:has-text('저장')")
     page.wait_for_function("() => document.body.innerText.includes('라이브러리 영화')", timeout=15000)
     assert "라이브러리 영화" in row("Plex 최근 추가").inner_text() and "새 앨범" not in row("Plex 최근 추가").inner_text()
     assert "라이브러리 영화" in row("새로 올라온 것").inner_text() and "텔레 새 것" in row("새로 올라온 것").inner_text()
     saved = page.evaluate("fetch('/api/me/prefs').then(r => r.json())")
-    assert saved["prefs"]["home_recent_libs"] == {"px": ["1"]}, saved
-    page.evaluate("fetch('/api/me/prefs', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({home_hidden: [], home_recent_libs: {}})})")
+    assert saved["prefs"]["home_recent_libs"] == {"px": ["1"]} and saved["prefs"]["home_recent_rows"] == {"px": ["1"]}, saved
+    own = page.locator(".home-lib-rows .home-slot:has(.row-head h3:has-text('영화 최근 추가'))")
+    own.wait_for(timeout=10000)
+    assert "라이브러리 영화" in own.inner_text() and "우리집 Plex" in own.inner_text()
+    assert "라이브러리 영화" in row("Plex 최근 추가").inner_text()                   # 합친 줄에도 그대로
+    page.evaluate("fetch('/api/me/prefs', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({home_hidden: [], home_recent_libs: {}, home_recent_rows: {}})})")
 
 
 def test_plex_direct_fails_then_plex_transcode(page, server, upstream):
