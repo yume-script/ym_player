@@ -3,6 +3,7 @@
 Plex·텔레그램은 서버가 없으니 브라우저에서 그 API 응답을 흉내 낸다 (page.route). 나머지는 실제 서버 그대로.
 """
 import os
+import re
 
 import pytest
 
@@ -201,7 +202,9 @@ def test_live_next_schedule(page, server, upstream):
     page.click(".ltv-ch:has-text('뉴스 채널')")
     page.wait_for_selector(".ltv-now-title", timeout=10000)
     now = page.locator(".ltv-now").inner_text()
-    assert "지금 방송" in now and "아침 뉴스" in now and "뉴스" in now and "40분 남음" in now
+    assert "지금 방송" in now and "아침 뉴스" in now and "뉴스" in now
+    left = re.search(r"(\d+)분 남음", now)                                    # 편성표는 서버가 받은 시각 기준 (캐시로 몇 분 늦을 수 있음)
+    assert left and 30 <= int(left.group(1)) <= 40, now
     nxt = [x.strip() for x in page.locator(".ltv-next-list li .ltv-next-title").all_inner_texts()]
     assert nxt == ["날씨와 생활", "다큐 세상", "저녁 뉴스", "주말 영화"]
     assert page.locator(".ltv-next-time").count() == 4
