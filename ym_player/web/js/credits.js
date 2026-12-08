@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 266,
+        "version": "1.4.6",
+        "date": "2026-12-08",
+        "title": "내장 EPG 만들 때를 crontab 형식(분 시 일 월 요일)으로 - 하루에 여러 번도 (예: 0 4,16 * * *), 설정 화면에 다음 만들 때 3개"
+    },
+    {
         "pr": 265,
         "version": "1.4.5",
         "date": "2026-12-08",

@@ -1575,15 +1575,19 @@ async function renderEpgMaker(box) {
     const modeIn = h('select', { class: 'select' }, [['match', 'IPTV 채널 이름에 맞는 채널만 (권장)'], ['all', '고른 제공자의 모든 채널 (오래 걸림)']]
         .map(([v, label]) => h('option', { value: v, text: label, selected: st.mode === v })));
     const provIns = d.providers.map((p) => [p, h('input', { type: 'checkbox', checked: st.providers.includes(p) })]);
-    const hourIn = h('select', { class: 'select' }, Array.from({ length: 24 }, (_, i) => h('option', { value: String(i), text: `${i}시`, selected: st.hour === i })));
+    const cronIn = h('input', { class: 'input mono', value: st.cron || '0 4 * * *', placeholder: '0 4 * * *', spellcheck: false, list: 'epg-cron-presets' });
+    const cronPresets = h('datalist', { id: 'epg-cron-presets' }, [['0 4 * * *', '매일 4시'], ['0 4,16 * * *', '매일 4시·16시'],
+        ['0 */6 * * *', '6시간마다'], ['30 3 * * 1-5', '평일 3시 30분']].map(([v, label]) => h('option', { value: v, label })));
+    const nextOut = h('div', { class: 'muted small epg-next' });
     const proxyIn = h('input', { class: 'input', value: st.proxy || '', placeholder: '선택 - http://… 또는 socks5://… (해외 서버에서 웨이브가 막힐 때)', spellcheck: false });
     const timeoutIn = h('input', { class: 'input', type: 'number', min: '10', max: '360', step: '5', value: String(st.timeout ?? 60) });
     const body = () => ({ enabled: onIn.checked, mode: modeIn.value, providers: provIns.filter(([, c]) => c.checked).map(([p]) => p),
-        hour: Number(hourIn.value), timeout: Number(timeoutIn.value), proxy: proxyIn.value.trim() });
+        cron: cronIn.value.trim(), timeout: Number(timeoutIn.value), proxy: proxyIn.value.trim() });
     const out = h('div', { class: 'cloud-test' });
     const when = (t) => (t ? new Date(t * 1000).toLocaleString() : '');
     const showStatus = (x) => {
         const s = x.status || {};
+        clear(nextOut).append((x.next_runs || []).length ? `다음: ${x.next_runs.map(when).join(' · ')}` : '');
         const rows = [];
         if (x.running) rows.push(h('p', { class: 'muted' }, icon('circle-notch', 'fa-spin'), ' 만드는 중...', ...(x.log || []).slice(-3).map((l) => h('div', { class: 'muted small', text: l }))));
         if (s.at) rows.push(h('p', { class: 'cloud-ok' }, icon('circle-check'), ` 마지막으로 만든 편성표: ${when(s.at)} · 채널 ${s.matched ?? '?'}개 · 프로그램 ${s.programmes ?? 0}개`));
@@ -1619,9 +1623,11 @@ async function renderEpgMaker(box) {
         h('h3', { class: 'pane-title' }, icon('calendar-days'), ' 내장 EPG (epg2xml)'),
         h('p', { class: 'field-hint', text: 'KT·LG U+·SK Btv·다음·네이버·티빙·웨이브·SPOTV의 편성표를 이 서버가 받아 XMLTV로 만듭니다 (epg2xml, 예전 myepg 플러그인). '
             + '아래 IPTV 소스에서 "내장 EPG 사용"을 켜면 그 소스의 채널 이름에 맞는 채널을 위 순서(웨이브 → … → 네이버)로 찾아 편성표에 합칩니다. '
-            + '매일 정한 시각에 새로 만들고, 다른 프로그램에서는 /api/epg/xmltv.xml (로그인 필요)로 받을 수 있습니다.' }),
-        h('label', { class: 'check' }, onIn, ' 켜기 (매일 자동으로 만들기)'),
-        h('div', { class: 'row-2' }, field('만들 채널', modeIn), field('매일 만들 시각', hourIn)),
+            + '정한 때(crontab)마다 새로 만들고, 다른 프로그램에서는 /api/epg/xmltv.xml (로그인 필요)로 받을 수 있습니다.' }),
+        h('label', { class: 'check' }, onIn, ' 켜기 (정한 때마다 자동으로 만들기)'),
+        field('만들 채널', modeIn),
+        field('만들 때 (crontab: 분 시 일 월 요일)', h('div', {}, cronIn, cronPresets, nextOut),
+            '예: 0 4 * * * = 매일 4시 · 0 4,16 * * * = 매일 4시와 16시 · 0 */6 * * * = 6시간마다 · 30 3 * * 1-5 = 평일 3시 30분. 시각은 서버 TZ (없으면 한국 시간).'),
         field('시간 제한 (분)', timeoutIn, '편성표를 받는 데 이보다 오래 걸리면 멈추고 실패로 칩니다 (10~360분). 채널이 많거나 "모든 채널"이면 넉넉하게.'),
         field('편성표를 받을 곳 (위가 먼저)', h('div', { class: 'row-gap epg-providers' },
             ...provIns.map(([p, c]) => h('label', { class: 'check' }, c, ` ${NAMES[p] || p}`)))),

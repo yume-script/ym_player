@@ -730,7 +730,7 @@ async def _epg_maker_start(app):
 
 
 async def _epg_maker_loop(app):
-    """10분마다: 켜 있고 만들 때가 됐으면 만든다 (매일 정한 시각, 만든 것이 없으면 바로)"""
+    """1분마다: 켜 있고 만들 때가 됐으면 만든다 (crontab으로 정한 때, 만든 것이 없으면 바로)"""
     await asyncio.sleep(30)
     while True:
         try:
@@ -740,11 +740,13 @@ async def _epg_maker_loop(app):
             raise
         except Exception as e:  # noqa: BLE001
             log.warning("[내장 EPG] %s", e)
-        await asyncio.sleep(600)
+        await asyncio.sleep(60)
 
 
 def _epg_maker_state(app):
-    return {"success": True, "settings": epgmaker.load_settings(), "status": epgmaker.load_status(),
+    settings = epgmaker.load_settings()
+    return {"success": True, "settings": settings, "status": epgmaker.load_status(),
+            "next_runs": epgmaker.next_runs(settings["cron"]) if settings["enabled"] else [],
             "running": app[EPG_MAKER].running(), "log": app[EPG_MAKER].log_tail[-15:] if app[EPG_MAKER].running() else [],
             "providers": list(epgmaker.PROVIDERS), "has_xml": bool(epgmaker.xml_mtime())}
 

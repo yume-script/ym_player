@@ -71,9 +71,9 @@ def test_match_channels_priority_and_names():
 def test_settings_and_config():
     st = epgmaker.clean_settings({})
     assert st == {"enabled": False, "mode": "match", "providers": ["TVING", "SPOTV", "KT", "LG", "SK", "DAUM", "NAVER"],
-                  "hour": 4, "timeout": 60, "proxy": ""}
+                  "cron": "0 4 * * *", "timeout": 60, "proxy": ""}
     st = epgmaker.clean_settings({"enabled": 1, "mode": "x", "providers": ["NAVER", "BAD", "WAVVE"], "hour": 30, "proxy": "socks5://h:1"})
-    assert st["providers"] == ["WAVVE", "NAVER"] and st["mode"] == "match" and st["hour"] == 4
+    assert st["providers"] == ["WAVVE", "NAVER"] and st["mode"] == "match" and st["cron"] == "0 4 * * *"
     assert epgmaker.clean_settings({"timeout": "90"})["timeout"] == 90
     assert epgmaker.clean_settings({"timeout": 1})["timeout"] == 10          # 10~360분
     assert epgmaker.clean_settings({"timeout": 9999})["timeout"] == 360
@@ -139,8 +139,31 @@ def test_due_retries_failure(fake, monkeypatch):
 def test_scheduled_at_uses_korea_time_without_tz(monkeypatch):
     monkeypatch.delenv("TZ", raising=False)
     now = datetime(2026, 12, 8, 4, 30, tzinfo=iptv.DEFAULT_TZ).timestamp()
-    assert epgmaker.scheduled_at(4, now) == datetime(2026, 12, 8, 4, 0, tzinfo=iptv.DEFAULT_TZ).timestamp()
-    assert epgmaker.scheduled_at(5, now) == datetime(2026, 12, 7, 5, 0, tzinfo=iptv.DEFAULT_TZ).timestamp()
+    assert epgmaker.scheduled_at("0 4 * * *", now) == datetime(2026, 12, 8, 4, 0, tzinfo=iptv.DEFAULT_TZ).timestamp()
+    assert epgmaker.scheduled_at("0 5 * * *", now) == datetime(2026, 12, 7, 5, 0, tzinfo=iptv.DEFAULT_TZ).timestamp()
+
+
+def test_cron_settings():
+    assert epgmaker.clean_settings({"hour": 7})["cron"] == "0 7 * * *"           # 예전 설정
+    assert epgmaker.clean_settings({"cron": " 0  4,16 * * * "})["cron"] == "0 4,16 * * *"
+    for bad in ("0 4 * *", "61 4 * * *", "0 4 30 2 *", "x * * * *", "0 */0 * * *"):
+        with pytest.raises(ValueError):
+            epgmaker.clean_settings({"cron": bad})
+
+
+def test_due_several_times_a_day(fake, monkeypatch):
+    """하루 여러 번: 4시에 만들었어도 16시가 지나면 다시"""
+    monkeypatch.delenv("TZ", raising=False)
+    m = epgmaker.EpgMaker()
+    st = epgmaker.clean_settings({"enabled": True, "cron": "0 4,16 * * *", "providers": ["NAVER"]})
+    os.makedirs(epgmaker.workdir(), exist_ok=True)
+    open(epgmaker.xml_path(), "w").write("<tv/>")
+    t = lambda h, mi=0: datetime(2026, 12, 8, h, mi, tzinfo=iptv.DEFAULT_TZ).timestamp()   # noqa: E731
+    _status(ok=True, at=t(4, 5), finished=t(4, 5))
+    assert not m.due(st, now=t(15, 59))
+    assert m.due(st, now=t(16, 0))
+    nxt = epgmaker.next_runs("0 4,16 * * *", now=t(4, 5))
+    assert nxt == [t(16), t(4) + 86400, t(16) + 86400]
 
 
 def test_server_builds_and_merges_into_iptv_epg(fake):
