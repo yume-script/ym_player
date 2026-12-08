@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 260,
+        "version": "1.4.0",
+        "date": "2026-12-08",
+        "title": "IPTV 내장 라이브에 웨이브: 내 웨이브 아이디·비밀번호로 로그인해 라이브 채널을 넣음 - DRM 채널은 재생하지 않고 [웨이브에서 보기]로 웨이브 사이트를 엶 (비밀번호는 서버에만 저장)"
+    },
+    {
         "pr": 258,
         "version": "1.3.99",
         "date": "2026-12-08",

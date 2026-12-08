@@ -201,6 +201,7 @@ export async function renderLive(main, [onlyPid], _query, ctx) {
                 h('div', { class: 'guide-ch-name' },
                     channel.chno ? h('span', { class: 'chno', text: channel.chno }) : null,
                     h('b', { text: channel.name }),
+                    channel.drm ? h('span', { class: 'ch-drm', title: 'DRM(복제 방지) 채널 - 누르면 웨이브에서 엽니다' }, icon('lock')) : null,
                     viaEl),
                 star),
             progsFor(provider, channel));

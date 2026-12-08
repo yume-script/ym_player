@@ -329,10 +329,12 @@ def _xml_escape(value):
     return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def stream_proxy_url(target, ua="", referer=""):
+def stream_proxy_url(target, ua="", referer="", cookie=""):
     url = "/api/stream?url=" + quote(target, safe="")
     if ua:
         url += "&ua=" + quote(ua, safe="")
     if referer:
         url += "&ref=" + quote(referer, safe="")
+    if cookie:   # (웨이브처럼 재생목록·조각을 쿠키로 허락하는 곳)
+        url += "&ck=" + quote(cookie, safe="")
     return url

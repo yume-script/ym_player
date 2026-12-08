@@ -173,15 +173,15 @@ def test_server_live_channels(monkeypatch, tmp_path):
     pl = {"n": 0, "expired": set()}
     real_resolve = livetv.Directory.resolve
 
-    async def fake_resolve(self, _http, prov, cid, force=False):
-        url = await real_resolve(self, _http, prov, cid, force=force)
+    async def fake_resolve(self, _http, prov, cid, force=False, src=None):
+        url = await real_resolve(self, _http, prov, cid, force=force, src=src)
         if force or "tok=" not in url:
             pl["n"] += 1
             url = f"https://1tv.gscdn.kbs.co.kr/master.m3u8?tok=T{pl['n']}"
-            self.urls[(prov, cid)] = (url, __import__("time").time())
+            self.urls[(prov, cid)] = (url, __import__("time").time(), 120)
         return url
 
-    async def fake_playlist(_http, url, prov):
+    async def fake_playlist(_http, url, prov, cookie=""):
         assert prov == "kbs"
         tok = url.split("tok=")[1]
         if tok in pl["expired"]:

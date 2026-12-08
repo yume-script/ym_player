@@ -1463,6 +1463,43 @@ def test_iptv_with_multicast_channels(page, server, upstream):
     assert page.locator("input[value='192.168.0.20']").count() == 1
 
 
+def test_wavve_settings_and_drm_channel(page, server, upstream):
+    """내장 라이브의 [웨이브]를 켜면 웨이브 아이디·비밀번호 칸 (비밀번호는 저장 후 다시 안 보임).
+    DRM 채널은 재생기를 열지 않고 웨이브 사이트를 새 탭으로"""
+    set_sources(page, server, [{"id": "wv", "type": "iptv", "name": "E2E 웨이브", "enabled": True, "m3u": f"{upstream.base}/list.m3u"}])
+    page.goto(server + "/#/settings")
+    page.wait_for_selector(".src-tabs")
+    page.locator(".src-tabs .tab:has-text('IPTV')").click()
+    page.locator(".item-tabs .tab:has-text('E2E 웨이브')").click()
+    page.locator("details.live-builtin summary").click()
+    login = page.locator(".wavve-login")
+    assert not login.is_visible()
+    page.locator(".live-providers label:has-text('웨이브') input").check()
+    assert login.is_visible()
+    login.locator(".field:has-text('웨이브 아이디') input").fill("me@example.com")
+    login.locator("input[type=password]").fill("pw-e2e")
+    page.click("button:has-text('저장') >> nth=0")
+    page.wait_for_timeout(800)
+    src = page.evaluate("fetch('/api/config').then(r => r.json())")["sources"][0]
+    assert src["live"] == ["wavve"] and src["wavve_id"] == "me@example.com" and src["has_wavve_password"] and "wavve_password" not in src, src
+    page.reload()
+    page.wait_for_selector(".src-tabs")
+    page.locator(".src-tabs .tab:has-text('IPTV')").click()
+    page.locator(".item-tabs .tab:has-text('E2E 웨이브')").click()
+    pw = page.locator(".wavve-login input[type=password]")
+    assert pw.input_value() == "" and "저장된 비밀번호" in pw.get_attribute("placeholder")
+    # DRM 채널: 재생하지 않고 웨이브 사이트로
+    js_modules(page)
+    opened = page.evaluate("""() => { const got = []; window.open = (u) => { got.push(u); return null; };
+        const ch = {id: 'wv:live:wavve:C9999', name: 'DRM 영화', url: '/api/iptv/wv/live/wavve/C9999', kind: 'hls', relay: true,
+                    drm: true, web_url: 'https://www.wavve.com/player/live?channelid=C9999'};
+        return window._pl.playChannel(window._reg.byId('wv'), ch, null).then(() => ({got, pb: !!window._pl.pb})); }""")
+    assert opened["got"] == ["https://www.wavve.com/player/live?channelid=C9999"] and not opened["pb"], opened
+    page.wait_for_selector(".toast:has-text('웨이브에서 엽니다')", timeout=3000)
+    page.locator(".src-tabs .tab:has-text('IPTV')").click()             # (설정 되돌리기 - 웨이브 끄기)
+    set_sources(page, server, [{"id": "wv", "type": "iptv", "name": "E2E 웨이브", "enabled": True, "m3u": f"{upstream.base}/list.m3u"}])
+
+
 def test_builtin_epg_panel(page, server, upstream):
     """설정 > 소스 > IPTV 위에 내장 EPG(epg2xml) 칸: 제공자를 골라 저장, IPTV 소스마다 "내장 EPG 사용" 칸"""
     set_sources(page, server, [{"id": "tv5", "type": "iptv", "name": "E2E TV5", "enabled": True, "m3u": f"{upstream.base}/list.m3u",
