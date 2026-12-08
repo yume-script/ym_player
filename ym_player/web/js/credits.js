@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 263,
+        "version": "1.4.3",
+        "date": "2026-12-08",
+        "title": "라이브 TV 영상 아래에 지금 트는 채널의 [지금 방송](제목·진행 막대·시간·분류·남은 시간)과 [다음 방송](시각 + 제목, 내일 방송은 '내일')"
+    },
+    {
         "pr": 262,
         "version": "1.4.2",
         "date": "2026-12-08",

@@ -1,5 +1,6 @@
 // 라이브 TV. 두 가지 보기 (이 브라우저에 기억 - yp_live_view):
 //  - 'tv'(기본): 왼쪽 채널 목록(번호·로고·이름·지금 방송·진행 막대·즐겨찾기·출처 고르기) + 오른쪽 영상 (재생기를 그 칸에 넣는다).
+//    영상 아래에는 지금 트는 채널의 편성 (지금 방송부터 시간 순서로 카드)
 //    좁은 화면에서는 틀고 있으면 영상만 (채널은 재생기의 [채널 목록]·위아래 키로, 끄면 다시 목록)
 //  - 'guide': 편성표 (Plex Live TV 가이드처럼) - 왼쪽 채널 열 + 가로 시간축 위에 방송 칸
 // 채널이 수천 개인 공개 재생목록도 있어서 줄은 80개씩 스크롤할 때 이어 붙인다.
@@ -253,7 +254,62 @@ function nowOf(provider, channel, now) {
     return { cur, pct: Math.min(1, Math.max(0, (now - cur[0]) / Math.max(60, stop - cur[0]))) };
 }
 
-/** 'tv' 보기: 왼쪽 채널 목록 + 오른쪽 영상 (재생기를 오른쪽 칸에 넣는다 - player.embed) */
+/** 남은 시간 → "5분 후" / "1시간 20분 후" */
+function untilText(sec) {
+    const m = Math.max(1, Math.round(sec / 60));
+    if (m < 60) return `${m}분 후`;
+    return `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''} 후`;
+}
+
+/** 오늘이 아니면 "내일" / "12/10(수)" */
+function dayLabel(t) {
+    const d = new Date(t * 1000);
+    const today = new Date();
+    const diff = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
+    if (diff === 0) return '';
+    if (diff === 1) return '내일 ';
+    if (diff === -1) return '어제 ';
+    return `${d.getMonth() + 1}/${d.getDate()}(${'일월화수목금토'[d.getDay()]}) `;
+}
+
+/** 영상 아래 편성: 왼쪽 [지금 방송] 제목·진행 막대·시간·분류, 오른쪽 [다음 방송] 시각 + 제목 몇 줄 */
+const SCHED_NEXT = 6;
+function schedView(list, now) {
+    const live = list.length && list[0][0] <= now ? list[0] : null;
+    const next = (live ? list.slice(1) : list).slice(0, SCHED_NEXT);
+    const tip = (pg) => {
+        const [start, stopRaw, title, desc, cat] = pg;
+        return `${dayLabel(start)}${fmtHM(start)} ~ ${fmtHM(stopRaw || start + 3600)}  ${title}${cat ? ` [${cat}]` : ''}${desc ? `\n\n${desc}` : ''}`;
+    };
+    let nowCol;
+    if (live) {
+        const [start, stopRaw, title, desc, cat] = live;
+        const stop = stopRaw || start + 3600;
+        const pct = Math.min(100, Math.max(0, ((now - start) / Math.max(60, stop - start)) * 100));
+        const left = Math.max(0, Math.round((stop - now) / 60));
+        nowCol = h('div', { class: 'ltv-now', title: tip(live) },
+            h('div', { class: 'ltv-sched-label', text: '지금 방송' }),
+            h('b', { class: 'ltv-now-title', text: title || '(제목 없음)' }),
+            h('div', { class: 'ltv-now-bar' }, h('i', { style: { width: `${pct}%` } })),
+            h('div', { class: 'ltv-now-meta muted', text: [`${fmtHM(start)} ~ ${fmtHM(stop)}`, cat, left ? `${left}분 남음` : ''].filter(Boolean).join(' · ') }),
+            desc ? h('div', { class: 'ltv-now-desc muted', text: desc }) : null);
+    } else {
+        nowCol = h('div', { class: 'ltv-now' },
+            h('div', { class: 'ltv-sched-label', text: '지금 방송' }),
+            h('span', { class: 'muted', text: next.length ? `편성 없음 · 다음 방송 ${untilText(next[0][0] - now)}` : '편성 없음' }));
+    }
+    const nextCol = h('div', { class: 'ltv-next' },
+        h('div', { class: 'ltv-sched-label', text: '다음 방송' }),
+        next.length
+            ? h('ol', { class: 'ltv-next-list' }, ...next.map((pg) => h('li', { title: tip(pg) },
+                h('span', { class: 'ltv-next-time', text: `${dayLabel(pg[0])}${fmtHM(pg[0])}` }),
+                h('span', { class: 'ltv-next-title', text: pg[2] || '(제목 없음)' }),
+                pg[4] ? h('span', { class: 'ltv-next-cat muted', text: pg[4] }) : null)))
+            : h('span', { class: 'muted', text: '이후 편성 정보가 없습니다' }));
+    return [nowCol, nextCol];
+}
+
+/** 'tv' 보기: 왼쪽 채널 목록 + 오른쪽 영상 (재생기를 오른쪽 칸에 넣는다 - player.embed) + 영상 아래 편성 */
 async function renderTv(main, o) {
     const { all, providers, onlyPid, ctx, groupSel, searchIn, favChk, offChk, countEl, epgEl, reload, setView } = o;
     groupSel.firstChild.textContent = `전체 그룹 (${all.length.toLocaleString()})`;
@@ -280,7 +336,9 @@ async function renderTv(main, o) {
         h('div', { class: 'ltv-count' }, countEl, curEl),
         scroller,
         h('div', { class: 'ltv-epg' }, epgEl));
-    const page = h('div', { class: 'page live live-tv' }, side, stage);
+    const sched = h('section', { class: 'ltv-sched' });
+    const right = h('div', { class: 'ltv-right' }, stage, sched);
+    const page = h('div', { class: 'page live live-tv' }, side, right);
     main.appendChild(page);
     player.embed(slot);
 
@@ -347,6 +405,26 @@ async function renderTv(main, o) {
         drawn = end;
     };
 
+    let epgReady = false;
+    let schedKey = null;
+    const renderSched = (force = false) => {   // 지금 트는 채널의 편성 (채널이 바뀌거나 방송이 넘어가면 다시, 30초마다 막대)
+        const pb = player.pb;
+        const ch = pb && pb.live && pb.channel;
+        const prov = ch && pb.provider;
+        const now = Date.now() / 1000;
+        const list = prov && prov.programmesFor
+            ? prov.programmesFor(ch).filter((pg) => (pg[1] || pg[0] + 3600) > now).slice(0, SCHED_NEXT + 1) : [];
+        const key = `${ch ? ch.id : ''}|${epgReady}|${list.length}|${list.length ? list[0][0] : ''}`;
+        if (!force && key === schedKey) return;
+        schedKey = key;
+        sched.classList.toggle('empty', !ch || !list.length);
+        if (!ch) clear(sched).append(h('p', { class: 'muted ltv-sched-empty', text: '채널을 틀면 지금 방송과 다음 방송이 여기에 보입니다.' }));
+        else if (!list.length) {
+            clear(sched).append(h('p', { class: 'muted ltv-sched-empty',
+                text: !epgReady && providers.some((p) => p.hasEpg) ? '편성표 불러오는 중...' : `${ch.name}: 편성 정보가 없습니다 (EPG에 없는 채널).` }));
+        } else clear(sched).append(...schedView(list, now));
+    };
+
     let lastMark = null;
     const mark = () => {   // 지금 트는 채널: 목록에 표시 + 위쪽에 "번호 이름", 좁은 화면이면 영상만
         const id = playingId();
@@ -354,6 +432,7 @@ async function renderTv(main, o) {
         page.classList.toggle('playing', playing);
         if (id === lastMark) return;
         lastMark = id;
+        renderSched();
         cards.forEach((c) => c.el.classList.toggle('on', String(c.channel.id) === id));
         const ch = id && player.pb.channel;
         curEl.textContent = ch ? `${ch.chno ? `${ch.chno} ` : ''}${ch.name}` : '';
@@ -387,8 +466,8 @@ async function renderTv(main, o) {
         if (entries.some((e) => e.isIntersecting) && drawn < filtered.length) drawMore();
     }, { root: scroller, rootMargin: '600px' });
     io.observe(sentinel);
-    const markTimer = setInterval(mark, 1000);   // 재생기에서 채널을 바꾸거나(위아래 키·채널 목록) 끄면 따라간다
-    const progTimer = setInterval(() => { const now = Date.now() / 1000; cards.forEach((c) => fillProg(c, now)); }, 30000);
+    const markTimer = setInterval(() => { mark(); renderSched(); }, 1000);   // 재생기에서 채널을 바꾸거나(위아래 키·채널 목록) 끄면 따라간다
+    const progTimer = setInterval(() => { const now = Date.now() / 1000; cards.forEach((c) => fillProg(c, now)); renderSched(true); }, 30000);
     ctx.onLeave(() => { io.disconnect(); clearInterval(markTimer); clearInterval(progTimer); player.unembed(slot); });
 
     searchIn.addEventListener('input', debounce(filter, 200));
@@ -402,4 +481,6 @@ async function renderTv(main, o) {
     const wanted = providers.filter((p) => p.hasEpg).length;
     clear(epgEl).append(wanted ? `편성표 ${okCount}/${wanted}개 적용` : '편성표 없음');
     if (okCount) { const now = Date.now() / 1000; cards.forEach((c) => fillProg(c, now)); }
+    epgReady = true;
+    renderSched(true);
 }
