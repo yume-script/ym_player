@@ -754,6 +754,30 @@ def test_home_recent_split_by_source_kind(page, server, upstream):
     own.wait_for(timeout=10000)
     assert "라이브러리 영화" in own.inner_text() and "우리집 Plex" in own.inner_text()
     assert "라이브러리 영화" in row("Plex 최근 추가").inner_text()                   # 합친 줄에도 그대로
+
+    # 따로 한 줄 순서: 창에는 따로 한 줄로 고른 것이 저장된 순서대로 먼저. 음악도 따로 켜고 위로 올리면 홈에서도 음악 줄이 먼저
+    page.click(".home-foot button")
+    box.locator(".home-lib-row:has-text('음악') .lib-own").wait_for(timeout=10000)
+    assert "영화" in box.locator(".home-lib-row").first.inner_text()
+    assert box.locator(".home-lib-row").first.locator(".lib-up").count() == 1
+    music = box.locator(".home-lib-row:has-text('음악')")
+    music_id = music.get_attribute("data-lib")
+    music.locator(".lib-own").check()
+    for _ in range(box.locator(".home-lib-row").count()):
+        if "음악" in box.locator(".home-lib-row").first.inner_text():
+            break
+        box.locator(".home-lib-row:has-text('음악') .lib-up").click()
+    assert "음악" in box.locator(".home-lib-row").first.inner_text()
+    page.click(".modal button:has-text('저장')")
+    page.wait_for_function("() => [...document.querySelectorAll('.home-lib-rows .row-head h3')].map(e => e.textContent).join('|').match(/음악 최근 추가.*영화 최근 추가/)", timeout=15000)
+    saved = page.evaluate("fetch('/api/me/prefs').then(r => r.json())")
+    assert saved["prefs"]["home_recent_rows"] == {"px": [music_id, "1"]}, saved
+    page.click(".home-foot button")                                                # 아래로 내리면 다시 영화가 먼저
+    box.locator(".home-lib-row:has-text('음악') .lib-down").click()
+    page.click(".modal button:has-text('저장')")
+    page.wait_for_function("() => [...document.querySelectorAll('.home-lib-rows .row-head h3')].map(e => e.textContent).join('|').match(/영화 최근 추가.*음악 최근 추가/)", timeout=15000)
+    saved = page.evaluate("fetch('/api/me/prefs').then(r => r.json())")
+    assert saved["prefs"]["home_recent_rows"] == {"px": ["1", music_id]}, saved
     page.evaluate("fetch('/api/me/prefs', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({home_hidden: [], home_recent_libs: {}, home_recent_rows: {}})})")
 
 

@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 258,
+        "version": "1.3.99",
+        "date": "2026-12-08",
+        "title": "홈 최근 추가: 따로 한 줄 라이브러리의 순서를 바꾸기 - [홈에 보일 소스] 창의 위·아래 버튼 (소스마다, 홈에 그 순서대로 나온다)"
+    },
+    {
         "pr": 257,
         "version": "1.3.98",
         "date": "2026-12-08",
