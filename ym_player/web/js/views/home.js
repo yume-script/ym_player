@@ -244,7 +244,7 @@ function homeSourcesDialog(onSaved) {
     // 최근 추가에 쓸 라이브러리 (Plex·Shyni·텔레그램): 소스마다 라이브러리 목록을 받아 체크 (다 켜 두면 소스가 주는 최근 추가 그대로)
     const chosen = { ...((registry.prefs && registry.prefs.home_recent_libs) || {}) };
     const ownRows = { ...((registry.prefs && registry.prefs.home_recent_rows) || {}) };
-    const libBoxes = [];   // { p, checks: [[id, 합친 줄 input, 따로 한 줄 input]] }
+    const libBoxes = [];   // { p, checks: [{ id, c: 합친 줄 input, r: 따로 한 줄 input, row }] } (창에 보이는 순서)
     const libArea = h('div', { class: 'home-recent-libs' });
     registry.providers.filter((p) => RECENT_KINDS.includes(p.kind) && p.recentOfLibrary).forEach((p) => {
         const box = h('div', { class: 'home-lib-box' }, h('div', { class: 'home-lib-name', text: p.name }),
@@ -255,13 +255,29 @@ function homeSourcesDialog(onSaved) {
             const sel = Array.isArray(chosen[p.id]) ? new Set(chosen[p.id].map(String)) : null;
             const own = new Set((ownRows[p.id] || []).map(String));
             const entry = { p, checks: [] };
-            libs.forEach((l) => {
+            // 따로 한 줄로 고른 라이브러리를 저장된 순서대로 먼저, 나머지는 소스가 준 순서대로. 위·아래 버튼으로 순서를 바꾼다 (홈의 따로 한 줄 순서)
+            const ownOrder = (ownRows[p.id] || []).map(String);
+            const rank = (l) => { const i = ownOrder.indexOf(String(l.id)); return i < 0 ? ownOrder.length : i; };
+            const ordered = libs.map((l, i) => [l, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([l]) => l);
+            const move = (item, dir) => {
+                const i = entry.checks.indexOf(item), j = i + dir;
+                if (j < 0 || j >= entry.checks.length) return;
+                const other = entry.checks[j];
+                entry.checks[i] = other; entry.checks[j] = item;
+                if (dir < 0) box.insertBefore(item.row, other.row); else box.insertBefore(other.row, item.row);
+            };
+            ordered.forEach((l) => {
                 const c = h('input', { type: 'checkbox', class: 'lib-merge', checked: !sel || sel.has(String(l.id)) });
                 const r = h('input', { type: 'checkbox', class: 'lib-own', checked: own.has(String(l.id)) });
-                entry.checks.push([String(l.id), c, r]);
-                box.appendChild(h('div', { class: 'home-lib-row' }, h('span', { class: 'home-lib-title', text: l.title }),
+                const item = { id: String(l.id), c, r, row: null };
+                item.row = h('div', { class: 'home-lib-row', dataset: { lib: String(l.id) } }, h('span', { class: 'home-lib-title', text: l.title }),
                     h('label', { class: 'check', title: '"새로 올라온 것"과 소스 종류별 최근 추가 줄에 넣기' }, c, ' 합친 줄에'),
-                    h('label', { class: 'check', title: '이 라이브러리만의 최근 추가 줄을 홈에 따로' }, r, ' 따로 한 줄')));
+                    h('label', { class: 'check', title: '이 라이브러리만의 최근 추가 줄을 홈에 따로' }, r, ' 따로 한 줄'),
+                    h('span', { class: 'home-lib-move' },
+                        h('button', { type: 'button', class: 'btn btn-sm lib-up', title: '위로 (따로 한 줄 순서)', on: { click: () => move(item, -1) } }, icon('chevron-up')),
+                        h('button', { type: 'button', class: 'btn btn-sm lib-down', title: '아래로 (따로 한 줄 순서)', on: { click: () => move(item, 1) } }, icon('chevron-down'))));
+                entry.checks.push(item);
+                box.appendChild(item.row);
             });
             if (!libs.length) box.appendChild(h('span', { class: 'muted', text: '라이브러리가 없습니다.' }));
             libBoxes.push(entry);
@@ -273,16 +289,16 @@ function homeSourcesDialog(onSaved) {
         h('div', { class: 'home-src-head', text: '줄' }), ...rows.map((x) => x.row),
         h('div', { class: 'home-src-head', text: '소스' }), ...sources.map((x) => x.row),
         libArea.childNodes.length ? h('div', { class: 'home-src-head', text: '최근 추가에 쓸 라이브러리' }) : null,
-        libArea.childNodes.length ? h('p', { class: 'field-hint', text: '[합친 줄에]: "새로 올라온 것"과 Plex·Shyni 최근 추가, 텔레그램 새 영상 줄에 넣을 라이브러리(텔레그램은 채널) - 모두 켜 두면 각 소스가 주는 최근 추가 그대로. [따로 한 줄]: 그 라이브러리만의 최근 추가 줄을 홈에 따로 (둘 다 켜도 됩니다).' }) : null,
+        libArea.childNodes.length ? h('p', { class: 'field-hint', text: '[합친 줄에]: "새로 올라온 것"과 Plex·Shyni 최근 추가, 텔레그램 새 영상 줄에 넣을 라이브러리(텔레그램은 채널) - 모두 켜 두면 각 소스가 주는 최근 추가 그대로. [따로 한 줄]: 그 라이브러리만의 최근 추가 줄을 홈에 따로 (둘 다 켜도 됩니다). 위·아래 버튼으로 따로 한 줄이 홈에 나오는 순서를 바꿉니다.' }) : null,
         libArea.childNodes.length ? libArea : null), [save]);
     save.addEventListener('click', async () => {
         const home_hidden = checks.filter((x) => !x.c.checked).map((x) => x.p.id);
         // 모두 켠 소스는 고른 것을 지운다 (소스가 주는 최근 추가 그대로). 목록을 못 받은 소스는 전에 고른 것 그대로
         const home_recent_libs = { ...chosen }, home_recent_rows = { ...ownRows };
         for (const { p, checks: cs } of libBoxes) {
-            const on = cs.filter(([, c]) => c.checked).map(([id]) => id);
+            const on = cs.filter((x) => x.c.checked).map((x) => x.id);
             if (on.length === cs.length) delete home_recent_libs[p.id]; else home_recent_libs[p.id] = on;
-            const rowsOn = cs.filter(([, , r]) => r.checked).map(([id]) => id);
+            const rowsOn = cs.filter((x) => x.r.checked).map((x) => x.id);   // 창에 보이는 순서 그대로 = 홈의 따로 한 줄 순서
             if (rowsOn.length) home_recent_rows[p.id] = rowsOn; else delete home_recent_rows[p.id];
         }
         try {
