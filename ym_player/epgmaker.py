@@ -7,8 +7,8 @@
             제공자 우선순위대로 같은 이름(공백·대소문자 무시)의 채널을 찾고, 찾은 채널은 IPTV 채널 이름·tvg-id로 내보낸다
             -> 편성표가 그 채널에 바로 붙는다
     all   : 고른 제공자의 모든 채널 (myepg의 예전 방식. 채널이 많아 오래 걸림)
-- 매일 정한 시각에 한 번 (처음 켰을 때·만든 것이 없을 때는 바로), [지금 만들기]로 언제든.
-  정한 시각은 TZ가 없으면 한국 시간. 그 시각 전에 [지금 만들기]로 만든 것은 그날 예약을 막지 않고, 실패하면 30분 뒤 다시.
+- crontab(분 시 일 월 요일)으로 정한 때마다 (하루 여러 번도. 처음 켰을 때·만든 것이 없을 때는 바로), [지금 만들기]로 언제든.
+  시각은 TZ가 없으면 한국 시간. 그 때 전에 [지금 만들기]로 만든 것은 예약을 막지 않고, 실패하면 30분 뒤 다시.
 - 결과: data/epg_maker/xmltv.xml -> "내장 EPG 사용"을 켠 IPTV 소스의 편성표에 합쳐진다 (server.py _iptv_epg_data).
 """
 import asyncio
@@ -17,9 +17,8 @@ import logging
 import os
 import sys
 import time
-from datetime import datetime, timedelta
 
-from . import config_store, iptv
+from . import config_store, cronexpr, iptv
 
 log = logging.getLogger(__name__)
 
@@ -54,10 +53,14 @@ def xml_mtime():
 def clean_settings(raw):
     raw = raw if isinstance(raw, dict) else {}
     provs = [p for p in PROVIDERS if p in (raw.get("providers") or [])]
-    try:
-        hour = int(raw.get("hour", 4))
-    except (TypeError, ValueError):
-        hour = 4
+    cron = " ".join(str(raw.get("cron") or "").split())
+    if not cron:   # 예전 설정 ("hour": 매일 그 시각 한 번)
+        try:
+            hour = int(raw.get("hour", 4))
+        except (TypeError, ValueError):
+            hour = 4
+        cron = f"0 {hour if 0 <= hour <= 23 else 4} * * *"
+    cronexpr.Cron(cron)   # 잘못됐으면 ValueError (설정 화면에 그대로)
     try:
         tmo = int(raw.get("timeout", TIMEOUT_DEFAULT))
     except (TypeError, ValueError):
@@ -69,7 +72,7 @@ def clean_settings(raw):
         "enabled": bool(raw.get("enabled")),
         "mode": raw.get("mode") if raw.get("mode") in MODES else "match",
         "providers": provs if "providers" in raw else [p for p in PROVIDERS if p != "WAVVE"],
-        "hour": hour if 0 <= hour <= 23 else 4,
+        "cron": cron,   # 만들 때 (crontab: 분 시 일 월 요일) - 하루에 여러 번도
         "timeout": min(max(tmo, TIMEOUT_MIN), TIMEOUT_MAX),   # 편성표 받기(epg2xml run) 시간 제한, 분
         "proxy": proxy,   # 웨이브만 (해외 서버에서 막힐 때 - myepg의 WAVVE Proxy)
     }
@@ -236,8 +239,8 @@ class EpgMaker:
         return st
 
     def due(self, settings, now=None):
-        """지금 만들 때인지: 켜 있고, 가장 최근에 정한 시각(오늘 또는 어제 그 시각) 뒤로 성공한 적이 없으면.
-        - [지금 만들기]나 실패처럼 정한 시각 *전*에 끝난 것은 그날 예약을 막지 않는다
+        """지금 만들 때인지: 켜 있고, crontab이 마지막으로 맞은 때 뒤로 성공한 적이 없으면.
+        - [지금 만들기]나 실패처럼 그 때 *전*에 끝난 것은 예약을 막지 않는다
         - 실패했으면 30분 뒤 다시"""
         if not settings["enabled"] or self.running():
             return False
@@ -247,7 +250,7 @@ class EpgMaker:
         ok_at = 0
         if os.path.exists(xml_path()):   # 마지막으로 성공한 때 (예전 status.json엔 "at"이 없을 수 있음)
             ok_at = st.get("at") or (st.get("finished") if ok else 0) or 0
-        if ok_at >= scheduled_at(settings["hour"], now):
+        if ok_at and ok_at >= scheduled_at(settings["cron"], now):
             return False
         finished = st.get("finished") or 0
         return ok or now - finished > RETRY_AFTER
@@ -258,11 +261,11 @@ def _tz():
     return None if os.environ.get("TZ") else iptv.DEFAULT_TZ
 
 
-def scheduled_at(hour, now=None):
-    """now 바로 전의 \"매일 hour시\" (epoch 초) - 오늘 그 시각이 아직 안 왔으면 어제 그 시각"""
-    tz = _tz()
-    cur = datetime.fromtimestamp(now or time.time(), tz)
-    at = cur.replace(hour=hour, minute=0, second=0, microsecond=0)
-    if at > cur:
-        at -= timedelta(days=1)
-    return at.timestamp()
+def scheduled_at(cron, now=None):
+    """now 이하에서 crontab이 마지막으로 맞은 때 (epoch 초, 없으면 0)"""
+    return cronexpr.prev_time(cron, now or time.time(), _tz())
+
+
+def next_runs(cron, now=None, count=3):
+    """앞으로 만들 때 count개 (epoch 초) - 설정 화면에 보여 줌"""
+    return cronexpr.next_times(cron, now or time.time(), count, _tz())

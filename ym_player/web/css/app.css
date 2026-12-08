@@ -1589,3 +1589,7 @@ body.nav-editing .nav-group.nav-single .nav-items { display: block; }
 .shyni-code { width: 9.5rem; letter-spacing: 0.15em; text-align: center; }
 .shyni-2fa > summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; padding: 0.2rem 0; }
 .shyni-2fa[open] > summary { margin-bottom: 0.4rem; }
+
+/* 내장 EPG - 만들 때 (crontab) */
+.epg-maker .input.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.epg-maker .epg-next { margin-top: 4px; min-height: 1em; }

@@ -1554,6 +1554,17 @@ def test_builtin_epg_panel(page, server, upstream):
     page.wait_for_selector(".toast:has-text('내장 EPG 설정을 저장했습니다')", timeout=5000)
     st = page.request.get(server + "/api/admin/epg-maker").json()["settings"]
     assert "WAVVE" in st["providers"] and "SPOTV" not in st["providers"], st
+    # 만들 때: crontab (하루 여러 번), 잘못 넣으면 저장 안 되고 이유를 보여 줌
+    cron = card.locator("input[list='epg-cron-presets']")
+    assert cron.input_value() == "0 4 * * *"
+    cron.fill("0 4,16 * * *")
+    card.locator("button:has-text('저장')").click()
+    page.wait_for_function("() => fetch('/api/admin/epg-maker').then((r) => r.json()).then((d) => d.settings.cron === '0 4,16 * * *')",
+                           timeout=5000)
+    cron.fill("0 25 * * *")
+    card.locator("button:has-text('저장')").click()
+    page.wait_for_selector(".toast:has-text('crontab의 시 칸이 잘못됐습니다')", timeout=5000)
+    assert page.request.get(server + "/api/admin/epg-maker").json()["settings"]["cron"] == "0 4,16 * * *"
     # IPTV 탭 줄: [공통] [E2E TV5] - 공통에는 내장 EPG만, 소스 탭에는 그 소스 카드만
     tabs = page.locator(".item-tabs .tab")
     assert [t.strip() for t in tabs.all_inner_texts()] == ["공통", "E2E TV5"]
