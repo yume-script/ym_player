@@ -8,6 +8,7 @@
             -> 편성표가 그 채널에 바로 붙는다
     all   : 고른 제공자의 모든 채널 (myepg의 예전 방식. 채널이 많아 오래 걸림)
 - 매일 정한 시각에 한 번 (처음 켰을 때·만든 것이 없을 때는 바로), [지금 만들기]로 언제든.
+  정한 시각은 TZ가 없으면 한국 시간. 그 시각 전에 [지금 만들기]로 만든 것은 그날 예약을 막지 않고, 실패하면 30분 뒤 다시.
 - 결과: data/epg_maker/xmltv.xml -> "내장 EPG 사용"을 켠 IPTV 소스의 편성표에 합쳐진다 (server.py _iptv_epg_data).
 """
 import asyncio
@@ -16,6 +17,7 @@ import logging
 import os
 import sys
 import time
+from datetime import datetime, timedelta
 
 from . import config_store, iptv
 
@@ -26,6 +28,7 @@ ALL_PROVIDERS = ("KT", "LG", "SK", "DAUM", "NAVER", "TVING", "WAVVE", "SPOTV", "
 MODES = ("match", "all")
 VENDOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_vendor")
 RUN_TIMEOUT = 30 * 60
+RETRY_AFTER = 30 * 60   # 실패하면 이만큼 뒤 다시
 GLOBAL = {
     "ENABLED": True, "FETCH_LIMIT": 2, "ID_FORMAT": "{ServiceId}.{Source.lower()}", "ADD_REBROADCAST_TO_TITLE": False,
     "ADD_EPNUM_TO_TITLE": True, "ADD_DESCRIPTION": True, "ADD_XMLTV_NS": False, "ADD_CHANNEL_ICON": True, "HTTP_PROXY": None,
@@ -226,13 +229,33 @@ class EpgMaker:
         return st
 
     def due(self, settings, now=None):
-        """지금 만들 때인지: 켜 있고, 만든 것이 없거나 오늘 정한 시각이 지났는데 오늘 아직 안 만들었으면"""
+        """지금 만들 때인지: 켜 있고, 가장 최근에 정한 시각(오늘 또는 어제 그 시각) 뒤로 성공한 적이 없으면.
+        - [지금 만들기]나 실패처럼 정한 시각 *전*에 끝난 것은 그날 예약을 막지 않는다
+        - 실패했으면 30분 뒤 다시"""
         if not settings["enabled"] or self.running():
             return False
+        now = now or time.time()
         st = load_status()
-        last = st.get("finished") or 0
-        now = time.localtime(now or time.time())
-        if not os.path.exists(xml_path()):
-            return time.time() - last > 30 * 60   # (실패했으면 30분 뒤 다시)
-        today = time.strftime("%Y%m%d", now)
-        return now.tm_hour >= settings["hour"] and time.strftime("%Y%m%d", time.localtime(last)) != today
+        ok = st.get("ok", True)
+        ok_at = 0
+        if os.path.exists(xml_path()):   # 마지막으로 성공한 때 (예전 status.json엔 "at"이 없을 수 있음)
+            ok_at = st.get("at") or (st.get("finished") if ok else 0) or 0
+        if ok_at >= scheduled_at(settings["hour"], now):
+            return False
+        finished = st.get("finished") or 0
+        return ok or now - finished > RETRY_AFTER
+
+
+def _tz():
+    """정한 시각의 기준 시간대: TZ를 정했으면 그 시간대(로컬), 아니면 한국 시간 (컨테이너는 보통 UTC)"""
+    return None if os.environ.get("TZ") else iptv.DEFAULT_TZ
+
+
+def scheduled_at(hour, now=None):
+    """now 바로 전의 \"매일 hour시\" (epoch 초) - 오늘 그 시각이 아직 안 왔으면 어제 그 시각"""
+    tz = _tz()
+    cur = datetime.fromtimestamp(now or time.time(), tz)
+    at = cur.replace(hour=hour, minute=0, second=0, microsecond=0)
+    if at > cur:
+        at -= timedelta(days=1)
+    return at.timestamp()

@@ -4,10 +4,11 @@ import json
 import os
 import sys
 import time
+from datetime import datetime
 
 import pytest
 
-from ym_player import config_store, epgmaker
+from ym_player import config_store, epgmaker, iptv
 
 CHANNELS = {
     "NAVER": {"TOTAL": 4, "CHANNELS": [{"Name": "KBS1", "ServiceId": "1"}, {"Name": "KBS1", "ServiceId": "1b"},
@@ -83,19 +84,60 @@ def test_settings_and_config():
     assert cfg["KT"]["ENABLED"] is False and cfg["WAVVE"]["HTTP_PROXY"] == "socks5://h:1"
 
 
-def test_due(fake):
+def _status(**st):
+    json.dump(st, open(os.path.join(epgmaker.workdir(), "status.json"), "w"))
+
+
+def test_due(fake, monkeypatch):
+    monkeypatch.delenv("TZ", raising=False)              # TZ가 없으면 한국 시간 기준
     m = epgmaker.EpgMaker()
     st = epgmaker.clean_settings({"enabled": True, "hour": 4, "providers": ["NAVER"]})
     assert not m.due({**st, "enabled": False})
     assert m.due(st)                                     # 만든 것이 없으면 바로
     os.makedirs(epgmaker.workdir(), exist_ok=True)
     open(epgmaker.xml_path(), "w").write("<tv/>")
-    today4 = time.mktime(time.strptime(time.strftime("%Y%m%d") + "0500", "%Y%m%d%H%M"))
-    json.dump({"finished": today4 - 86400}, open(os.path.join(epgmaker.workdir(), "status.json"), "w"))
-    assert m.due(st, now=today4)                         # 어제 만들었고 오늘 4시가 지남
+    today4 = datetime(2026, 12, 8, 4, 0, tzinfo=iptv.DEFAULT_TZ).timestamp()   # 한국 시간 4시 (UTC 전날 19시)
+    _status(ok=True, at=today4 - 86400 + 600, finished=today4 - 86400 + 600)
+    assert m.due(st, now=today4 + 60)                    # 어제 만들었고 오늘 4시가 지남
     assert not m.due(st, now=today4 - 2 * 3600)          # 아직 4시 전
-    json.dump({"finished": today4}, open(os.path.join(epgmaker.workdir(), "status.json"), "w"))
-    assert not m.due(st, now=today4 + 60)                # 오늘 이미 만듦
+    _status(ok=True, at=today4 + 600, finished=today4 + 600)
+    assert not m.due(st, now=today4 + 3600)              # 오늘 이미 만듦
+
+
+def test_due_manual_run_before_hour_does_not_skip(fake, monkeypatch):
+    """새벽 2시에 [지금 만들기]로 만들어도 4시 예약은 그대로 돈다 (예전엔 '오늘 만듦'으로 쳐서 건너뜀)"""
+    monkeypatch.delenv("TZ", raising=False)
+    m = epgmaker.EpgMaker()
+    st = epgmaker.clean_settings({"enabled": True, "hour": 4, "providers": ["NAVER"]})
+    os.makedirs(epgmaker.workdir(), exist_ok=True)
+    open(epgmaker.xml_path(), "w").write("<tv/>")
+    today4 = datetime(2026, 12, 8, 4, 0, tzinfo=iptv.DEFAULT_TZ).timestamp()
+    _status(ok=True, at=today4 - 2 * 3600, finished=today4 - 2 * 3600)
+    assert not m.due(st, now=today4 - 3600)              # 3시: 어제 4시 뒤로 이미 만듦
+    assert m.due(st, now=today4 + 60)                    # 4시: 다시 만든다
+
+
+def test_due_retries_failure(fake, monkeypatch):
+    monkeypatch.delenv("TZ", raising=False)
+    m = epgmaker.EpgMaker()
+    st = epgmaker.clean_settings({"enabled": True, "hour": 4, "providers": ["NAVER"]})
+    os.makedirs(epgmaker.workdir(), exist_ok=True)
+    open(epgmaker.xml_path(), "w").write("<tv/>")
+    today4 = datetime(2026, 12, 8, 4, 0, tzinfo=iptv.DEFAULT_TZ).timestamp()
+    _status(ok=False, error="x", at=today4 - 86400, finished=today4 + 60)    # 4시 1분에 실패
+    assert not m.due(st, now=today4 + 600)               # 바로는 다시 안 함
+    assert m.due(st, now=today4 + 60 + epgmaker.RETRY_AFTER + 1)   # 30분 뒤 다시
+    _status(ok=False, error="x", finished=today4 - 600)  # 만든 것이 없고 실패 -> 30분 뒤 다시
+    os.remove(epgmaker.xml_path())
+    assert not m.due(st, now=today4 - 300)
+    assert m.due(st, now=today4 + 60 + epgmaker.RETRY_AFTER)
+
+
+def test_scheduled_at_uses_korea_time_without_tz(monkeypatch):
+    monkeypatch.delenv("TZ", raising=False)
+    now = datetime(2026, 12, 8, 4, 30, tzinfo=iptv.DEFAULT_TZ).timestamp()
+    assert epgmaker.scheduled_at(4, now) == datetime(2026, 12, 8, 4, 0, tzinfo=iptv.DEFAULT_TZ).timestamp()
+    assert epgmaker.scheduled_at(5, now) == datetime(2026, 12, 7, 5, 0, tzinfo=iptv.DEFAULT_TZ).timestamp()
 
 
 def test_server_builds_and_merges_into_iptv_epg(fake):
