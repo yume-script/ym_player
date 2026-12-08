@@ -105,6 +105,13 @@ class Upstream:
             return web.Response(text=f"#EXTM3U\n#EXTINF:-1 group-title=\"스포츠\",[스포츠] 축구 중계\n{self.base}/live.wav\n"
                                      f"#EXTINF:-1 group-title=\"뉴스\",뉴스 채널\n{self.base}/live.wav?2\n", content_type="audio/x-mpegurl")
 
+        async def xc_get(request):   # 아이디·비밀번호로 보는 IPTV 패널(Xtream) 흉내: 맞으면 채널 목록, 틀리면 403
+            q = request.query
+            if q.get("username") != "e2e" or q.get("password") != "pw-e2e":
+                return web.Response(status=403, text="denied")
+            return web.Response(text=f"#EXTM3U\n#EXTINF:-1 tvg-id=\"xc1\" group-title=\"유료\",로그인 채널\n{self.base}/live.wav?xc=e2e\n",
+                                content_type="audio/x-mpegurl")
+
         async def chat(request):  # 공개 채팅 페이지 흉내
             return web.Response(text="<!doctype html><title>chat</title><p id=hello>채팅 페이지</p>", content_type="text/html")
 
@@ -134,6 +141,7 @@ class Upstream:
             app.router.add_get("/a.wav", wav)
             app.router.add_get("/live.wav", live)
             app.router.add_get("/list.m3u", m3u)
+            app.router.add_get("/xc/get.php", xc_get)
             app.router.add_get("/chat.html", chat)
             app.router.add_get("/notice", notice)
             app.router.add_get("/", site)

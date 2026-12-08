@@ -1463,6 +1463,40 @@ def test_iptv_with_multicast_channels(page, server, upstream):
     assert page.locator("input[value='192.168.0.20']").count() == 1
 
 
+def test_iptv_xtream_login(page, server, upstream):
+    """IPTV 소스에 서버 주소·아이디·비밀번호를 넣으면 그 서비스의 채널이 목록에 생기고 재생된다. 비밀번호는 화면·설정으로 안 나간다"""
+    set_sources(page, server, [{"id": "xc", "type": "iptv", "name": "E2E 유료", "enabled": True, "m3u": f"{upstream.base}/list.m3u"}])
+    page.goto(server + "/#/settings")
+    page.wait_for_selector(".src-tabs")
+    page.locator(".src-tabs .tab:has-text('IPTV')").click()
+    page.locator(".item-tabs .tab:has-text('E2E 유료')").click()
+    box = page.locator("details.xc-login")
+    box.locator("summary").click()
+    box.locator("input[placeholder='http://example.com:8080']").fill(f"{upstream.base}/xc")
+    box.locator(".field:has-text('아이디') input").fill("e2e")
+    box.locator("input[type=password]").fill("pw-e2e")
+    page.click("button:has-text('저장') >> nth=0")
+    page.wait_for_timeout(800)
+    cfg = page.evaluate("fetch('/api/config').then(r => r.json())")
+    src = cfg["sources"][0]
+    assert src["xc_url"] == f"{upstream.base}/xc" and src["username"] == "e2e" and src["has_password"] and "password" not in src, src
+    page.goto(server + "/#/live/xc")
+    page.wait_for_selector("text=로그인 채널", timeout=15000)
+    page.wait_for_selector("text=뉴스 채널", timeout=5000)                 # (M3U 주소의 채널도 같이)
+    js_modules(page)
+    pb = page.evaluate("""() => { const p = window._reg.byId('xc');
+        return p.loadChannels().then((chs) => { const b = p.getPlayback(chs.find((c) => c.name === '로그인 채널')); return {url: b.url}; }); }""")
+    assert pb["url"] == f"{upstream.base}/live.wav?xc=e2e", pb              # 패널이 준 채널 주소 그대로 재생
+    # 다시 열면 비밀번호 칸은 비어 있고 "저장된 비밀번호 사용 중"
+    page.goto(server + "/#/settings")
+    page.wait_for_selector(".src-tabs")
+    page.locator(".src-tabs .tab:has-text('IPTV')").click()
+    page.locator(".item-tabs .tab:has-text('E2E 유료')").click()
+    pw = page.locator("details.xc-login input[type=password]")
+    assert pw.input_value() == "" and "저장된 비밀번호" in pw.get_attribute("placeholder")
+    assert page.locator("details.xc-login").evaluate("e => e.open")
+
+
 def test_builtin_epg_panel(page, server, upstream):
     """설정 > 소스 > IPTV 위에 내장 EPG(epg2xml) 칸: 제공자를 골라 저장, IPTV 소스마다 "내장 EPG 사용" 칸"""
     set_sources(page, server, [{"id": "tv5", "type": "iptv", "name": "E2E TV5", "enabled": True, "m3u": f"{upstream.base}/list.m3u",

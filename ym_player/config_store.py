@@ -10,7 +10,9 @@
      "feeds": [{"id": "주소에서 만든 id", "url": "https://.../rss", "title": "프로그램 이름"}]}
     {"id": "def456", "type": "iptv", "name": "개인", "enabled": true,
      "m3u": "http://.../playlist.m3u", "m3u_text": "#EXTM3U ...", "epg": "http://.../epg.xml.gz",
-     "iface": "", "transcode": "off", "hwaccel": "none", "height": 720, "device": "/dev/dri/renderD128"}
+     "iface": "", "transcode": "off", "hwaccel": "none", "height": 720, "device": "/dev/dri/renderD128",
+     "xc_url": "http://panel.example:8080", "username": "...", "password": "...", "xc_output": "m3u8", "xc_epg": true}
+        xc_url·username·password는 아이디·비밀번호로 보는 IPTV(Xtream Codes 방식) - get.php(채널)·xmltv.php(편성표)를 받아 합친다.
         m3u/epg에는 주소를 한 줄에 하나씩 여러 개 넣을 수 있다 (합쳐서 한 채널 목록/편성표로 보여 줌).
         m3u_text는 붙여 넣은(파일로 올린) M3U 내용. 채널 주소가 udp:// · rtp:// 멀티캐스트면 이 서버가 받아 보낸다
         (udpcast.py - iface·transcode…는 그 설정). 예전의 "udp"(멀티캐스트 IPTV) 소스는 불러올 때 이 모양으로 바꾼다
@@ -233,6 +235,21 @@ def _clean_source(raw, old):
         if text and not iptv.parse_m3u(text):
             raise ValueError(f"[{src['name']}] 붙여 넣은 M3U에서 채널을 찾지 못했습니다 (#EXTINF 다음 줄에 주소).")
         src["m3u_text"] = text
+        # 아이디·비밀번호로 보는 IPTV (Xtream Codes 방식): 서버 주소 + 아이디 + 비밀번호 -> 채널 목록·편성표를 받아 위 M3U와 합친다.
+        # 비밀번호는 Plex 토큰처럼 브라우저로 안 내보내고, 빈 칸으로 저장하면 기존 값 유지
+        xc_url = str(raw.get("xc_url") or "").strip().rstrip("/")[:500]
+        if xc_url:
+            if not xc_url.lower().startswith(("http://", "https://")):
+                raise ValueError(f"[{src['name']}] IPTV 서버 주소는 http:// 또는 https://로 시작해야 합니다 (예: http://example.com:8080).")
+            username = str(raw.get("username") or "").strip()[:200]
+            if not username:
+                raise ValueError(f"[{src['name']}] IPTV 서버 주소를 넣었으면 아이디도 넣어 주세요.")
+            password = str(raw.get("password") or "")[:200] or (old or {}).get("password", "")
+            if not password:
+                raise ValueError(f"[{src['name']}] IPTV 비밀번호가 비어 있습니다.")
+            src.update({"xc_url": xc_url, "username": username, "password": password,
+                        "xc_output": raw.get("xc_output") if raw.get("xc_output") in iptv.XC_OUTPUTS else "m3u8",
+                        "xc_epg": raw.get("xc_epg", True) is not False})
         src["epg_builtin"] = bool(raw.get("epg_builtin"))   # 내장 EPG(epgmaker.py - epg2xml)를 이 소스의 편성표에 합치기
         # 멀티캐스트(udp:// · rtp://) 채널을 받을 네트워크 카드·변환
         try:
@@ -259,8 +276,8 @@ def _clean_source(raw, old):
         # 내장 라이브 (livetv.py - KBS·MBC·SBS 온에어)
         from .livetv import clean_options as clean_live
         src.update(clean_live(raw))
-        if not src["m3u"] and not src["m3u_text"] and not src["live"]:
-            raise ValueError(f"[{src['name']}] M3U 주소도, 붙여 넣은 M3U도, 내장 라이브도 비어 있습니다.")
+        if not src["m3u"] and not src["m3u_text"] and not src["live"] and not src.get("xc_url"):
+            raise ValueError(f"[{src['name']}] M3U 주소도, 아이디·비밀번호 로그인도, 붙여 넣은 M3U도, 내장 라이브도 비어 있습니다.")
     return src
 
 

@@ -8,7 +8,7 @@ import gzip
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urlencode, urljoin
 
 _ATTR_RE = re.compile(r'([\w-]+)="([^"]*)"')
 _XMLTV_DATE_RE = re.compile(r"^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?(?:\s*([+-])(\d{2}):?(\d{2}))?")
@@ -101,6 +101,32 @@ def parse_m3u(text, source_name="IPTV", source_id=""):
             cur = None
             opts = {}
     return channels
+
+
+# 아이디·비밀번호로 쓰는 IPTV 서비스 (Xtream Codes 방식 - 대부분의 유료 IPTV 패널).
+# 서버 주소 + 아이디 + 비밀번호로 채널 목록(get.php)과 편성표(xmltv.php) 주소를 만든다.
+XC_OUTPUTS = ("m3u8", "ts")
+
+
+def xtream_urls(src):
+    """소스에 Xtream 로그인이 있으면 (M3U 주소, EPG 주소), 없으면 None.
+    채널 주소는 패널이 주는 그대로 (/live/아이디/비밀번호/번호.m3u8) - 브라우저가 HLS로 바로 재생한다 (막히면 서버 중계)"""
+    base = str(src.get("xc_url") or "").strip().rstrip("/")
+    user = str(src.get("username") or "").strip()
+    if not base or not user:
+        return None
+    pw = str(src.get("password") or "")
+    out = src.get("xc_output") if src.get("xc_output") in XC_OUTPUTS else "m3u8"
+    m3u = f"{base}/get.php?" + urlencode({"username": user, "password": pw, "type": "m3u_plus", "output": out})
+    epg = f"{base}/xmltv.php?" + urlencode({"username": user, "password": pw})
+    return m3u, epg
+
+
+def xtream_stamp(src):
+    """캐시 키용 - 로그인 정보가 바뀌면 새로 받게 (비밀번호는 해시로만)"""
+    import hashlib
+    xc = xtream_urls(src)
+    return hashlib.sha1(xc[0].encode()).hexdigest()[:16] if xc else ""
 
 
 def merge_channels(lists):

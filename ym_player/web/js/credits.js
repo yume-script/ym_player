@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 259,
+        "version": "1.4.0",
+        "date": "2026-12-08",
+        "title": "IPTV: 아이디·비밀번호로 보는 IPTV (Xtream 로그인) - 서버 주소·아이디·비밀번호를 넣으면 채널 목록과 편성표를 받아 재생 (비밀번호는 서버에만 저장)"
+    },
+    {
         "pr": 258,
         "version": "1.3.99",
         "date": "2026-12-08",

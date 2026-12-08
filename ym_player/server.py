@@ -443,18 +443,28 @@ async def _load_m3u(request, src, timeout=20):
     """소스의 M3U 주소들(과 붙여 넣은 M3U)을 받아 합친 채널 목록과 목록별 결과. 하나도 못 받으면 RuntimeError.
     멀티캐스트(udp:// · rtp://) 채널은 이 서버가 받아 보내는 주소로 바꾼다 (_mark_mcast)"""
     urls = config_store.url_list(src.get("m3u"))
+    xc = iptv.xtream_urls(src)
+    if xc:   # 아이디·비밀번호 로그인 (Xtream) - 보고에는 비밀번호가 안 보이게 "서버 (아이디로 로그인)"
+        urls.append(xc[0])
     lists, report = [], []
     for url, got in await _fetch_all(request, urls, timeout):
+        is_xc = bool(xc) and url == xc[0]
+        label = f"{_via_label(url)} (아이디 {src['username']}로 로그인)" if is_xc else _short_url(url)
         if isinstance(got, Exception):
-            report.append({"url": _short_url(url), "ok": False, "error": _fetch_error(got)})
+            err = _fetch_error(got)
+            if is_xc and any(f"HTTP {c}" in err for c in (401, 403, 404, 884)):
+                err += " - 아이디·비밀번호나 서버 주소를 확인하세요 (만료된 계정일 수도 있습니다)"
+            report.append({"url": label, "ok": False, "error": err})
             continue
         text = iptv.decode_text(got)
         chans = _with_via(iptv.parse_m3u(text, src["name"], src["id"]), _via_label(url))
         note = ""
         if not chans and text.lstrip()[:80].lower().startswith(("<!doctype", "<html")):
             note = "로그인 화면(HTML)이 온 것 같습니다. apikey를 확인하세요"
+        elif is_xc and not chans:
+            note = "채널을 받지 못했습니다 - 아이디·비밀번호를 확인하세요 (만료되었거나 접속 수를 넘었을 수도 있습니다)"
         lists.append(chans)
-        report.append({"url": _short_url(url), "ok": bool(chans), "count": len(chans), "error": note or ("" if chans else "채널 0개")})
+        report.append({"url": label, "ok": bool(chans), "count": len(chans), "error": note or ("" if chans else "채널 0개")})
     if src.get("m3u_text"):
         chans = _with_via(iptv.parse_m3u(src["m3u_text"], src["name"], src["id"]), "붙여 넣은 M3U")
         lists.append(chans)
@@ -539,6 +549,8 @@ def _m3u_cache_key(src):
     if stamp:   # 이 서버 안의 파일: 고치면 새로
         key += ("files", stamp)
     key += ("prio", ",".join(_iptv_priority()))   # 출처 순서를 바꾸면 새로
+    if iptv.xtream_urls(src):   # 아이디·비밀번호 로그인을 바꾸면 새로
+        key += ("xc", iptv.xtream_stamp(src))
     if src.get("live"):   # 내장 라이브를 켜고 끄면 새로
         key += ("live", ",".join(src["live"]), bool(src.get("live_radio")))
     return key
@@ -626,8 +638,14 @@ async def _iptv_channels_cached(app, src, force=False):
                       lambda: _iptv_channels_data(app, src), force=force)
 
 
+def _xc_epg(src):
+    """아이디·비밀번호 로그인 서버의 편성표 주소 (끈 소스면 None)"""
+    xc = iptv.xtream_urls(src)
+    return xc[1] if xc and src.get("xc_epg", True) is not False else None
+
+
 def _has_epg(src):
-    return bool(src.get("epg") or src.get("epg_builtin"))
+    return bool(src.get("epg") or src.get("epg_builtin") or _xc_epg(src))
 
 
 async def iptv_epg(request):
@@ -646,6 +664,10 @@ async def _iptv_epg_cached(app, src, force=False):
     urls = config_store.url_list(src.get("epg"))
     builtin = bool(src.get("epg_builtin"))
     key = (src["id"], src.get("epg", "")) if not builtin else (src["id"], src.get("epg", ""), "builtin", epgmaker.xml_mtime())
+    xc = _xc_epg(src)
+    if xc:   # 아이디·비밀번호 로그인 서버의 편성표 (xmltv.php)
+        urls.append(xc)
+        key += ("xc", iptv.xtream_stamp(src))
     stamp = config_store.local_stamp(src.get("epg"))
     if stamp:   # 이 서버 안의 파일: 고치면 새로
         key += ("files", stamp)
@@ -4465,7 +4487,7 @@ async def _check_iptv(request, src):
     ok, mnote = _mcast_note(request, src, channels)
     if not ok:
         return False, mnote
-    note = f"채널 {len(channels)}개" + (" · EPG 있음" if src.get("epg") else "") + mnote
+    note = f"채널 {len(channels)}개" + (" · EPG 있음" if src.get("epg") or _xc_epg(src) else "") + mnote
     if len(report) > 1:
         ok = sum(r["ok"] for r in report)
         note += f" · M3U {ok}/{len(report)}개 받음"
@@ -5093,9 +5115,9 @@ async def _warm_up(app):
         if not src.get("enabled", True):
             continue
         try:
-            if src["type"] == "iptv" and (src.get("m3u") or src.get("m3u_text")):
+            if src["type"] == "iptv" and (src.get("m3u") or src.get("m3u_text") or iptv.xtream_urls(src)):
                 await _iptv_channels_cached(app, src)
-                if _has_epg(src) and (src.get("epg") or epgmaker.xml_mtime()):
+                if _has_epg(src) and (src.get("epg") or _xc_epg(src) or epgmaker.xml_mtime()):
                     await _iptv_epg_cached(app, src)
             elif src["type"] == "telegram" and src.get("channels"):
                 await asyncio.to_thread(telegram_src.warm_part_groups, src["id"], [c["id"] for c in src["channels"]])

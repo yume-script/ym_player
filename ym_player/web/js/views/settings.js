@@ -785,6 +785,7 @@ export async function renderSettings(main, _params, query, ctx) {
                     placeholder: 'https://iptv-org.github.io/iptv/countries/kr.m3u\n/home/me/iptv/my.m3u (이 서버 안의 파일)\n(여러 개면 한 줄에 하나씩)',
                 })), '여러 개를 넣으면 한 채널 목록으로 합칩니다. 같은 채널은 위 주소의 것을 쓰고, 아래 주소는 예비로 둡니다. '
                     + '이 서버 안의 파일은 경로를 그대로 넣습니다 (/경로/파일.m3u, file:///경로, 또는 데이터 폴더 기준 상대 경로 - 도커면 컨테이너 안의 경로). 파일을 고치면 다음에 열 때 새로 읽습니다.'),
+                xtreamFields(src),
                 m3uTextField(src),
                 field('EPG(XMLTV) 주소', bindInput(src, 'epg', h('textarea', {
                     class: 'input url-list', rows: Math.max(1, (src.epg || '').split('\n').length), spellcheck: false, text: src.epg || '',
@@ -927,6 +928,27 @@ export async function renderSettings(main, _params, query, ctx) {
 
     /** Shyni 소스: 주소·계정·재생 방식 + 연결 확인 */
     /** IPTV: 주소로 받을 수 없는 M3U (셋톱박스용 멀티캐스트 목록 등) - 붙여 넣거나 파일로 */
+    /** 아이디·비밀번호로 보는 IPTV (Xtream Codes 방식 - 유료 IPTV 대부분). 서버가 채널 목록·편성표를 받아 위 M3U와 합친다 */
+    function xtreamFields(src) {
+        const outSel = bindInput(src, 'xc_output', h('select', { class: 'select' },
+            h('option', { value: 'm3u8', text: 'HLS (m3u8) - 대부분의 브라우저·아이폰', selected: (src.xc_output || 'm3u8') === 'm3u8' }),
+            h('option', { value: 'ts', text: 'MPEG-TS (ts) - HLS가 안 나오는 서버', selected: src.xc_output === 'ts' })));
+        return h('details', { class: 'xc-login', open: !!src.xc_url },
+            h('summary', { text: '아이디·비밀번호로 보는 IPTV (Xtream 로그인)' }),
+            h('p', { class: 'field-hint', text: 'IPTV 서비스에서 받은 서버 주소·아이디·비밀번호를 넣으면 채널 목록과 편성표를 서버가 받아 위 M3U와 합칩니다 (M3U 주소는 비워도 됩니다). '
+                + '비밀번호는 서버에만 저장되고 이 화면에는 다시 보이지 않습니다.' }),
+            field('서버 주소', bindInput(src, 'xc_url', h('input', { class: 'input', value: src.xc_url || '', placeholder: 'http://example.com:8080', spellcheck: false, autocomplete: 'off' }))),
+            h('div', { class: 'row-2' },
+                field('아이디', bindInput(src, 'username', h('input', { class: 'input', value: src.username || '', autocomplete: 'off', spellcheck: false }))),
+                field('비밀번호', bindInput(src, 'password', h('input', {
+                    class: 'input', type: 'password', value: '', autocomplete: 'new-password',
+                    placeholder: src.has_password ? '저장된 비밀번호 사용 중 (바꿀 때만 입력)' : '비밀번호',
+                })))),
+            field('영상 형식', outSel, '채널이 안 나오면 다른 형식으로 바꿔 보세요.'),
+            h('label', { class: 'check' }, bindInput(src, 'xc_epg', h('input', { type: 'checkbox', checked: src.xc_epg !== false }), 'checked'),
+                ' 이 서버의 편성표도 받기 (xmltv.php)'));
+    }
+
     function m3uTextField(src) {
         const ta = bindInput(src, 'm3u_text', h('textarea', {
             class: 'input url-list', rows: Math.min(14, Math.max(2, (src.m3u_text || '').split('\n').length)), spellcheck: false, text: src.m3u_text || '',
