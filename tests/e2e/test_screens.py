@@ -1496,6 +1496,14 @@ def test_wavve_settings_and_drm_channel(page, server, upstream):
         return window._pl.playChannel(window._reg.byId('wv'), ch, null).then(() => ({got, pb: !!window._pl.pb})); }""")
     assert opened["got"] == ["https://www.wavve.com/player/live?channelid=C9999"] and not opened["pb"], opened
     page.wait_for_selector(".toast:has-text('웨이브에서 엽니다')", timeout=3000)
+    # 티빙(편성표만) 채널도 재생기를 열지 않고 티빙 사이트로
+    opened = page.evaluate("""() => { const got = []; window.open = (u) => { got.push(u); return null; };
+        const ch = {id: 'wv:live:tving:C00551', name: 'tvN', group: '티빙', url: 'https://www.tving.com/live/player/C00551', kind: 'web',
+                    web_only: true, web_url: 'https://www.tving.com/live/player/C00551'};
+        return window._pl.playChannel(window._reg.byId('wv'), ch, null).then(() => ({got, pb: !!window._pl.pb})); }""")
+    assert opened["got"] == ["https://www.tving.com/live/player/C00551"] and not opened["pb"], opened
+    page.wait_for_selector(".toast:has-text('티빙에서 엽니다')", timeout=3000)
+    assert page.locator(".live-providers label:has-text('티빙')").count() == 1
     page.locator(".src-tabs .tab:has-text('IPTV')").click()             # (설정 되돌리기 - 웨이브 끄기)
     set_sources(page, server, [{"id": "wv", "type": "iptv", "name": "E2E 웨이브", "enabled": True, "m3u": f"{upstream.base}/list.m3u"}])
 

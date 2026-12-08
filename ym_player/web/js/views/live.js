@@ -202,6 +202,7 @@ export async function renderLive(main, [onlyPid], _query, ctx) {
                     channel.chno ? h('span', { class: 'chno', text: channel.chno }) : null,
                     h('b', { text: channel.name }),
                     channel.drm ? h('span', { class: 'ch-drm', title: 'DRM(복제 방지) 채널 - 누르면 웨이브에서 엽니다' }, icon('lock')) : null,
+                    channel.web_only ? h('span', { class: 'ch-drm', title: `누르면 ${channel.group || '그 서비스'} 사이트에서 엽니다` }, icon('arrow-up-right-from-square')) : null,
                     viaEl),
                 star),
             progsFor(provider, channel));

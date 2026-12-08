@@ -23,12 +23,15 @@ import time
 
 from aiohttp import ClientTimeout
 
-from . import wavve
+from . import tving, wavve
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/131.0.0.0 Safari/537.36")
-PROVIDERS = {"kbs": "KBS", "mbc": "MBC", "sbs": "SBS", "wavve": "웨이브"}
-REFERER = {"kbs": "https://onair.kbs.co.kr/", "mbc": "https://onair.imbc.com/", "sbs": "https://www.sbs.co.kr/", "wavve": wavve.REFERER}
+PROVIDERS = {"kbs": "KBS", "mbc": "MBC", "sbs": "SBS", "wavve": "웨이브", "tving": "티빙"}
+REFERER = {"kbs": "https://onair.kbs.co.kr/", "mbc": "https://onair.imbc.com/", "sbs": "https://www.sbs.co.kr/", "wavve": wavve.REFERER,
+           "tving": tving.REFERER}
+# 편성표만 보여 주고 누르면 그 서비스의 사이트에서 여는 곳 (이 서버는 영상을 받지 않음 - tving.py)
+WEB_ONLY = {"tving"}
 ACCOUNT = {"wavve"}   # 계정(아이디·비밀번호)이 있어야 하는 곳 - 소스 설정의 {곳}_id · {곳}_password
 LIST_TTL = 30 * 60     # 채널 목록 (편성 제목이 바뀌어도 목록은 거의 그대로)
 URL_TTL = 2 * 60       # 방송 주소 (MBC·SBS 토큰은 몇 분이면 바뀐다)
@@ -181,6 +184,7 @@ class Directory:
         self.cookies = {}   # 주소 -> 재생목록·조각을 받을 때 실을 쿠키 (웨이브 CloudFront)
         self.drm = set()    # DRM이라 재생 못 한 (아이디, 웨이브 채널) - 목록에 표시
         self.accounts = {}  # 웨이브 아이디 -> wavve.Account
+        self.web_epg = {}   # 편성표만 보여 주는 곳(티빙) -> {tvg_id: [[시작, 끝, 제목, 설명, 분류]]} (채널 목록과 같이 받음)
         self.locks = {}
 
     def _lock(self, key):
@@ -217,6 +221,10 @@ class Directory:
     async def _load(self, http, prov, src=None):
         if prov == "wavve":
             return await self.account(src).channels(http)
+        if prov == "tving":
+            chans, progs = await tving.schedules(http)
+            self.web_epg["tving"] = progs
+            return chans
         if prov == "kbs":
             return parse_kbs_page(await self._get(http, KBS_PAGE, prov, as_json=False))
         if prov == "mbc":
@@ -295,6 +303,13 @@ def as_iptv_channels(prov, chans, sid, source_name, radio=False):
     out = []
     for c in chans:
         if c.get("radio") and not radio:
+            continue
+        if prov in WEB_ONLY:   # (티빙) 편성표만 - 누르면 그 서비스의 사이트에서 (재생기는 열지 않음)
+            out.append({
+                "tvg_id": c.get("tvg_id", ""), "name": c["name"], "logo": c.get("logo", ""), "chno": "",
+                "group": PROVIDERS[prov], "url": c["web_url"], "web_url": c["web_url"], "web_only": True, "kind": "web",
+                "via": f"{PROVIDERS[prov]}에서 보기", "source": source_name, "source_id": sid, "id": f"{sid}:live:{prov}:{c['id']}",
+            })
             continue
         out.append({
             "tvg_id": "", "name": c["name"], "logo": c.get("logo", ""), "chno": "",
