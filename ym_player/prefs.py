@@ -98,7 +98,8 @@ def _lib_map(value):
 KEYS = {"fav_channels": _str_list, "theme": _choice(THEMES), "accent": _choice(ACCENTS), "seen_version": _version, "tg_seen": _iso_time,
         "nav_order": _nav_order, "fav_items": _fav_items,
         "home_hidden": lambda v: _str_list(v)[:200],   # 홈에 안 보일 소스 id들 (사이드바에서는 그대로)
-        "home_recent_libs": _lib_map}                  # 홈 "최근 추가"에 쓸 라이브러리 (Plex·Shyni·텔레그램, 소스마다)
+        "home_recent_libs": _lib_map,                  # 홈 "최근 추가"(합친 줄)에 쓸 라이브러리 (Plex·Shyni·텔레그램, 소스마다)
+        "home_recent_rows": _lib_map}                  # 홈에 따로 한 줄로 볼 라이브러리의 최근 추가 (소스마다)
 
 
 def _path():

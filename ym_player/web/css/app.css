@@ -228,6 +228,9 @@ body.lib-route .view-modes { display: block; border-bottom: 1px solid var(--bord
 .home-recent-libs { display: flex; flex-direction: column; gap: 0.5rem; }
 .home-lib-box { display: flex; flex-direction: column; gap: 0.1rem; padding: 0.4rem 0.6rem; border: 1px solid rgba(var(--fg-rgb), 0.12); border-radius: 8px; }
 .home-lib-name { font-weight: 700; font-size: 0.9rem; margin-bottom: 0.15rem; }
+.home-lib-row { display: flex; align-items: center; gap: 0.8rem; padding: 0.15rem 0; flex-wrap: wrap; }
+.home-lib-row .home-lib-title { flex: 1; min-width: 6rem; }
+.home-lib-row .check { white-space: nowrap; font-size: 0.85rem; }
 /* 홈 맨 위 큰 배너 (넷플릭스풍) */
 .home-hero:empty { display: none; }
 .hero { position: relative; margin: -1.5rem -2rem 1.75rem; min-height: clamp(280px, 42vw, 520px); overflow: hidden; display: flex; align-items: flex-end;
