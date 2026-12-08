@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 256,
+        "version": "1.3.97",
+        "date": "2026-12-08",
+        "title": "홈 최근 추가를 라이브러리에서 골라 보기: [홈에 보일 소스] 창의 '최근 추가에 쓸 라이브러리'에서 Plex·Shyni 라이브러리와 텔레그램 채널을 고르면 새로 올라온 것·Plex/Shyni 최근 추가·텔레그램 새 영상 줄이 고른 라이브러리들의 최근 추가로 (모두 켜면 지금처럼, 사람마다 서버에 저장)"
+    },
+    {
         "pr": 255,
         "version": "1.3.96",
         "date": "2026-12-07",

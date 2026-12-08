@@ -319,6 +319,9 @@ def test_prefs_are_per_user(data):
         assert (await c.put("/api/me/prefs", json={"nav_order": "x"})).status == 400
         r = await c.put("/api/me/prefs", json={"home_hidden": ["br", "rc", "br"]})        # 홈에 안 보일 소스
         assert (await r.json())["prefs"]["home_hidden"] == ["br", "rc"]
+        r = await c.put("/api/me/prefs", json={"home_recent_libs": {"px": ["1", "1", "3"], "tg": [], "bad": "x"}})   # 최근 추가에 쓸 라이브러리
+        assert (await r.json())["prefs"]["home_recent_libs"] == {"px": ["1", "3"], "tg": []}
+        assert (await c.put("/api/me/prefs", json={"home_recent_libs": ["px"]})).status == 400
         assert (await (await c.put("/api/me/prefs", json={"nav_order": {}})).json())["prefs"]["nav_order"] == {}
         assert "nav_order" not in prefs.get("admin")
 

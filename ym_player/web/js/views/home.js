@@ -64,7 +64,6 @@ export async function renderHome(main, _params, _query, ctx) {
     const recentSlot = h('div', { class: 'home-slot' });
     page.appendChild(recentSlot);
     const recentItems = [];
-    const addedAt = (it) => it.added || (it.raw && (it.raw.addedAt ? it.raw.addedAt * 1000 : Date.parse(it.raw.date || '') || 0)) || 0;
     // 같은 것을 소스 종류별로도: "Plex 최근 추가" / "Shyni 최근 추가" / "텔레그램 새 영상" (합친 줄은 그대로 두고 그 아래에 따로)
     const plexSlot = h('div', { class: 'home-slot' }), shyniSlot = h('div', { class: 'home-slot' }), tgSlot = h('div', { class: 'home-slot' });
     page.append(plexSlot, shyniSlot, tgSlot);
@@ -106,7 +105,15 @@ export async function renderHome(main, _params, _query, ctx) {
         clear(slot);
         if (!hubs.length) slot.appendChild(h('div', { class: 'home-note', text: `${p.name}: 보여줄 항목이 없습니다.` }));
         hubs.filter((hub) => hub.continue).forEach((hub) => addContinue(hub.items));
-        hubs.filter((hub) => hub.recent && !hub.continue).forEach((hub) => addRecent(hub.items, p.kind, !!hub.music));
+        // 최근 추가: [홈에 보일 소스]에서 라이브러리를 골라 둔 소스는 그 라이브러리들의 최근 추가로, 아니면 소스가 주는 최근 추가 줄
+        const libs = recentLibsOf(p);
+        if (libs) {
+            recentFromLibraries(p, libs).then((groups) => {
+                if (ctx.alive()) groups.forEach((g) => addRecent(g.items, p.kind, g.music));
+            });
+        } else {
+            hubs.filter((hub) => hub.recent && !hub.continue).forEach((hub) => addRecent(hub.items, p.kind, !!hub.music));
+        }
         // (keepRow: 최근 추가지만 그 소스의 줄로도 그린다 - Shyni의 "최근 추가된 TV/영화" 섹션처럼)
         const rest = hubs.filter((hub) => !hub.continue && (!hub.recent || hub.keepRow));
         if (!rest.length && hubs.length) slot.classList.add('home-slot-empty');
@@ -151,6 +158,41 @@ const HOME_CACHE = new Map();       // 소스 id -> { hubs, at } (이 탭에서 
 
 function hiddenSet() { return new Set((registry.prefs && registry.prefs.home_hidden) || []); }
 
+/** 올라온 시각 (ms) - Plex addedAt, 텔레그램 date, Shyni 등은 added */
+function addedAt(it) {
+    return it.added || (it.raw && (it.raw.addedAt ? it.raw.addedAt * 1000 : Date.parse(it.raw.date || '') || 0)) || 0;
+}
+
+// ----- 홈 "최근 추가"에 쓸 라이브러리 (Plex·Shyni·텔레그램 - 사람마다 서버에 저장) -----
+const RECENT_KINDS = ['plex', 'shyni', 'telegram'];
+const MUSIC_TYPES = new Set(['artist', 'album', 'track']);
+
+/** 그 소스에서 고른 라이브러리 id 목록 (고른 적이 없으면 null = 소스가 주는 최근 추가 그대로) */
+function recentLibsOf(p) {
+    const m = (registry.prefs && registry.prefs.home_recent_libs) || {};
+    return RECENT_KINDS.includes(p.kind) && p.recentOfLibrary && Array.isArray(m[p.id]) ? m[p.id] : null;
+}
+
+const RECENT_CACHE = new Map();   // 소스 id -> { key, at, groups } (홈을 오갈 때마다 라이브러리마다 다시 묻지 않게)
+const RECENT_FRESH_MS = 60 * 1000;
+
+/** 고른 라이브러리들의 최근 추가를 합쳐 [{items, music}] (영상과 음악은 따로 - 음악은 합친 "새로 올라온 것"에 안 섞음) */
+async function recentFromLibraries(p, libs) {
+    const key = libs.join('|');
+    const hit = RECENT_CACHE.get(p.id);
+    if (hit && hit.key === key && Date.now() - hit.at < RECENT_FRESH_MS) return hit.groups;
+    const got = await Promise.all(libs.map((id) => p.recentOfLibrary(id).catch((e) => {
+        console.warn(`[홈] ${p.name} 라이브러리 ${id} 최근 추가:`, e.message);
+        return [];
+    })));
+    const all = got.flat().sort((a, b) => addedAt(b) - addedAt(a));
+    const music = all.filter((it) => MUSIC_TYPES.has(it.type));
+    const video = all.filter((it) => !MUSIC_TYPES.has(it.type));
+    const groups = [{ items: video.slice(0, 40), music: false }, { items: music.slice(0, 40), music: true }].filter((g) => g.items.length);
+    RECENT_CACHE.set(p.id, { key, at: Date.now(), groups });
+    return groups;
+}
+
 // 소스가 아닌 홈의 줄 (home_hidden에 소스 id와 같이 적는다 - "@"로 시작해 소스 id와 겹치지 않음)
 const ROW_CONTINUE = '@continue', ROW_RECENT = '@recent', ROW_RECENT_PLEX = '@recent-plex', ROW_RECENT_TG = '@recent-tg', ROW_RECENT_SHYNI = '@recent-shyni';
 const HOME_ROWS = [[ROW_CONTINUE, '이어보기 (모든 소스를 합친 줄)'], [ROW_RECENT, '새로 올라온 것 (Plex·Shyni 최근 추가 + 텔레그램 새 영상)'],
@@ -169,16 +211,47 @@ function homeSourcesDialog(onSaved) {
         return { p, c, row: h('label', { class: 'check home-src-row' }, c, ` ${p.name}`) };
     });
     const checks = [...rows, ...sources];
+    // 최근 추가에 쓸 라이브러리 (Plex·Shyni·텔레그램): 소스마다 라이브러리 목록을 받아 체크 (다 켜 두면 소스가 주는 최근 추가 그대로)
+    const chosen = { ...((registry.prefs && registry.prefs.home_recent_libs) || {}) };
+    const libBoxes = [];   // { p, all: [id], checks: [[id, input]] }
+    const libArea = h('div', { class: 'home-recent-libs' });
+    registry.providers.filter((p) => RECENT_KINDS.includes(p.kind) && p.recentOfLibrary).forEach((p) => {
+        const box = h('div', { class: 'home-lib-box' }, h('div', { class: 'home-lib-name', text: p.name }),
+            h('span', { class: 'muted', text: '라이브러리 목록을 불러오는 중...' }));
+        libArea.appendChild(box);
+        p.getLibraries().then((libs) => {
+            clear(box).appendChild(h('div', { class: 'home-lib-name', text: p.name }));
+            const sel = Array.isArray(chosen[p.id]) ? new Set(chosen[p.id].map(String)) : null;
+            const entry = { p, all: libs.map((l) => String(l.id)), checks: [] };
+            libs.forEach((l) => {
+                const c = h('input', { type: 'checkbox', checked: !sel || sel.has(String(l.id)) });
+                entry.checks.push([String(l.id), c]);
+                box.appendChild(h('label', { class: 'check home-src-row' }, c, ` ${l.title}`));
+            });
+            if (!libs.length) box.appendChild(h('span', { class: 'muted', text: '라이브러리가 없습니다.' }));
+            libBoxes.push(entry);
+        }).catch((e) => { clear(box).append(h('div', { class: 'home-lib-name', text: p.name }), h('span', { class: 'muted error', text: `목록을 못 불러왔습니다: ${e.message}` })); });
+    });
     const save = h('button', { class: 'btn btn-accent' }, icon('check'), ' 저장');
     const m = modal('홈에 보일 소스', h('div', { class: 'home-src-list' },
         h('p', { class: 'field-hint', text: '끈 줄은 홈에 안 보입니다 (맨 위 배너도 켜 둔 줄에서만 고름). 끈 소스는 홈에 줄이 안 생기고(요청도 안 함) 사이드바·검색에서는 그대로 쓸 수 있습니다. 홈이 가벼워집니다.' }),
         h('div', { class: 'home-src-head', text: '줄' }), ...rows.map((x) => x.row),
-        h('div', { class: 'home-src-head', text: '소스' }), ...sources.map((x) => x.row)), [save]);
+        h('div', { class: 'home-src-head', text: '소스' }), ...sources.map((x) => x.row),
+        libArea.childNodes.length ? h('div', { class: 'home-src-head', text: '최근 추가에 쓸 라이브러리' }) : null,
+        libArea.childNodes.length ? h('p', { class: 'field-hint', text: '"새로 올라온 것"과 Plex·Shyni 최근 추가, 텔레그램 새 영상 줄에 넣을 라이브러리(텔레그램은 채널)입니다. 모두 켜 두면 각 소스가 주는 최근 추가 그대로입니다.' }) : null,
+        libArea.childNodes.length ? libArea : null), [save]);
     save.addEventListener('click', async () => {
         const home_hidden = checks.filter((x) => !x.c.checked).map((x) => x.p.id);
+        // 모두 켠 소스는 고른 것을 지운다 (소스가 주는 최근 추가 그대로). 목록을 못 받은 소스는 전에 고른 것 그대로
+        const home_recent_libs = { ...chosen };
+        for (const { p, checks: cs } of libBoxes) {
+            const on = cs.filter(([, c]) => c.checked).map(([id]) => id);
+            if (on.length === cs.length) delete home_recent_libs[p.id]; else home_recent_libs[p.id] = on;
+        }
         try {
-            await api('/api/me/prefs', { method: 'PUT', json: { home_hidden } });
-            registry.prefs = { ...(registry.prefs || {}), home_hidden };
+            await api('/api/me/prefs', { method: 'PUT', json: { home_hidden, home_recent_libs } });
+            registry.prefs = { ...(registry.prefs || {}), home_hidden, home_recent_libs };
+            RECENT_CACHE.clear();
             m.close();
             onSaved();
         } catch (e) { toast(`저장하지 못했습니다: ${e.message}`, 'error'); }

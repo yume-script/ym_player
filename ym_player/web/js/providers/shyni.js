@@ -224,6 +224,12 @@ export class ShyniProvider {
         return order;
     }
 
+    /** 홈 "최근 추가"에 쓸 그 라이브러리의 최근 추가 (TV는 새 회차가 올라온 순) */
+    async recentOfLibrary(libId) {
+        const { items } = await this.getLibraryItems(libId, { start: 0, size: 18, sort: 'added' });
+        return items.map((it) => ({ ...it, added: it.added || it.ts || 0 }));
+    }
+
     librarySearchHint() { return '이 라이브러리에서 찾기 (제목)'; }
 
     async getLibraryItems(libId, { start = 0, size = 60, sort = 'added', search = '' } = {}) {

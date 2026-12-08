@@ -87,10 +87,18 @@ def _fav_items(value):
     return out
 
 
+def _lib_map(value):
+    """소스 id -> 라이브러리 id 목록 (홈 "최근 추가"에 쓸 라이브러리 - 소스가 없으면 그 소스는 전부)"""
+    if not isinstance(value, dict):
+        raise ValueError("소스마다의 목록이어야 합니다.")
+    return {str(k)[:MAX_LEN]: _str_list(v)[:500] for k, v in list(value.items())[:200] if str(k) and isinstance(v, list)}
+
+
 # 받아 주는 키와 검사 함수
 KEYS = {"fav_channels": _str_list, "theme": _choice(THEMES), "accent": _choice(ACCENTS), "seen_version": _version, "tg_seen": _iso_time,
         "nav_order": _nav_order, "fav_items": _fav_items,
-        "home_hidden": lambda v: _str_list(v)[:200]}   # 홈에 안 보일 소스 id들 (사이드바에서는 그대로)
+        "home_hidden": lambda v: _str_list(v)[:200],   # 홈에 안 보일 소스 id들 (사이드바에서는 그대로)
+        "home_recent_libs": _lib_map}                  # 홈 "최근 추가"에 쓸 라이브러리 (Plex·Shyni·텔레그램, 소스마다)
 
 
 def _path():
