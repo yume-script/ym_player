@@ -105,6 +105,19 @@ class Upstream:
             return web.Response(text=f"#EXTM3U\n#EXTINF:-1 group-title=\"스포츠\",[스포츠] 축구 중계\n{self.base}/live.wav\n"
                                      f"#EXTINF:-1 group-title=\"뉴스\",뉴스 채널\n{self.base}/live.wav?2\n", content_type="audio/x-mpegurl")
 
+        async def epg(request):   # XMLTV 편성표: '뉴스 채널'에 지금 방송(20분 전 시작) + 다음 방송들 (시각은 요청 때 기준)
+            import time as _t
+            now = int(_t.time()) // 60 * 60
+            fmt = lambda t: _t.strftime("%Y%m%d%H%M%S +0000", _t.gmtime(t))
+            shows = [(-20, 60, "아침 뉴스", "오늘의 주요 소식", "뉴스"), (40, 30, "날씨와 생활", "", "정보"),
+                     (70, 90, "다큐 세상", "바다 깊은 곳의 생물들을 찾아갑니다. 두 번째 이야기", "다큐"), (160, 50, "저녁 뉴스", "", "뉴스"),
+                     (210, 120, "주말 영화", "", "영화")]
+            progs = "".join(f'<programme start="{fmt(now + a * 60)}" stop="{fmt(now + (a + d) * 60)}" channel="news">'
+                            f'<title>{t}</title>' + (f"<desc>{ds}</desc>" if ds else "") + f"<category>{c}</category></programme>"
+                            for a, d, t, ds, c in shows)
+            return web.Response(text=f'<?xml version="1.0" encoding="UTF-8"?><tv><channel id="news"><display-name>뉴스 채널</display-name>'
+                                     f"</channel>{progs}</tv>", content_type="application/xml")
+
         async def chat(request):  # 공개 채팅 페이지 흉내
             return web.Response(text="<!doctype html><title>chat</title><p id=hello>채팅 페이지</p>", content_type="text/html")
 
@@ -135,6 +148,7 @@ class Upstream:
             app.router.add_get("/live.wav", live)
             app.router.add_get("/list.m3u", m3u)
             app.router.add_get("/chat.html", chat)
+            app.router.add_get("/epg.xml", epg)
             app.router.add_get("/notice", notice)
             app.router.add_get("/", site)
             runner = web.AppRunner(app)

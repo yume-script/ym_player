@@ -2,6 +2,8 @@
 
 Plex·텔레그램은 서버가 없으니 브라우저에서 그 API 응답을 흉내 낸다 (page.route). 나머지는 실제 서버 그대로.
 """
+import os
+
 import pytest
 
 from .conftest import ADMIN, js_modules, new_context, player_state, set_sources, wait_playing
@@ -185,6 +187,31 @@ def test_iptv_chat_panel(page, server, upstream):
     assert page.locator(".chat-panel").evaluate("e => e.classList.contains('hidden')")
     assert page.locator(".chat-open-btn").evaluate("e => e.classList.contains('hidden')")
     page.evaluate("window._pl.stop()")
+
+
+def test_live_next_schedule(page, server, upstream):
+    """라이브 TV: 영상 아래에 지금 트는 채널의 다음 편성 (지금 방송 + 시간 순서), 편성 없는 채널은 안내"""
+    set_sources(page, server, [{"id": "tvs", "type": "iptv", "name": "E2E 편성", "enabled": True, "m3u": f"{upstream.base}/list.m3u",
+                                "epg": f"{upstream.base}/epg.xml"}])
+    page.evaluate("localStorage.setItem('yp_live_view', JSON.stringify('tv'))")
+    page.goto(server + "/#/live/tvs")
+    page.wait_for_selector(".ltv-ch", timeout=15000)
+    assert "채널을 틀면" in page.locator(".ltv-sched").inner_text()
+    page.wait_for_selector(".ltv-epg:has-text('편성표 1/1')", timeout=15000)
+    page.click(".ltv-ch:has-text('뉴스 채널')")
+    page.wait_for_selector(".ltv-now-title", timeout=10000)
+    now = page.locator(".ltv-now").inner_text()
+    assert "지금 방송" in now and "아침 뉴스" in now and "뉴스" in now and "40분 남음" in now
+    nxt = [x.strip() for x in page.locator(".ltv-next-list li .ltv-next-title").all_inner_texts()]
+    assert nxt == ["날씨와 생활", "다큐 세상", "저녁 뉴스", "주말 영화"]
+    assert page.locator(".ltv-next-time").count() == 4
+    box_v, box_s = page.locator(".ltv-stage").bounding_box(), page.locator(".ltv-sched").bounding_box()
+    assert box_s["y"] >= box_v["y"] + box_v["height"] - 1                     # 영상 바로 아래
+    if os.environ.get("YP_SHOT_SCHED"):                                       # 확인용 화면 (평소엔 안 찍음)
+        page.screenshot(path=os.environ["YP_SHOT_SCHED"])
+    page.click(".ltv-ch:has-text('[스포츠] 축구 중계')")
+    page.wait_for_selector(".ltv-sched:has-text('편성 정보가 없습니다')", timeout=10000)
+    page.evaluate("window._pl && window._pl.stop()")
 
 
 def test_iptv_chat_found_from_notice(page, server, upstream):
