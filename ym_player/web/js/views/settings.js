@@ -956,18 +956,31 @@ export async function renderSettings(main, _params, query, ctx) {
             box.addEventListener('change', () => {
                 const on = new Set(src.live || []);
                 if (box.checked) on.add(p); else on.delete(p);
-                src.live = ['kbs', 'mbc', 'sbs'].filter((x) => on.has(x));
+                src.live = ['kbs', 'mbc', 'sbs', 'wavve'].filter((x) => on.has(x));
                 touch();
+                if (p === 'wavve') wv.classList.toggle('hidden', !box.checked);
             });
-            return h('label', { class: 'check' }, box, ` ${p.toUpperCase()}`);
+            return h('label', { class: 'check' }, box, ` ${p === 'wavve' ? '웨이브' : p.toUpperCase()}`);
         };
+        // 웨이브: 내 웨이브 계정으로 로그인해 라이브 채널을 넣는다 (DRM 채널은 "웨이브에서 보기"로)
+        const wv = h('div', { class: `wavve-login${(src.live || []).includes('wavve') ? '' : ' hidden'}` },
+            h('div', { class: 'row-2' },
+                field('웨이브 아이디', bindInput(src, 'wavve_id', h('input', { class: 'input', value: src.wavve_id || '', autocomplete: 'off', spellcheck: false, placeholder: '웨이브 로그인 아이디(이메일)' }))),
+                field('웨이브 비밀번호', bindInput(src, 'wavve_password', h('input', {
+                    class: 'input', type: 'password', value: '', autocomplete: 'new-password',
+                    placeholder: src.has_wavve_password ? '저장된 비밀번호 사용 중 (바꿀 때만 입력)' : '웨이브 비밀번호',
+                })))),
+            h('p', { class: 'field-hint', text: '웨이브 계정으로 로그인해 이용권으로 볼 수 있는 라이브 채널을 넣습니다. DRM(복제 방지)이 걸린 채널은 YMP에서 재생하지 않고 '
+                + '[웨이브에서 보기]로 웨이브 사이트를 엽니다. 비밀번호는 서버에만 저장되고 이 화면에는 다시 보이지 않습니다. 웨이브도 한국 밖 서버는 막습니다. '
+                + '(웨이브 간편 로그인(카카오·네이버 등) 계정은 웨이브에서 비밀번호를 따로 만들어야 합니다.)' }));
         return h('details', { class: 'live-builtin', open: !!(src.live && src.live.length) },
-            h('summary', { text: '내장 라이브 (KBS·MBC·SBS 온에어)' }),
+            h('summary', { text: '내장 라이브 (KBS·MBC·SBS 온에어 · 웨이브)' }),
             h('p', { class: 'field-hint', text: '방송사 홈페이지의 무료 실시간 방송을 이 소스의 채널로 넣습니다 (M3U 없이도 됨). 이 서버가 방송사에 그때그때 방송 주소를 물어 '
                 + '중계합니다. 방송사들이 한국 밖에서 오는 요청은 막으므로 서버가 한국에 있어야 하고, 저작권 때문에 온에어를 막은 방송(스포츠 중계 등)은 나오지 않습니다. '
                 + 'M3U(예: alive가 만든 목록)에 같은 이름의 채널이 있으면 내장 라이브 주소가 먼저, M3U 주소는 예비가 됩니다 (채널 자리·즐겨찾기는 그대로).' }),
-            h('div', { class: 'row-gap live-providers' }, pick('kbs'), pick('mbc'), pick('sbs'),
-                h('label', { class: 'check' }, bindInput(src, 'live_radio', h('input', { type: 'checkbox', checked: !!src.live_radio }), 'checked'), ' 라디오 채널도')));
+            h('div', { class: 'row-gap live-providers' }, pick('kbs'), pick('mbc'), pick('sbs'), pick('wavve'),
+                h('label', { class: 'check' }, bindInput(src, 'live_radio', h('input', { type: 'checkbox', checked: !!src.live_radio }), 'checked'), ' 라디오 채널도')),
+            wv);
     }
 
     function mcastFields(src) {

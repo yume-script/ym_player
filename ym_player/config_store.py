@@ -29,7 +29,7 @@ DATA_DIR = os.environ.get("MP_DATA_DIR") or os.path.join(os.path.dirname(os.path
 CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
 
 SOURCE_TYPES = ("plex", "iptv", "telegram", "radio", "podcast", "cctv", "brunch", "recipe", "bookoasis", "kradio", "shyni")
-_SECRET_FIELDS = ("token", "api_hash", "tmdb_key", "api_key", "password", "totp_secret", "session_token", "trust_cookies")
+_SECRET_FIELDS = ("token", "api_hash", "tmdb_key", "api_key", "password", "totp_secret", "session_token", "trust_cookies", "wavve_password")
 _lock = threading.Lock()
 
 
@@ -88,6 +88,8 @@ def public_config(cfg):
         pub["has_tmdb_key"] = bool(s.get("tmdb_key"))
         pub["has_api_key"] = bool(s.get("api_key"))
         pub["has_password"] = bool(s.get("password"))
+        if s.get("type") == "iptv":
+            pub["has_wavve_password"] = bool(s.get("wavve_password"))
         if s.get("type") == "shyni":
             pub["has_totp_secret"] = bool(s.get("totp_secret"))
             pub["has_session"] = bool(s.get("session_token"))
@@ -258,9 +260,12 @@ def _clean_source(raw, old):
         src["chat_host"] = host
         # 내장 라이브 (livetv.py - KBS·MBC·SBS 온에어)
         from .livetv import clean_options as clean_live
-        src.update(clean_live(raw))
+        try:
+            src.update(clean_live(raw, old))
+        except ValueError as e:
+            raise ValueError(f"[{src['name']}] {e}")
         if not src["m3u"] and not src["m3u_text"] and not src["live"]:
-            raise ValueError(f"[{src['name']}] M3U 주소도, 붙여 넣은 M3U도, 내장 라이브도 비어 있습니다.")
+            raise ValueError(f"[{src['name']}] M3U 주소도, 붙여 넣은 M3U도, 내장 라이브도 비어 있습니다 (방송사·웨이브).")
     return src
 
 

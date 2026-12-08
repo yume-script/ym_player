@@ -152,7 +152,9 @@ class Player {
         // 연결하는 동안 보여 줄 포스터 (크기는 위쪽 [포스터 크기] 막대를 따름)
         this.msgArt = h('img', { class: 'player-msg-art hidden', alt: '' });
         this.msgArt.addEventListener('error', () => this.msgArt.classList.add('hidden'));
-        this.msgEl = h('div', { class: 'player-msg hidden' }, this.msgArt, this.msgSpin, this.msgText, this.retryBtn);
+        // (웨이브 등) 이 서버로는 못 트는 채널: 그 서비스의 사이트에서 보기
+        this.webBtn = h('button', { class: 'btn hidden', on: { click: () => this._openWeb(this.pb && this.pb.channel) } }, icon('arrow-up-right-from-square'), ' 웨이브에서 보기');
+        this.msgEl = h('div', { class: 'player-msg hidden' }, this.msgArt, this.msgSpin, this.msgText, this.retryBtn, this.webBtn);
 
         this.osd = {
             logo: h('img', { alt: '' }),
@@ -740,6 +742,17 @@ class Player {
         this._destroyEngines();
         // 이유가 분명한 실패(DRM 등)는 그 이유를, 라이브의 흔한 연결 실패는 짧게
         const reason = err && err.message ? err.message : err;
+        const ch = this.pb && this.pb.channel;
+        if (ch && ch.web_url) {   // (웨이브) 서버가 준 이유를 받아 보여 준다 - DRM이면 다음부터는 바로 웨이브 사이트로
+            const pb = this.pb;
+            this._showMsg('웨이브에서 방송 주소를 받지 못했습니다.', { error: true });
+            fetch(pb.url, { headers: { Accept: 'application/json' } }).then((r) => (r.ok ? null : r.json())).then((j) => {
+                if (!j || this.pb !== pb) return;
+                if (j.drm) ch.drm = true;
+                this._showMsg(j.error || '웨이브에서 방송 주소를 받지 못했습니다.', { error: true });
+            }).catch(() => {});
+            return;
+        }
         this._showMsg(err && err.final ? reason
             : this.pb && this.pb.live ? '스트림에 연결할 수 없습니다 (오프라인 또는 차단).' : `재생할 수 없습니다: ${reason}`,
             { error: true });
@@ -1392,7 +1405,18 @@ class Player {
         this.playChannel(next.provider, next.channel, list);
     }
 
+    /** 채널을 그 서비스의 사이트(웨이브)에서 연다 */
+    _openWeb(channel) {
+        if (channel && channel.web_url) window.open(channel.web_url, '_blank', 'noopener');
+    }
+
     playChannel(provider, channel, playlist) {
+        // DRM(복제 방지)이 걸려 이 서버로는 못 트는 채널(웨이브) - 재생기를 열지 않고 웨이브 사이트로
+        if (channel && channel.drm && channel.web_url) {
+            this._openWeb(channel);
+            toast(`${channel.name}: DRM(복제 방지)이 걸린 채널이라 웨이브에서 엽니다.`, 'info', 5000);
+            return Promise.resolve();
+        }
         this.prepSeq++; // 준비 중이던 다른 영상은 버린다
         this._setShuffle(null);
         if (provider.kind === 'radio' || provider.kind === 'kradio') this.viz.prime(); // 누른 그 순간에 (브라우저 소리 허용 조건)
@@ -1755,6 +1779,7 @@ class Player {
         this.msgText.textContent = text;
         this.msgSpin.classList.toggle('hidden', !spinner);
         this.retryBtn.classList.toggle('hidden', !error);
+        this.webBtn.classList.toggle('hidden', !(error && this.pb && this.pb.channel && this.pb.channel.web_url));
         this.msgEl.classList.toggle('error', error);
         this.msgEl.classList.remove('hidden', 'spin-only');
     }
@@ -1767,6 +1792,7 @@ class Player {
             this.msgText.textContent = '';
             this.msgSpin.classList.remove('hidden');
             this.retryBtn.classList.add('hidden');
+            this.webBtn.classList.add('hidden');
             this.msgEl.classList.remove('hidden');
             this.msgEl.classList.add('spin-only');
         } else {

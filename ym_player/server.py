@@ -45,7 +45,7 @@ from urllib.parse import quote, urlencode
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from yarl import URL
 
-from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, epgmaker, folder_watch, iptv, kradio, livetv, mcp, media_cache, memtrim, mp4cache, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates
+from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, epgmaker, folder_watch, iptv, kradio, livetv, mcp, media_cache, memtrim, mp4cache, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates, wavve
 
 log = logging.getLogger("ym_player")
 
@@ -464,7 +464,7 @@ async def _load_m3u(request, src, timeout=20):
         label = f"내장 라이브 {livetv.PROVIDERS[prov]}"
         try:
             app = getattr(request, "app", request)
-            got = await app[LIVETV].channels(app[HTTP], prov)
+            got = await app[LIVETV].channels(app[HTTP], prov, src=src)
         except Exception as e:  # noqa: BLE001
             report.append({"url": label, "ok": False, "error": _fetch_error(e)})
             continue
@@ -539,8 +539,10 @@ def _m3u_cache_key(src):
     if stamp:   # 이 서버 안의 파일: 고치면 새로
         key += ("files", stamp)
     key += ("prio", ",".join(_iptv_priority()))   # 출처 순서를 바꾸면 새로
-    if src.get("live"):   # 내장 라이브를 켜고 끄면 새로
+    if src.get("live"):   # 내장 라이브를 켜고 끄면 새로 (웨이브 아이디를 바꿔도)
         key += ("live", ",".join(src["live"]), bool(src.get("live_radio")))
+        if "wavve" in src["live"]:
+            key += ("wavve", livetv.Directory._acct(src))   # (아이디·비밀번호를 바꾸면 새로)
     return key
 
 
@@ -963,14 +965,16 @@ async def stream_proxy(request):
     target = request.query.get("url", "")
     if not target.startswith(("http://", "https://")):
         return _json_error(400, "http(s) 주소만 중계합니다.")
-    return await _proxy(request, target, request.query.get("ua", ""), request.query.get("ref", ""))
+    return await _proxy(request, target, request.query.get("ua", ""), request.query.get("ref", ""), request.query.get("ck", ""))
 
 
-async def _proxy(request, target, ua="", referer=""):
+async def _proxy(request, target, ua="", referer="", cookie=""):
     """target을 받아 그대로 넘긴다 (Range 그대로 - 탐색 가능, m3u8/mpd는 안 주소를 바꿔서)"""
     headers = {"User-Agent": ua or DEFAULT_UA}
     if referer:
         headers["Referer"] = referer
+    if cookie:
+        headers["Cookie"] = cookie
     if "Range" in request.headers:
         headers["Range"] = request.headers["Range"]
 
@@ -986,7 +990,7 @@ async def _proxy(request, target, ua="", referer=""):
         if upstream.status < 400 and iptv.looks_like_m3u8(upstream.headers.get("Content-Type"), str(upstream.url), head):
             rest = await upstream.content.read(8 * 1024 * 1024)
             text = iptv.decode_text(head + rest)
-            body = iptv.rewrite_m3u8(text, str(upstream.url), lambda u: iptv.stream_proxy_url(u, ua, referer))
+            body = iptv.rewrite_m3u8(text, str(upstream.url), lambda u: iptv.stream_proxy_url(u, ua, referer, cookie))
             return web.Response(text=body, content_type="application/vnd.apple.mpegurl",
                                 headers={"Cache-Control": "no-cache"})
         if upstream.status < 400 and iptv.looks_like_mpd(upstream.headers.get("Content-Type"), str(upstream.url), head):
@@ -1279,9 +1283,11 @@ LIVETV = web.AppKey("livetv", livetv.Directory)
 _LIVE_EXPIRED = (401, 403, 404, 410)   # 방송 주소(토큰)가 풀렸을 때 방송사 CDN이 주는 답
 
 
-async def _live_playlist(http, url, prov):
+async def _live_playlist(http, url, prov, cookie=""):
     """방송사 재생목록을 받는다 -> (상태, 본문, 실제 주소)"""
     headers = {"User-Agent": livetv.UA, "Referer": livetv.REFERER[prov]}
+    if cookie:
+        headers["Cookie"] = cookie
     async with http.get(url, headers=headers, allow_redirects=True,
                         timeout=ClientTimeout(total=20, sock_connect=10)) as r:
         if r.status >= 400:
@@ -1305,15 +1311,17 @@ async def iptv_live(request):
     directory, http = request.app[LIVETV], request.app[HTTP]
     base = f"/api/iptv/{quote(src['id'], safe='')}/live/{prov}/{cid}"
     ua, ref = livetv.UA, livetv.REFERER[prov]
+    cookie = ""
     try:
-        chans = await directory.channels(http, prov)
+        chans = await directory.channels(http, prov, src=src)
         if not any(c["id"] == cid for c in chans):
             return _json_error(404, "이 채널을 찾을 수 없습니다 (목록에서 빠졌을 수 있습니다).")
         status, body = 502, ""
         for attempt in range(2):
             force = attempt == 1 or (request.query.get("retry") == "1" and variant is None)
-            url = await directory.resolve(http, prov, cid, force=force)
-            status, text, final = await _live_playlist(http, url, prov)
+            url = await directory.resolve(http, prov, cid, force=force, src=src)
+            cookie = directory.cookies.get(url, "")
+            status, text, final = await _live_playlist(http, url, prov, cookie)
             if status < 400 and variant is not None:
                 # 하위 재생목록: 지금 방송 주소의 마스터에서 n번째 주소를 다시 찾아 받는다 (토큰이 새것으로)
                 subs = []
@@ -1321,14 +1329,16 @@ async def iptv_live(request):
                 n = int(variant)
                 if "#EXT-X-STREAM-INF" not in text or n >= len(subs):
                     return _json_error(404, "방송 재생목록이 바뀌었습니다 - 다시 틀어 주세요.")
-                status, text, final = await _live_playlist(http, subs[n], prov)
+                status, text, final = await _live_playlist(http, subs[n], prov, cookie)
             if status < 400:
                 break
             if status not in _LIVE_EXPIRED:
                 break
         if status >= 400:
             return _json_error(502, f"{livetv.PROVIDERS[prov]} 방송 재생목록 HTTP {status}")
-    except livetv.GeoBlocked as e:
+    except wavve.DrmProtected as e:   # (웨이브) DRM 채널 - 화면은 "웨이브에서 보기"를 띄운다
+        return web.json_response({"success": False, "error": str(e), "drm": True, "web_url": wavve.web_url(cid)}, status=409)
+    except (livetv.GeoBlocked, wavve.WavveError) as e:
         return _json_error(502, str(e))
     except Exception as e:  # noqa: BLE001
         return _json_error(502, str(e) or type(e).__name__)
@@ -1340,7 +1350,7 @@ async def iptv_live(request):
             return f"{base}/v/{n[0] - 1}.m3u8"
         body = iptv.rewrite_m3u8(text, final, sub)
     else:
-        body = iptv.rewrite_m3u8(text, final, lambda u: iptv.stream_proxy_url(u, ua, ref))
+        body = iptv.rewrite_m3u8(text, final, lambda u: iptv.stream_proxy_url(u, ua, ref, cookie))
     return web.Response(text=body, content_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
 
 
@@ -5300,8 +5310,8 @@ def create_app(require_auth=True):
     app.router.add_post("/api/iptv/{sid}/chat-url", iptv_chat_url_send)
     app.router.add_get("/api/stream", stream_proxy)
     app.router.add_get(r"/api/iptv/{sid}/mcast/{key:[0-9a-f]{10}}", iptv_mcast)
-    app.router.add_get(r"/api/iptv/{sid}/live/{prov:kbs|mbc|sbs}/{ch:[\w.\-]{1,40}}", iptv_live)
-    app.router.add_get(r"/api/iptv/{sid}/live/{prov:kbs|mbc|sbs}/{ch:[\w.\-]{1,40}}/v/{v:\d{1,3}}.m3u8", iptv_live)
+    app.router.add_get(r"/api/iptv/{sid}/live/{prov:kbs|mbc|sbs|wavve}/{ch:[\w.\-]{1,40}}", iptv_live)
+    app.router.add_get(r"/api/iptv/{sid}/live/{prov:kbs|mbc|sbs|wavve}/{ch:[\w.\-]{1,40}}/v/{v:\d{1,3}}.m3u8", iptv_live)
     app.router.add_get("/api/admin/iptv-priority", admin_iptv_priority)
     app.router.add_put("/api/admin/iptv-priority", admin_iptv_priority_save)
     app.router.add_get("/api/admin/epg-maker", admin_epg_maker)
