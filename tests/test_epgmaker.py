@@ -71,9 +71,13 @@ def test_match_channels_priority_and_names():
 def test_settings_and_config():
     st = epgmaker.clean_settings({})
     assert st == {"enabled": False, "mode": "match", "providers": ["TVING", "SPOTV", "KT", "LG", "SK", "DAUM", "NAVER"],
-                  "hour": 4, "proxy": ""}
+                  "hour": 4, "timeout": 60, "proxy": ""}
     st = epgmaker.clean_settings({"enabled": 1, "mode": "x", "providers": ["NAVER", "BAD", "WAVVE"], "hour": 30, "proxy": "socks5://h:1"})
     assert st["providers"] == ["WAVVE", "NAVER"] and st["mode"] == "match" and st["hour"] == 4
+    assert epgmaker.clean_settings({"timeout": "90"})["timeout"] == 90
+    assert epgmaker.clean_settings({"timeout": 1})["timeout"] == 10          # 10~360분
+    assert epgmaker.clean_settings({"timeout": 9999})["timeout"] == 360
+    assert epgmaker.clean_settings({"timeout": "x"})["timeout"] == 60
     with pytest.raises(ValueError):
         epgmaker.clean_settings({"proxy": "ftp://x"})
     cfg = epgmaker.epg_config(st, {"NAVER": [{"Name": "a", "ServiceId": "1"}]})
@@ -183,6 +187,20 @@ def test_server_builds_and_merges_into_iptv_epg(fake):
             await client.close()
 
     asyncio.run(run())
+
+
+def test_run_uses_timeout_setting(fake, monkeypatch):
+    """편성표 받기(epg2xml run)는 설정의 시간 제한(분)을 쓴다"""
+    seen = {}
+    real = epgmaker.EpgMaker._epg2xml
+
+    async def spy(self, *args, timeout=epgmaker.RUN_TIMEOUT):
+        seen[args[0]] = timeout
+        await real(self, *args, timeout=timeout)
+    monkeypatch.setattr(epgmaker.EpgMaker, "_epg2xml", spy)
+    st = epgmaker.clean_settings({"enabled": True, "mode": "all", "providers": ["NAVER"], "timeout": 120})
+    res = asyncio.run(epgmaker.EpgMaker().build(st, []))
+    assert res["ok"] and seen["run"] == 120 * 60 and seen["update_channels"] == 10 * 60
 
 
 def test_failure_is_reported(fake):

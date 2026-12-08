@@ -27,7 +27,8 @@ PROVIDERS = ("WAVVE", "TVING", "SPOTV", "KT", "LG", "SK", "DAUM", "NAVER")   # �
 ALL_PROVIDERS = ("KT", "LG", "SK", "DAUM", "NAVER", "TVING", "WAVVE", "SPOTV", "KBS", "MBC", "SBS")   # epg2xml 설정에 다 있어야 함
 MODES = ("match", "all")
 VENDOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_vendor")
-RUN_TIMEOUT = 30 * 60
+RUN_TIMEOUT = 30 * 60   # (_epg2xml 기본값 - 편성표 받기는 설정의 timeout 분)
+TIMEOUT_DEFAULT, TIMEOUT_MIN, TIMEOUT_MAX = 60, 10, 360   # 편성표 받기 시간 제한 (분)
 RETRY_AFTER = 30 * 60   # 실패하면 이만큼 뒤 다시
 GLOBAL = {
     "ENABLED": True, "FETCH_LIMIT": 2, "ID_FORMAT": "{ServiceId}.{Source.lower()}", "ADD_REBROADCAST_TO_TITLE": False,
@@ -57,6 +58,10 @@ def clean_settings(raw):
         hour = int(raw.get("hour", 4))
     except (TypeError, ValueError):
         hour = 4
+    try:
+        tmo = int(raw.get("timeout", TIMEOUT_DEFAULT))
+    except (TypeError, ValueError):
+        tmo = TIMEOUT_DEFAULT
     proxy = str(raw.get("proxy") or "").strip()[:300]
     if proxy and not proxy.lower().startswith(("http://", "https://", "socks5://", "socks5h://")):
         raise ValueError("웨이브 프록시는 http:// · socks5:// 주소로 넣어 주세요.")
@@ -65,6 +70,7 @@ def clean_settings(raw):
         "mode": raw.get("mode") if raw.get("mode") in MODES else "match",
         "providers": provs if "providers" in raw else [p for p in PROVIDERS if p != "WAVVE"],
         "hour": hour if 0 <= hour <= 23 else 4,
+        "timeout": min(max(tmo, TIMEOUT_MIN), TIMEOUT_MAX),   # 편성표 받기(epg2xml run) 시간 제한, 분
         "proxy": proxy,   # 웨이브만 (해외 서버에서 막힐 때 - myepg의 WAVVE Proxy)
     }
 
@@ -208,7 +214,8 @@ class EpgMaker:
                     raise RuntimeError("제공자 채널 목록에서 IPTV 채널 이름과 같은 채널을 하나도 찾지 못했습니다")
             # 3) 편성표
             await asyncio.to_thread(_save_json, conf, epg_config(settings, mine))
-            await self._epg2xml("run", "--config", conf, "--channelfile", chfile, "--xmlfile", out, "--parallel")
+            await self._epg2xml("run", "--config", conf, "--channelfile", chfile, "--xmlfile", out, "--parallel",
+                                timeout=settings.get("timeout", TIMEOUT_DEFAULT) * 60)
             size = os.path.getsize(out) if os.path.exists(out) else 0
             with open(out, "rb") as f:
                 head = f.read(4096)
