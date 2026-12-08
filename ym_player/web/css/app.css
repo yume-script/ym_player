@@ -456,6 +456,66 @@ body.lib-route .view-modes { display: block; border-bottom: 1px solid var(--bord
 .cast-photo img { width: 100%; height: 100%; object-fit: cover; }
 .cast b, .cast span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* ---------- 라이브 TV: 채널 목록 + 영상 (live.js renderTv) ---------- */
+.page.live.live-tv { flex-direction: row; gap: 1.25rem; padding: 1rem 1.25rem; box-sizing: border-box; }
+.ltv-side { flex: 0 0 360px; min-width: 0; display: flex; flex-direction: column; gap: 0.6rem; padding: 0.9rem; box-sizing: border-box;
+    border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.5); background: var(--bg-elev); }
+.ltv-title { display: flex; align-items: center; gap: 0.4rem; }
+.ltv-title h1 { flex: 1; margin: 0; font-size: 1.05rem; display: flex; align-items: center; gap: 0.45rem; white-space: nowrap; overflow: hidden; }
+.ltv-title h1 i { color: var(--accent); }
+.ltv-search { display: flex; align-items: center; gap: 0.5rem; padding: 0 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.ltv-search i { color: var(--muted); }
+.ltv-search .input { flex: 1; min-width: 0; border: 0; background: transparent; padding-left: 0; padding-right: 0; box-shadow: none; outline: none; }
+.ltv-side > .select { width: 100%; }
+.ltv-checks { display: flex; gap: 0.9rem; flex-wrap: wrap; font-size: 0.82rem; }
+.ltv-count { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.85rem; padding: 0 0.15rem; }
+.ltv-cur { color: var(--accent); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ltv-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; margin: 0 -0.3rem; padding: 0 0.3rem; }
+.ltv-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.ltv-epg { font-size: 0.75rem; }
+.ltv-ch { display: flex; align-items: flex-start; gap: 0.55rem; padding: 0.7rem 0.6rem 0.75rem 0.5rem; border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--bg-elev2); cursor: pointer; transition: border-color .15s, background .15s; }
+.ltv-ch:hover, .ltv-ch:focus-visible { border-color: rgba(var(--accent-rgb), 0.5); outline: none; }
+.ltv-ch.on { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.12); box-shadow: 0 0 0 1px var(--accent) inset; }
+.ltv-ch.offline { opacity: 0.45; }
+.ltv-no { flex: 0 0 2.6rem; text-align: right; color: var(--accent); font-weight: 700; font-size: 0.9rem; line-height: 1.6rem; }
+.ltv-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.ltv-name { display: flex; align-items: center; gap: 0.55rem; min-width: 0; line-height: 1.6rem; }
+.ltv-name b { font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ltv-name .ch-drm { font-size: 0.7rem; opacity: 0.6; }
+.ltv-logo { flex: 0 0 26px; height: 20px; border-radius: 3px; background: rgba(0, 0, 0, 0.35); display: inline-flex; align-items: center; justify-content: center;
+    overflow: hidden; color: var(--muted); font-size: 0.7rem; }
+.ltv-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.ltv-prog { font-size: 0.82rem; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ltv-bar { height: 3px; border-radius: 2px; background: rgba(var(--fg-rgb), 0.12); overflow: hidden; }
+.ltv-bar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+.ltv-main .guide-via { font-size: 0.72rem; }
+.ltv-ch .star { align-self: center; }
+.ltv-stage { flex: 1; min-width: 0; position: relative; border-radius: calc(var(--radius) * 1.5); overflow: hidden; background: #000;
+    border: 1px solid var(--border); align-self: flex-start; aspect-ratio: 16 / 9; max-height: 100%; }
+.ltv-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; color: #ddd; }
+.ltv-empty i { font-size: 2.6rem; color: var(--accent); opacity: 0.8; }
+.ltv-player { position: absolute; inset: 0; }
+/* 화면 안에 넣은 재생기 (player.embed): 그 칸만 덮는다 */
+.player.embedded { position: absolute; inset: 0; z-index: 2; }
+.player.embedded .player-top > .pbtn:first-child { display: none; }   /* 작게 보기 - 이 화면에서는 필요 없음 */
+.player.embedded .player-top { padding: 0.8rem 1rem 2.5rem; }
+.player.embedded .player-titles h2 { font-size: 1.05rem; }
+.player.embedded .player-bottom { padding: 2.5rem 1rem 0.6rem; }
+.player.embedded .pbtn-lg { width: 46px; height: 46px; font-size: 1.25rem; }
+.player.embedded:fullscreen { position: fixed; }
+@media (min-width: 861px) {
+    .player.embedded .player-top .pbtn[title="채널 목록"] { display: none; }   /* 넓은 화면은 왼쪽 목록이 있다 */
+}
+/* 좁은 화면: 틀고 있으면 영상만 (채널은 재생기의 [채널 목록]·위아래 키). 안 틀 때는 목록만 */
+@media (max-width: 860px) {
+    .page.live.live-tv { padding: 0.75rem; gap: 0; }
+    .ltv-side { flex: 1 1 auto; }
+    .live-tv:not(.playing) .ltv-stage { display: none; }
+    .live-tv.playing .ltv-side { display: none; }
+    .live-tv.playing .ltv-stage { width: 100%; align-self: center; }
+}
+
 /* ---------- 라이브 TV 편성표 ---------- */
 .live { display: flex; flex-direction: column; height: 100%; padding-bottom: 1rem; }
 .live .toolbar .input { width: 220px; }

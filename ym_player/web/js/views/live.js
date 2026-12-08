@@ -1,4 +1,7 @@
-// 라이브 TV 편성표 (Plex Live TV 가이드처럼): 왼쪽 채널 열 + 가로 시간축 위에 방송 칸.
+// 라이브 TV. 두 가지 보기 (이 브라우저에 기억 - yp_live_view):
+//  - 'tv'(기본): 왼쪽 채널 목록(번호·로고·이름·지금 방송·진행 막대·즐겨찾기·출처 고르기) + 오른쪽 영상 (재생기를 그 칸에 넣는다).
+//    좁은 화면에서는 틀고 있으면 영상만 (채널은 재생기의 [채널 목록]·위아래 키로, 끄면 다시 목록)
+//  - 'guide': 편성표 (Plex Live TV 가이드처럼) - 왼쪽 채널 열 + 가로 시간축 위에 방송 칸
 // 채널이 수천 개인 공개 재생목록도 있어서 줄은 80개씩 스크롤할 때 이어 붙인다.
 import { h, icon, clear, fmtHM, normalizeName, debounce, toast, storeGet, storeSet, modal } from '../util.js';
 import { registry } from '../providers/index.js';
@@ -102,6 +105,11 @@ export async function renderLive(main, [onlyPid], _query, ctx) {
     const offChk = h('input', { type: 'checkbox', checked: !!pref.hideOffline });
     const countEl = h('span', { class: 'muted' });
     const epgEl = h('span', { class: 'muted' }, icon('circle-notch', 'fa-spin'), ' 편성표 불러오는 중');
+    const reload = () => { providers.forEach((p) => p.loadChannels(true)); ctx.rerender(); };
+    const setView = (v) => { storeSet('yp_live_view', v); ctx.rerender(); };
+    if (storeGet('yp_live_view', 'tv') !== 'guide') {
+        return renderTv(main, { all, providers, onlyPid, ctx, pref, groupSel, searchIn, favChk, offChk, countEl, epgEl, reload, setView });
+    }
 
     const ticks = [];
     for (let t = t0; t < t1; t += SLOT_MIN * 60) {
@@ -125,10 +133,8 @@ export async function renderLive(main, [onlyPid], _query, ctx) {
                 searchIn, groupSel,
                 h('label', { class: 'check' }, favChk, ' ⭐ 즐겨찾기만'),
                 h('label', { class: 'check' }, offChk, ' 안 나온 채널 숨기기'),
-                h('button', {
-                    class: 'btn', title: '재생목록/편성표 다시 받기',
-                    on: { click: () => { providers.forEach((p) => p.loadChannels(true)); ctx.rerender(); } },
-                }, icon('rotate-right')),
+                h('button', { class: 'btn', title: '채널 목록 + 영상으로 보기', on: { click: () => setView('tv') } }, icon('table-columns'), ' 채널 + 영상'),
+                h('button', { class: 'btn', title: '재생목록/편성표 다시 받기', on: { click: reload } }, icon('rotate-right')),
                 countEl, epgEl)),
         scroller));
 
@@ -237,4 +243,163 @@ export async function renderLive(main, [onlyPid], _query, ctx) {
     const wanted = providers.filter((p) => p.hasEpg).length;
     clear(epgEl).append(wanted ? `편성표 ${okCount}/${wanted}개 적용` : '편성표 없음');
     if (okCount) filter();
+}
+
+/** 지금 방송 [시작, 끝, 제목] 과 진행 비율(0~1) */
+function nowOf(provider, channel, now) {
+    const cur = provider.nowNext(channel).cur;
+    if (!cur) return { cur: null, pct: 0 };
+    const stop = cur[1] || cur[0] + 3600;
+    return { cur, pct: Math.min(1, Math.max(0, (now - cur[0]) / Math.max(60, stop - cur[0]))) };
+}
+
+/** 'tv' 보기: 왼쪽 채널 목록 + 오른쪽 영상 (재생기를 오른쪽 칸에 넣는다 - player.embed) */
+async function renderTv(main, o) {
+    const { all, providers, onlyPid, ctx, groupSel, searchIn, favChk, offChk, countEl, epgEl, reload, setView } = o;
+    groupSel.firstChild.textContent = `전체 그룹 (${all.length.toLocaleString()})`;
+    searchIn.placeholder = '채널 / 프로그램 찾기';
+    const curEl = h('span', { class: 'ltv-cur' });
+    const listEl = h('div', { class: 'ltv-list' });
+    const sentinel = h('div', { class: 'sentinel' });
+    const scroller = h('div', { class: 'ltv-scroll' }, listEl, sentinel);
+    const slot = h('div', { class: 'ltv-player' });
+    const stage = h('section', { class: 'ltv-stage' },
+        h('div', { class: 'ltv-empty' }, icon('tv'), h('b', { text: '채널을 고르세요' }),
+            h('span', { class: 'muted', text: '위아래 화살표 키로 채널을 바꿀 수 있어요' })),
+        slot);
+    const side = h('aside', { class: 'ltv-side' },
+        h('div', { class: 'ltv-title' },
+            h('h1', {}, icon('tower-broadcast'), onlyPid ? ` ${providers[0].name}` : ' 라이브 TV'),
+            h('button', { class: 'btn btn-sm', title: '시간표(편성표)로 보기', on: { click: () => setView('guide') } }, icon('calendar-days'), ' 편성표'),
+            h('button', { class: 'btn btn-sm', title: '재생목록/편성표 다시 받기', on: { click: reload } }, icon('rotate-right'))),
+        h('label', { class: 'ltv-search' }, icon('magnifying-glass'), searchIn),
+        groupSel,
+        h('div', { class: 'ltv-checks' },
+            h('label', { class: 'check' }, favChk, ' ⭐ 즐겨찾기만'),
+            h('label', { class: 'check' }, offChk, ' 안 나온 채널 숨기기')),
+        h('div', { class: 'ltv-count' }, countEl, curEl),
+        scroller,
+        h('div', { class: 'ltv-epg' }, epgEl));
+    const page = h('div', { class: 'page live live-tv' }, side, stage);
+    main.appendChild(page);
+    player.embed(slot);
+
+    let filtered = [];
+    let drawn = 0;
+    let cards = [];   // [{el, provider, channel, progEl, barEl}]
+    const playingId = () => (player.pb && player.pb.live && player.pb.channel ? String(player.pb.channel.id) : '');
+
+    const fillProg = (c, now) => {
+        const { cur, pct } = nowOf(c.provider, c.channel, now);
+        c.progEl.textContent = cur ? cur[2] : (c.channel.group || '');
+        c.progEl.title = cur ? `${fmtHM(cur[0])} ~ ${fmtHM(cur[1] || cur[0] + 3600)}  ${cur[2]}` : '';
+        c.barEl.parentNode.classList.toggle('hidden', !cur);
+        c.barEl.style.width = `${Math.round(pct * 100)}%`;
+    };
+
+    const cardFor = ({ provider, channel }) => {
+        const star = h('button', { class: `star${isFavorite(channel) ? ' on' : ''}`, title: '즐겨찾기' }, icon('star'));
+        star.addEventListener('click', (e) => { e.stopPropagation(); star.classList.toggle('on', toggleFavorite(channel)); });
+        const logo = channel.logo
+            ? h('img', { src: channel.logo, alt: '', loading: 'lazy', on: { error: (e) => { e.target.replaceWith(icon('tv')); } } })
+            : icon('tv');
+        let viaEl = null;
+        const refreshVia = () => {
+            const n = viaLine(provider, channel, providers.length > 1, pickIt);
+            if (viaEl && n) viaEl.replaceWith(n);
+            viaEl = n;
+        };
+        const pickIt = () => chooseSource(provider, channel, filtered, refreshVia);   // 출처(재생 주소) 고르기 - 편성표 보기와 같음
+        refreshVia();
+        const progEl = h('div', { class: 'ltv-prog' });
+        const barEl = h('i');
+        const offline = channelHealth.get(channel.id) === 'offline';
+        const el = h('div', {
+            class: `ltv-ch${offline ? ' offline' : ''}${String(channel.id) === playingId() ? ' on' : ''}`, tabindex: '0',
+            title: `${channel.name}${channel.group ? ` · ${channel.group}` : ''}`, dataset: { cid: String(channel.id) },
+            on: {
+                click: () => { player.playChannel(provider, channel, filtered); mark(); },
+                keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); el.click(); } },
+            },
+        },
+            h('span', { class: 'ltv-no', text: channel.chno || '' }),
+            h('div', { class: 'ltv-main' },
+                h('div', { class: 'ltv-name' },
+                    h('span', { class: 'ltv-logo' }, logo),
+                    h('b', { text: channel.name }),
+                    channel.drm ? h('span', { class: 'ch-drm', title: 'DRM(복제 방지) 채널 - 누르면 웨이브에서 엽니다' }, icon('lock')) : null,
+                    channel.web_only ? h('span', { class: 'ch-drm', title: `누르면 ${channel.group || '그 서비스'} 사이트에서 엽니다` }, icon('arrow-up-right-from-square')) : null),
+                progEl,
+                h('div', { class: 'ltv-bar' }, barEl),
+                viaEl),
+            star);
+        const c = { el, provider, channel, progEl, barEl };
+        fillProg(c, Date.now() / 1000);
+        cards.push(c);
+        return el;
+    };
+
+    const drawMore = () => {
+        const frag = document.createDocumentFragment();
+        const end = Math.min(filtered.length, drawn + BATCH);
+        for (let i = drawn; i < end; i++) frag.appendChild(cardFor(filtered[i]));
+        listEl.appendChild(frag);
+        drawn = end;
+    };
+
+    let lastMark = null;
+    const mark = () => {   // 지금 트는 채널: 목록에 표시 + 위쪽에 "번호 이름", 좁은 화면이면 영상만
+        const id = playingId();
+        const playing = !!(player.pb && player.embedded && !player.root.classList.contains('hidden'));
+        page.classList.toggle('playing', playing);
+        if (id === lastMark) return;
+        lastMark = id;
+        cards.forEach((c) => c.el.classList.toggle('on', String(c.channel.id) === id));
+        const ch = id && player.pb.channel;
+        curEl.textContent = ch ? `${ch.chno ? `${ch.chno} ` : ''}${ch.name}` : '';
+        const on = listEl.querySelector('.ltv-ch.on');
+        if (on) on.scrollIntoView({ block: 'nearest' });
+    };
+
+    const filter = () => {
+        const q = normalizeName(searchIn.value);
+        filtered = all.filter(({ provider, channel }) => {
+            if (groupSel.value && channel.group !== groupSel.value) return false;
+            if (favChk.checked && !isFavorite(channel)) return false;
+            if (offChk.checked && channelHealth.get(channel.id) === 'offline') return false;
+            if (!q) return true;
+            if (normalizeName(channel.name).includes(q)) return true;
+            const cur = provider.nowNext(channel).cur;
+            return cur && normalizeName(cur[2]).includes(q);
+        });
+        filtered.sort((a, b) => Number(isFavorite(b.channel)) - Number(isFavorite(a.channel)));
+        countEl.textContent = `${filtered.length.toLocaleString()} / ${all.length.toLocaleString()}개 채널`;
+        storeSet('yp_live_filter', { group: groupSel.value, favOnly: favChk.checked, hideOffline: offChk.checked });
+        clear(listEl);
+        cards = [];
+        drawn = 0;
+        lastMark = null;
+        drawMore();
+        mark();
+    };
+
+    const io = new IntersectionObserver((entries) => {
+        if (entries.some((e) => e.isIntersecting) && drawn < filtered.length) drawMore();
+    }, { root: scroller, rootMargin: '600px' });
+    io.observe(sentinel);
+    const markTimer = setInterval(mark, 1000);   // 재생기에서 채널을 바꾸거나(위아래 키·채널 목록) 끄면 따라간다
+    const progTimer = setInterval(() => { const now = Date.now() / 1000; cards.forEach((c) => fillProg(c, now)); }, 30000);
+    ctx.onLeave(() => { io.disconnect(); clearInterval(markTimer); clearInterval(progTimer); player.unembed(slot); });
+
+    searchIn.addEventListener('input', debounce(filter, 200));
+    [groupSel, favChk, offChk].forEach((el) => el.addEventListener('change', filter));
+    filter();
+
+    // 편성표는 뒤에서 받아서 오면 지금 방송을 다시 채운다
+    const epgs = await Promise.all(providers.map((p) => p.loadEpg()));
+    if (!ctx.alive()) return;
+    const okCount = epgs.filter(Boolean).length;
+    const wanted = providers.filter((p) => p.hasEpg).length;
+    clear(epgEl).append(wanted ? `편성표 ${okCount}/${wanted}개 적용` : '편성표 없음');
+    if (okCount) { const now = Date.now() / 1000; cards.forEach((c) => fillProg(c, now)); }
 }

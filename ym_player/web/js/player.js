@@ -675,6 +675,30 @@ class Player {
         setTimeout(() => { this.chatFrame.src = url; }, 50);
     }
 
+    /**
+     * 재생기를 화면 안의 자리(slot)에 넣는다 - 라이브 TV(live.js)의 오른쪽 영상 칸. 화면 전체를 덮지 않고 그 칸만큼.
+     * 작은 막대로 보던 것이 있으면 그 칸에서 이어서 크게. unembed(slot)으로 원래대로 (보던 것은 작은 막대로)
+     */
+    embed(slot) {
+        this.embedSlot = slot;
+        this.root.classList.add('embedded');
+        slot.appendChild(this.root);
+        if (this.pb && this.minimized && !this.inPip) this.expand();
+        else if (!this.pb || this.minimized) this.root.classList.add('hidden');
+        if (!this.root.classList.contains('hidden')) document.body.classList.remove('player-open');
+    }
+
+    unembed(slot) {
+        if (!this.embedSlot || this.embedSlot !== slot) return;
+        this.embedSlot = null;
+        if (document.fullscreenElement === this.root) document.exitFullscreen().catch(() => {});
+        this.root.classList.remove('embedded');
+        document.body.insertBefore(this.root, this.mini);
+        if (this.pb && !this.root.classList.contains('hidden')) this.minimize();   // 보던 채널은 작은 막대로 계속
+    }
+
+    get embedded() { return !!this.embedSlot; }
+
     minimize() {
         if (!this.pb) return this.stop();
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -699,7 +723,7 @@ class Player {
         if (this.video.parentNode !== this.stage) this.stage.prepend(this.video);
         this.mini.classList.add('hidden');
         this.root.classList.remove('hidden');
-        document.body.classList.add('player-open');
+        if (!this.embedSlot) document.body.classList.add('player-open');   // (화면 안에 넣었으면 페이지는 그대로 굴러간다)
         this.viz.setVisible(true);
         this._wakeUi();
     }
@@ -2289,7 +2313,7 @@ class Player {
             else if (!this.optMenu.classList.contains('hidden')) this.optMenu.classList.add('hidden');
             else if (!this.rateMenu.classList.contains('hidden')) this.rateMenu.classList.add('hidden');
             else if (!this.drawer.classList.contains('hidden')) this.toggleDrawer(false);
-            else this.minimize();
+            else if (!this.embedSlot) this.minimize();
         }
         this._wakeUi();
     }

@@ -1583,16 +1583,16 @@ def test_iptv_builtin_live_settings(page, server):
 
 
 def test_guide_shows_stream_origin(page, server, upstream):
-    """편성표 채널 칸 아랫줄: 지금 쓰는 주소가 온 곳 (M3U 호스트·파일 이름·붙여 넣은 M3U) + 예비 주소 수"""
+    """라이브 TV 채널 칸 아랫줄: 지금 쓰는 주소가 온 곳 (M3U 호스트·파일 이름·붙여 넣은 M3U) + 예비 주소 수 (채널+영상 보기)"""
     set_sources(page, server, [{"id": "tvv", "type": "iptv", "name": "E2E 출처", "enabled": True, "m3u": f"{upstream.base}/list.m3u",
                                 "m3u_text": "#EXTINF:-1,뉴스 채널\nhttp://127.0.0.1:9/backup.m3u8\n#EXTINF:-1,붙인 채널\nhttp://127.0.0.1:9/p.m3u8\n"}])
     page.goto(server + "/#/live/tvv")
-    row = page.locator(".guide-row:has(.guide-ch-name b:text-is('뉴스 채널'))")
+    row = page.locator(".ltv-ch:has(.ltv-name b:text-is('뉴스 채널'))")
     row.wait_for(timeout=15000)
     assert row.locator(".via-tag").inner_text() == "127.0.0.1"
     assert row.locator(".via-alts").inner_text().strip() == "+1"
     assert "예비 1: 붙여 넣은 M3U" in row.locator(".guide-via").get_attribute("title")
-    pasted = page.locator(".guide-row:has(.guide-ch-name b:text-is('붙인 채널')) .via-tag")
+    pasted = page.locator(".ltv-ch:has(.ltv-name b:text-is('붙인 채널')) .via-tag")
     assert pasted.inner_text() == "붙여 넣은 M3U"
 
     # 출처 직접 고르기: 출처 줄을 누르면 고르는 창 -> 고른 출처로 바로 틀고, 그 채널은 다음에도 그 출처부터 (이 브라우저에 기억)
@@ -1614,6 +1614,54 @@ def test_guide_shows_stream_origin(page, server, upstream):
     page.evaluate("window._pl.stop()")
     assert row.locator(".via-tag").inner_text() == "127.0.0.1"
     assert page.evaluate("() => localStorage.getItem('yp_iptv_pick')") == "{}"
+
+
+def test_live_tv_list_and_embedded_player(page, server, upstream):
+    """라이브 TV 기본 보기: 왼쪽 채널 목록(번호·이름·찾기·개수) + 오른쪽 영상 칸 안에서 재생 (화면 전체를 덮지 않음).
+    트는 채널은 목록에 표시, 다른 화면으로 가면 작은 막대로 계속. [편성표]로 시간표 보기, [채널 + 영상]으로 돌아옴"""
+    set_sources(page, server, [{"id": "ltv", "type": "iptv", "name": "E2E 목록", "enabled": True, "m3u": f"{upstream.base}/list.m3u"}])
+    page.set_viewport_size({"width": 1400, "height": 860})
+    page.goto(server + "/#/live/ltv")
+    card = page.locator(".ltv-ch:has(.ltv-name b:text-is('뉴스 채널'))")
+    card.wait_for(timeout=15000)
+    assert "개 채널" in page.inner_text(".ltv-count") and page.locator(".ltv-stage .ltv-empty").is_visible()
+    page.fill(".ltv-search input", "뉴스")
+    page.wait_for_function("() => document.querySelectorAll('.ltv-ch').length === 1")
+    page.fill(".ltv-search input", "")
+    page.wait_for_function("() => document.querySelectorAll('.ltv-ch').length > 1")
+    js_modules(page)
+    card.click()
+    page.wait_for_function("() => window._pl.pb && window._pl.pb.channel && window._pl.pb.channel.name === '뉴스 채널'")
+    assert page.evaluate("() => !!document.querySelector('.ltv-stage .player.embedded:not(.hidden)')")
+    assert not page.evaluate("() => document.body.classList.contains('player-open')")   # 페이지는 그대로 (목록을 계속 쓸 수 있음)
+    box, stage = page.locator(".player.embedded").bounding_box(), page.locator(".ltv-stage").bounding_box()
+    assert abs(box["width"] - stage["width"]) < 3 and box["width"] < 1200
+    page.wait_for_selector(".ltv-ch.on:has(.ltv-name b:text-is('뉴스 채널'))", timeout=3000)
+    assert "뉴스 채널" in page.inner_text(".ltv-cur")
+    page.keyboard.press("Escape")                                       # 화면 안에서는 Esc로 작게 만들지 않는다
+    assert page.evaluate("() => !document.querySelector('.player').classList.contains('hidden')")
+
+    # 좁은 화면: 틀고 있으면 영상만
+    page.set_viewport_size({"width": 600, "height": 860})
+    page.wait_for_timeout(300)
+    assert not page.locator(".ltv-side").is_visible() and page.locator(".ltv-stage").is_visible()
+    page.set_viewport_size({"width": 1400, "height": 860})
+
+    page.goto(server + "/#/home")                                      # 떠나면 작은 막대로 계속
+    page.wait_for_selector(".mini:not(.hidden)", timeout=5000)
+    assert page.evaluate("() => !document.querySelector('.player').classList.contains('embedded') && window._pl.pb && window._pl.minimized")
+    page.goto(server + "/#/live/ltv")                                  # 돌아오면 그 칸에서 다시 크게
+    page.wait_for_selector(".ltv-stage .player.embedded:not(.hidden)", timeout=15000)
+    assert page.evaluate("() => document.querySelector('.mini').classList.contains('hidden')")
+    page.evaluate("window._pl.stop()")
+    page.wait_for_timeout(1200)
+    assert page.locator(".ltv-ch.on").count() == 0
+
+    page.click(".ltv-title button:has-text('편성표')")                  # 시간표 보기 (예전 편성표)
+    page.wait_for_selector(".guide-row:has(.guide-ch-name b:text-is('뉴스 채널'))", timeout=15000)
+    page.click(".page-head button:has-text('채널 + 영상')")
+    page.wait_for_selector(".ltv-ch", timeout=15000)
+    assert page.evaluate("() => localStorage.getItem('yp_live_view')") == '"tv"'
 
 
 def test_iptv_priority_card(page, server):
