@@ -956,11 +956,12 @@ export async function renderSettings(main, _params, query, ctx) {
             box.addEventListener('change', () => {
                 const on = new Set(src.live || []);
                 if (box.checked) on.add(p); else on.delete(p);
-                src.live = ['kbs', 'mbc', 'sbs', 'wavve'].filter((x) => on.has(x));
+                src.live = ['kbs', 'mbc', 'sbs', 'wavve', 'tving'].filter((x) => on.has(x));
                 touch();
                 if (p === 'wavve') wv.classList.toggle('hidden', !box.checked);
             });
-            return h('label', { class: 'check' }, box, ` ${p === 'wavve' ? '웨이브' : p.toUpperCase()}`);
+            return h('label', { class: 'check', title: p === 'tving' ? '티빙 편성표만 - 누르면 티빙 사이트에서 엽니다 (로그인·재생은 티빙에서)' : '' },
+                box, ` ${p === 'wavve' ? '웨이브' : p === 'tving' ? '티빙 (편성표·티빙에서 보기)' : p.toUpperCase()}`);
         };
         // 웨이브: 내 웨이브 계정으로 로그인해 라이브 채널을 넣는다 (DRM 채널은 "웨이브에서 보기"로)
         const wv = h('div', { class: `wavve-login${(src.live || []).includes('wavve') ? '' : ' hidden'}` },
@@ -974,11 +975,12 @@ export async function renderSettings(main, _params, query, ctx) {
                 + '[웨이브에서 보기]로 웨이브 사이트를 엽니다. 비밀번호는 서버에만 저장되고 이 화면에는 다시 보이지 않습니다. 웨이브도 한국 밖 서버는 막습니다. '
                 + '(웨이브 간편 로그인(카카오·네이버 등) 계정은 웨이브에서 비밀번호를 따로 만들어야 합니다.)' }));
         return h('details', { class: 'live-builtin', open: !!(src.live && src.live.length) },
-            h('summary', { text: '내장 라이브 (KBS·MBC·SBS 온에어 · 웨이브)' }),
+            h('summary', { text: '내장 라이브 (KBS·MBC·SBS 온에어 · 웨이브 · 티빙)' }),
             h('p', { class: 'field-hint', text: '방송사 홈페이지의 무료 실시간 방송을 이 소스의 채널로 넣습니다 (M3U 없이도 됨). 이 서버가 방송사에 그때그때 방송 주소를 물어 '
                 + '중계합니다. 방송사들이 한국 밖에서 오는 요청은 막으므로 서버가 한국에 있어야 하고, 저작권 때문에 온에어를 막은 방송(스포츠 중계 등)은 나오지 않습니다. '
-                + 'M3U(예: alive가 만든 목록)에 같은 이름의 채널이 있으면 내장 라이브 주소가 먼저, M3U 주소는 예비가 됩니다 (채널 자리·즐겨찾기는 그대로).' }),
-            h('div', { class: 'row-gap live-providers' }, pick('kbs'), pick('mbc'), pick('sbs'), pick('wavve'),
+                + 'M3U(예: alive가 만든 목록)에 같은 이름의 채널이 있으면 내장 라이브 주소가 먼저, M3U 주소는 예비가 됩니다 (채널 자리·즐겨찾기는 그대로). '
+                + '티빙은 편성표만 보여 주고, 채널을 누르면 티빙 사이트의 그 채널을 새 탭으로 엽니다 (로그인·재생은 티빙에서, 이용권대로).' }),
+            h('div', { class: 'row-gap live-providers' }, pick('kbs'), pick('mbc'), pick('sbs'), pick('wavve'), pick('tving'),
                 h('label', { class: 'check' }, bindInput(src, 'live_radio', h('input', { type: 'checkbox', checked: !!src.live_radio }), 'checked'), ' 라디오 채널도')),
             wv);
     }

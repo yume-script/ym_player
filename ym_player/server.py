@@ -460,8 +460,9 @@ async def _load_m3u(request, src, timeout=20):
         lists.append(chans)
         report.append({"url": "붙여 넣은 M3U", "ok": bool(chans), "count": len(chans), "error": "" if chans else "채널 0개"})
     # 내장 라이브 (livetv.py - KBS·MBC·SBS 온에어). 같은 이름의 채널이 M3U에도 있으면 어느 주소를 먼저 쓸지는 출처 순서로 (iptv.apply_priority)
+    web_only = []   # (티빙) 편성표만 보여 주는 채널 - 다른 목록과 합치지 않는다 (같은 이름의 재생되는 채널의 예비 주소가 되면 안 되니까)
     for prov in src.get("live") or []:
-        label = f"내장 라이브 {livetv.PROVIDERS[prov]}"
+        label = f"내장 라이브 {livetv.PROVIDERS[prov]}" if prov not in livetv.WEB_ONLY else f"{livetv.PROVIDERS[prov]} 편성표"
         try:
             app = getattr(request, "app", request)
             got = await app[LIVETV].channels(app[HTTP], prov, src=src)
@@ -469,12 +470,12 @@ async def _load_m3u(request, src, timeout=20):
             report.append({"url": label, "ok": False, "error": _fetch_error(e)})
             continue
         chans = livetv.as_iptv_channels(prov, got, src["id"], src["name"], radio=src.get("live_radio"))
-        lists.append(chans)
+        (web_only if prov in livetv.WEB_ONLY else lists).append(chans)
         report.append({"url": label, "ok": bool(chans), "count": len(chans), "error": "" if chans else "채널 0개"})
-    if not lists:
+    if not lists and not web_only:
         raise RuntimeError(" / ".join(r["error"] for r in report) or "M3U 주소가 없습니다")
-    channels = _mark_mcast(iptv.merge_channels(lists), src["id"])
-    return iptv.apply_priority(channels, _iptv_priority()), report
+    channels = _mark_mcast(iptv.merge_channels(lists), src["id"]) if lists else []
+    return iptv.apply_priority(channels, _iptv_priority()) + [c for chans in web_only for c in chans], report
 
 
 def _iptv_priority():
@@ -628,8 +629,13 @@ async def _iptv_channels_cached(app, src, force=False):
                       lambda: _iptv_channels_data(app, src), force=force)
 
 
+def _web_epg(src):
+    """편성표만 보여 주는 곳(티빙) 중 이 소스에서 켠 것"""
+    return [p for p in (src.get("live") or []) if p in livetv.WEB_ONLY]
+
+
 def _has_epg(src):
-    return bool(src.get("epg") or src.get("epg_builtin"))
+    return bool(src.get("epg") or src.get("epg_builtin") or _web_epg(src))
 
 
 async def iptv_epg(request):
@@ -651,12 +657,23 @@ async def _iptv_epg_cached(app, src, force=False):
     stamp = config_store.local_stamp(src.get("epg"))
     if stamp:   # 이 서버 안의 파일: 고치면 새로
         key += ("files", stamp)
-    return await _swr(app, app[EPG_CACHE], "epg", key, EPG_CACHE_SEC, lambda: _iptv_epg_data(app, urls, builtin), force=force)
+    web_provs = _web_epg(src)
+    if web_provs:   # (티빙) 채널 목록과 같이 받은 편성
+        key += ("web", ",".join(web_provs))
+    return await _swr(app, app[EPG_CACHE], "epg", key, EPG_CACHE_SEC, lambda: _iptv_epg_data(app, urls, builtin, web_provs), force=force)
 
 
-async def _iptv_epg_data(app, urls, builtin=False):
+async def _iptv_epg_data(app, urls, builtin=False, web_provs=()):
     now = int(time.time())
     parsed, errors = [], []
+    for prov in web_provs:   # (티빙) 편성표만 보여 주는 곳 - 채널 목록을 받을 때 같이 받아 둔 편성
+        try:
+            await app[LIVETV].channels(app[HTTP], prov)
+            progs = app[LIVETV].web_epg.get(prov) or {}
+            parsed.append({"names": {}, "icons": {}, "programmes": {
+                k: [p for p in v if (p[1] or p[0] + 3600) > now - EPG_PAST_SEC and p[0] < now + EPG_FUTURE_SEC] for k, v in progs.items()}})
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{livetv.PROVIDERS[prov]} 편성표: {_fetch_error(e)}")
     for url, got in await _fetch_all(app, urls, 60):
         if isinstance(got, Exception):
             errors.append(f"{_short_url(url)}: {_fetch_error(got)}")
@@ -5105,7 +5122,7 @@ async def _warm_up(app):
         try:
             if src["type"] == "iptv" and (src.get("m3u") or src.get("m3u_text")):
                 await _iptv_channels_cached(app, src)
-                if _has_epg(src) and (src.get("epg") or epgmaker.xml_mtime()):
+                if _has_epg(src) and (src.get("epg") or _web_epg(src) or epgmaker.xml_mtime()):
                     await _iptv_epg_cached(app, src)
             elif src["type"] == "telegram" and src.get("channels"):
                 await asyncio.to_thread(telegram_src.warm_part_groups, src["id"], [c["id"] for c in src["channels"]])

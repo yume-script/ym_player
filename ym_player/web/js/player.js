@@ -1401,7 +1401,13 @@ class Player {
         if (!pb || !pb.live || !pb.playlist || !pb.playlist.length) return;
         const list = pb.playlist;
         const cur = list.findIndex((x) => x.channel.id === pb.channel.id);
-        const next = list[(cur + offset + list.length) % list.length];
+        // 이 서버로 못 트는 채널(티빙 편성표·DRM)은 건너뛴다 (채널을 넘길 때마다 새 탭이 뜨지 않게)
+        let next = null;
+        for (let i = 1; i <= list.length; i++) {
+            const c = list[(cur + offset * i + list.length * i) % list.length];
+            if (!(c.channel.web_only || (c.channel.drm && c.channel.web_url))) { next = c; break; }
+        }
+        if (!next) return;
         this.playChannel(next.provider, next.channel, list);
     }
 
@@ -1415,6 +1421,12 @@ class Player {
         if (channel && channel.drm && channel.web_url) {
             this._openWeb(channel);
             toast(`${channel.name}: DRM(복제 방지)이 걸린 채널이라 웨이브에서 엽니다.`, 'info', 5000);
+            return Promise.resolve();
+        }
+        // 편성표만 보여 주는 채널(티빙) - 그 서비스의 사이트에서 (이용권대로)
+        if (channel && channel.web_only && channel.web_url) {
+            this._openWeb(channel);
+            toast(`${channel.name}: ${channel.group || '티빙'}에서 엽니다.`, 'info', 4000);
             return Promise.resolve();
         }
         this.prepSeq++; // 준비 중이던 다른 영상은 버린다

@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 261,
+        "version": "1.4.1",
+        "date": "2026-12-08",
+        "title": "IPTV 내장 라이브에 티빙 편성표: 티빙 채널과 지금·다음 프로그램을 편성표에 보여 주고, 누르면 티빙 사이트에서 엶 (로그인·재생은 티빙에서)"
+    },
+    {
         "pr": 260,
         "version": "1.4.0",
         "date": "2026-12-08",
