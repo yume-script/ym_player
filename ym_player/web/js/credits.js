@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 264,
+        "version": "1.4.4",
+        "date": "2026-12-08",
+        "title": "내장 EPG가 매일 정한 시각에 안 돌던 것 고침 - 그 시각 전에 [지금 만들기]·실패로 끝난 것이 있으면 그날 예약을 건너뛰던 문제, 실패하면 30분 뒤 다시, TZ가 없으면 한국 시간 기준"
+    },
+    {
         "pr": 263,
         "version": "1.4.3",
         "date": "2026-12-08",
