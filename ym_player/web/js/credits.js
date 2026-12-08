@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 262,
+        "version": "1.4.2",
+        "date": "2026-12-08",
+        "title": "라이브 TV를 왼쪽 채널 목록(번호·지금 방송·진행 막대·즐겨찾기·출처 고르기) + 오른쪽 영상으로. 좁은 화면은 틀면 영상만, [편성표]로 예전 시간표 보기"
+    },
+    {
         "pr": 261,
         "version": "1.4.1",
         "date": "2026-12-08",
