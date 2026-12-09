@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 274,
+        "version": "1.4.14",
+        "date": "2026-12-09",
+        "title": "VLC 소스 (아무 M3U·방송·영상 주소나 넣어 보기) + IPTV에 방송 주소 바로 넣기 + 공개 IPTV(iptv-org) 고르기"
+    },
+    {
         "pr": 273,
         "version": "1.4.13",
         "date": "2026-12-09",

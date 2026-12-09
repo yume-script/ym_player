@@ -371,6 +371,32 @@ def test_merge_channels_same_id_and_alive_identity():
     assert iptv.merge_key("EBS 1TV") == iptv.merge_key("ebs1") and iptv.merge_key("YTN2") == "ytn2"
 
 
+def test_tidy_iptv_org_names_and_groups():
+    """iptv-org 목록: 화질·상태·나라 꼬리표를 떼고 분류를 한국어로 - 다른 목록의 같은 채널과 이름으로 합쳐진다"""
+    text = """#EXTM3U
+#EXTINF:-1 tvg-id="EBS1TV.kr@SD" group-title="Education",EBS 1TV (400p) [Not 24/7]
+https://a.example/ebs1.m3u8
+#EXTINF:-1 tvg-id="BBSTV.kr@SD" group-title="Religious",BBS TV (South Korea) (1080p)
+https://a.example/bbs.m3u8
+#EXTINF:-1 tvg-id="ArirangTV.kr@SD" group-title="General;News",Arirang TV (1080p)
+https://a.example/arirang.m3u8
+#EXTINF:-1 tvg-id="ChannelA.kr@SD" group-title="Undefined",Channel A [Geo-blocked]
+https://a.example/cha.m3u8
+#EXTINF:-1 tvg-id="X.kr@SD" group-title="Odd",K Shopping (1080p)
+https://a.example/k.m3u8
+"""
+    chans = iptv.tidy_iptv_org(iptv.parse_m3u(text, "org", "s1"))
+    assert [c["name"] for c in chans] == ["EBS 1TV", "BBS TV", "Arirang TV", "Channel A", "K Shopping"]
+    assert [c["group"] for c in chans] == ["교육", "종교", "종합", "기타", "Odd"]
+    assert chans[0]["id"] == "s1:EBS1TV.kr@SD"          # id는 tvg-id 그대로 (이름을 바꿔도 즐겨찾기 유지)
+    assert iptv.is_iptv_org("https://iptv-org.github.io/iptv/countries/kr.m3u")
+    assert not iptv.is_iptv_org("http://alive.example/alive/list.m3u")
+    mine = [{"id": "a:EBS1", "name": "EBS1", "url": "https://b.example/ebs1.m3u8", "tvg_id": "", "via": "alive"}]
+    merged = iptv.merge_channels([mine, chans])
+    ebs = [c for c in merged if c["name"] == "EBS1"]
+    assert len(ebs) == 1 and ebs[0]["alts"][0]["url"] == "https://a.example/ebs1.m3u8"
+
+
 def test_merge_epg_and_url_list():
     one = {"names": {"kbs1": "K"}, "icons": {}, "programmes": {"K": [[1, 2, "a", "", ""]]}}
     two = {"names": {"kbs1": "X", "mbc": "M"}, "icons": {"M": "i"}, "programmes": {"K": [[9, 9, "b", "", ""]], "M": []}}
@@ -417,6 +443,55 @@ def test_server_merges_several_m3u(monkeypatch, tmp_path):
             assert len(body["errors"]) == 1 and "dead.m3u" in body["errors"][0]
             epg = await (await client.get("/api/iptv/tv/epg")).json()
             assert epg["success"] and epg["names"]["ytn뉴스"] == "ytn.news" and len(epg["errors"]) == 1
+        finally:
+            await client.close()
+            await origin_srv.close()
+
+    asyncio.run(run())
+
+
+def test_server_direct_stream_addresses(monkeypatch, tmp_path):
+    """M3U 칸에 방송 주소 하나(.m3u8 방송·.mp4·확장자 없는 video/ 스트림)를 넣으면 그 주소가 채널 하나 ("이름 | 주소"면 그 이름),
+    붙여 넣은 M3U에 주소만 적은 줄도 채널"""
+    pytest.importorskip("aiohttp")
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from ym_player import server
+
+    monkeypatch.setattr(config_store, "CONFIG_FILE", str(tmp_path / "config.json"))
+    monkeypatch.setattr(config_store, "DATA_DIR", str(tmp_path))
+
+    async def hls(request):
+        return web.Response(text="#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg1.ts\n#EXTINF:6.0,\nseg2.ts\n",
+                            content_type="application/vnd.apple.mpegurl")
+
+    async def raw(request):
+        return web.Response(body=b"\x47" * 188 * 10, content_type="video/mp2t")
+
+    async def run():
+        origin = web.Application()
+        origin.router.add_get("/arirang_1ch/playlist.m3u8", hls)
+        origin.router.add_get("/live", hls)
+        origin.router.add_get("/cam", raw)
+        origin_srv = TestServer(origin)
+        await origin_srv.start_server()
+        base = str(origin_srv.make_url("")).rstrip("/")
+        cfg = config_store.load()
+        config_store.replace_sources(cfg, [{"id": "tv", "type": "iptv", "name": "직접",
+                                            "m3u": f"{base}/arirang_1ch/playlist.m3u8\n뉴스 | {base}/live\n{base}/cam\n영화 | http://x.example/movie.mp4",
+                                            "m3u_text": "주소만 | http://y.example/a/stream.m3u8\nhttp://z.example/ch7/index.m3u8"}])
+        config_store.save(cfg)
+        client = TestClient(TestServer(server.create_app(require_auth=False)))
+        await client.start_server()
+        try:
+            body = await (await client.get("/api/iptv/tv/channels")).json()
+            chans = body["channels"]
+            assert [c["name"] for c in chans] == ["arirang_1ch", "뉴스", "cam", "영화", "주소만", "ch7"], chans
+            assert chans[0]["url"] == f"{base}/arirang_1ch/playlist.m3u8" and chans[0]["group"] == "직접 넣은 주소"
+            assert chans[3]["url"] == "http://x.example/movie.mp4"
+            assert chans[2]["kind"] == "ts"     # (확장자 없는 video/mp2t 스트림 -> mpegts.js로)
+            assert not body["errors"]
         finally:
             await client.close()
             await origin_srv.close()

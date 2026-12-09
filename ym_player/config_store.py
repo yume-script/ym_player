@@ -224,6 +224,11 @@ def _clean_source(raw, old):
         src["feeds"] = clean_feeds(raw.get("feeds"))
     else:
         from . import iptv, udpcast
+        if raw.get("vlc"):   # VLC 소스: IPTV와 같게 읽지만 설정·사이드바에서 따로 (아무 주소나 넣어 보는 곳)
+            src["vlc"] = True
+            if not raw.get("name"):
+                src["name"] = "VLC"
+            src.setdefault("icon", "circle-play")
         src["m3u"] = "\n".join(url_list(raw.get("m3u")))
         src["epg"] = "\n".join(url_list(raw.get("epg")))
         check_local_list(src["m3u"], f"[{src['name']}] M3U 주소")
@@ -264,6 +269,8 @@ def _clean_source(raw, old):
             src.update(clean_live(raw, old))
         except ValueError as e:
             raise ValueError(f"[{src['name']}] {e}")
+        if src.get("vlc") and not src["m3u"] and not src["m3u_text"]:
+            raise ValueError(f"[{src['name']}] 주소가 비어 있습니다 (M3U·방송·영상 주소를 한 줄에 하나씩, 또는 M3U 파일 불러오기).")
         if not src["m3u"] and not src["m3u_text"] and not src["live"]:
             raise ValueError(f"[{src['name']}] M3U 주소도, 붙여 넣은 M3U도, 내장 라이브도 비어 있습니다 (방송사·웨이브).")
     return src
@@ -341,10 +348,15 @@ def local_path(entry):
     return os.path.normpath(entry)
 
 
+def _entry_addr(line):
+    """"이름 | 주소" 줄의 주소 (iptv.split_entry와 같은 규칙)"""
+    return line.partition(" | ")[2].strip() if " | " in line else line
+
+
 def check_local_list(value, label):
     """칸 안의 파일 줄이 받을 수 있는 종류(.m3u·.m3u8·.txt·.xml·.gz)인지 - 아니면 ValueError"""
     for line in url_list(value):
-        path = local_path(line)
+        path = local_path(_entry_addr(line))
         if path is not None and not path.lower().endswith(LOCAL_EXTS):
             raise ValueError(f"{label}: 이 서버 안의 파일은 {'·'.join(LOCAL_EXTS)} 파일만 읽습니다 ({line}).")
 
@@ -353,7 +365,7 @@ def local_stamp(value):
     """칸 안의 파일들의 (경로, 고친 시각, 크기) - 파일을 고치면 기억해 둔 목록을 새로 읽게 (캐시 키에 넣는다)"""
     out = []
     for line in url_list(value):
-        path = local_path(line)
+        path = local_path(_entry_addr(line))
         if path is not None:
             try:
                 st = os.stat(path)
