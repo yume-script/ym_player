@@ -7,6 +7,7 @@
 //   <video>를 새로 만들어(isRouted) 원래대로 돌린다.
 // - LP 잡음: 히스(분홍빛 잡음)와 탁탁 튀는 소리를 20초 분량 만들어 반복한다. 재생 중일 때만 들린다.
 import { IS_IOS, storeGet, storeSet } from './util.js';
+import * as audioOut from './audioout.js';
 
 export const MODES = [
     { id: 'bars', label: '스펙트럼' },
@@ -50,6 +51,7 @@ export class Visualizer {
             this.ctx = new AC();
             this.master = this.ctx.createGain();
             this.master.connect(this.ctx.destination);
+            audioOut.track(this.ctx);   // 소리를 끌어오면 <video> 대신 여기서 나가므로 출력 장치도 여기에
         }
         if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
     }

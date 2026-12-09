@@ -8,6 +8,7 @@
 // 시도마다 token을 올려서, 늦게 도착한 이전 채널의 콜백이 새 채널을 건드리지 못하게 한다.
 import { isBackKey } from './tvnav.js';
 import { h, icon, clear, fmtClock, fmtHM, storeGet, storeSet, toast, IS_IOS, dataSaver } from './util.js';
+import * as audioOut from './audioout.js';
 import { channelHealth, isFavorite, toggleFavorite } from './providers/iptv.js';
 import { registry } from './providers/index.js';
 import { MODES, Visualizer } from './visualizer.js';
@@ -232,6 +233,9 @@ class Player {
                     this.rateBtn = h('button', { class: 'pbtn rate-btn vod-only', title: '재생 속도 (< >)',
                         on: { click: (e) => { e.stopPropagation(); this.toggleRateMenu(); } } }),
                     this.optBtn = btn('sliders', '음성·화질', () => this.toggleOptMenu(), 'vod-only'),
+                    // 소리 출력 장치 (헤드폰·HDMI·USB DAC … - 되는 브라우저에서만)
+                    this.outBtn = audioOut.supported() ? h('button', { class: 'pbtn out-btn', title: '소리 출력 장치',
+                        on: { click: (e) => { e.stopPropagation(); this.toggleOutMenu(); } } }, icon('headphones')) : null,
                     this.vizBtn = btn('wave-square', '시각화', () => this.toggleVizMenu(), 'radio-only'),
                     this.lpBtn = btn('record-vinyl', 'LP 잡음', () => this.toggleLp(), 'radio-only'),
                     btn('clone', '화면 속 화면', () => this.togglePip()),
@@ -254,6 +258,7 @@ class Player {
         // 음성 트랙 / 화질 (Plex만)
         this.optMenu = h('div', { class: 'sub-menu hidden', on: { click: (e) => e.stopPropagation() } });
         this.rateMenu = h('div', { class: 'sub-menu rate-menu hidden', on: { click: (e) => e.stopPropagation() } });
+        this.outMenu = h('div', { class: 'sub-menu out-menu hidden', on: { click: (e) => e.stopPropagation() } });
         // LP 잡음 강도 (켜면 잠깐 보이고, 만지지 않으면 숨는다)
         this.lpRange = h('input', { type: 'range', min: '0', max: '100', step: '5', class: 'lp-range', value: String(this.viz.lp.level) });
         this.lpVal = h('span', { class: 'lp-val' });
@@ -278,7 +283,7 @@ class Player {
             this.chatFrame);
         this.chatOpenBtn = h('button', { class: 'chat-open-btn hidden', title: '채팅 다시 열기',
             on: { click: (e) => { e.stopPropagation(); this._showChat(true); } } }, icon('comments'), ' 채팅 열기');
-        this.root = h('div', { class: 'player hidden' }, this.stage, this.top, this.bottom, this.drawer, this.subMenu, this.optMenu, this.rateMenu, this.lpMenu, this.vizMenu,
+        this.root = h('div', { class: 'player hidden' }, this.stage, this.top, this.bottom, this.drawer, this.subMenu, this.optMenu, this.rateMenu, this.outMenu, this.lpMenu, this.vizMenu,
             this.chatPanel, this.chatOpenBtn);
         this._setupMediaSession();
         window.addEventListener('pagehide', () => this._saveForReload());
@@ -306,6 +311,7 @@ class Player {
         const vol = storeGet('yp_volume', 1);
         this.volRange.value = String(vol);
         this._syncRate();
+        this._syncOut();
     }
 
     _newVideo() {
@@ -315,6 +321,7 @@ class Player {
         v.autoPictureInPicture = true;
         v.volume = storeGet('yp_volume', 1);
         v.muted = storeGet('yp_muted', false);
+        audioOut.track(v);
         for (const ev of ['play', 'pause', 'playing', 'waiting']) v.addEventListener(ev, () => this._syncPlayState());
         v.addEventListener('timeupdate', () => this._onTime());
         // 새 주소를 넣으면 브라우저가 속도를 기본값으로 되돌리므로 불러올 때마다 다시 맞춘다
@@ -452,6 +459,7 @@ class Player {
         this.subMenu.classList.add('hidden');
         this.optMenu.classList.add('hidden');
         this.rateMenu.classList.add('hidden');
+        this.outMenu.classList.add('hidden');
         this.ccBtn.classList.toggle('hidden', !(pb.subtitles && pb.subtitles.length));
         this.optBtn.classList.toggle('hidden', !((pb.audios && pb.audios.length > 1) || (pb.qualities && pb.qualities.length)));
         this._syncCc();
@@ -1024,6 +1032,7 @@ class Player {
         const old = this.video;
         const fresh = this._newVideo();
         old.replaceWith(fresh);
+        audioOut.untrack(old);
         this.video = fresh;
     }
 
@@ -1690,6 +1699,7 @@ class Player {
         this.subMenu.classList.add('hidden');
         this.optMenu.classList.add('hidden');
         this.rateMenu.classList.add('hidden');
+        this.outMenu.classList.add('hidden');
         this.posterEl.classList.add('hidden');
         this.liveBadge.classList.add('hidden');
         this.root.classList.remove('is-live', 'is-audio', 'is-radio', 'is-music');
@@ -1842,7 +1852,7 @@ class Player {
         this.uiTimer = setTimeout(() => {
             if (!this.video.paused && this.drawer.classList.contains('hidden')
                 && this.subMenu.classList.contains('hidden') && this.optMenu.classList.contains('hidden')
-                && this.rateMenu.classList.contains('hidden') && !this.dragging) {
+                && this.rateMenu.classList.contains('hidden') && this.outMenu.classList.contains('hidden') && !this.dragging) {
                 this.root.classList.remove('show-ui');
             }
         }, UI_HIDE_MS);
@@ -1947,6 +1957,7 @@ class Player {
         if (!pb || !pb.subtitles || !pb.subtitles.length) return;
         this.optMenu.classList.add('hidden');
         this.rateMenu.classList.add('hidden');
+        this.outMenu.classList.add('hidden');
         const open = this.subMenu.classList.toggle('hidden') === false;
         if (open) this._renderSubMenu();
         this._wakeUi();
@@ -2040,6 +2051,7 @@ class Player {
         if (!this.pb) return;
         this.subMenu.classList.add('hidden');
         this.rateMenu.classList.add('hidden');
+        this.outMenu.classList.add('hidden');
         const open = this.optMenu.classList.toggle('hidden') === false;
         if (open) this._renderOptMenu();
         this._wakeUi();
@@ -2215,6 +2227,7 @@ class Player {
         if (!this.pb || this.pb.live) return;
         this.subMenu.classList.add('hidden');
         this.optMenu.classList.add('hidden');
+        this.outMenu.classList.add('hidden');
         const open = this.rateMenu.classList.toggle('hidden') === false;
         if (open) this._renderRateMenu();
         this._wakeUi();
@@ -2229,6 +2242,57 @@ class Player {
                 class: `sub-item${r === cur ? ' active' : ''}`,
                 on: { click: () => { this.setRate(r, true); this.rateMenu.classList.add('hidden'); } },
             }, icon('check', 'sub-check'), h('span', { class: 'sub-label', text: r === 1 ? '1× (보통)' : fmtRate(r) })))));
+    }
+
+    // 소리 출력 장치 (audioout.js) - 이 브라우저에 기억, 재생기 소리만 그 장치로
+    toggleOutMenu() {
+        if (!this.outBtn) return;
+        this.subMenu.classList.add('hidden');
+        this.optMenu.classList.add('hidden');
+        this.rateMenu.classList.add('hidden');
+        const open = this.outMenu.classList.toggle('hidden') === false;
+        if (open) this._renderOutMenu();
+        this._wakeUi();
+    }
+
+    async _renderOutMenu() {
+        let devs = [];
+        let named = false;
+        try { [devs, named] = await Promise.all([audioOut.list(), audioOut.hasLabels()]); } catch (e) { /* 아래 안내 */ }
+        const cur = audioOut.current();
+        if (cur && !devs.some((d) => d.id === cur)) devs.push({ id: cur, label: '고른 장치 (지금 연결 안 됨)' });
+        const pick = async (id) => {
+            try {
+                await audioOut.choose(id);
+                const d = devs.find((x) => x.id === id);
+                toast(`소리 출력: ${d ? d.label : '시스템 기본 장치'}`);
+                this.outMenu.classList.add('hidden');
+            } catch (e) {
+                toast(`출력 장치를 바꾸지 못했습니다: ${e.message}`, 'error', 6000);
+            }
+            this._syncOut();
+        };
+        const ask = async () => {
+            try {
+                const id = await audioOut.askPermission();
+                if (id) return pick(id);   // (파이어폭스: 고르기 창에서 고른 장치)
+            } catch (e) {
+                toast('브라우저가 허락하지 않아 장치 이름을 볼 수 없습니다.', 'error', 5000);
+            }
+            this._renderOutMenu();
+        };
+        clear(this.outMenu).append(
+            h('div', { class: 'sub-menu-head', text: '소리 출력 장치' }),
+            h('div', { class: 'sub-list' }, devs.map((d) => h('button', {
+                class: `sub-item${d.id === cur ? ' active' : ''}`, on: { click: () => pick(d.id) },
+            }, icon('check', 'sub-check'), h('span', { class: 'sub-label', text: d.label })))),
+            ...(named ? [] : [h('button', { class: 'sub-item out-ask', on: { click: ask } }, icon('key', 'out-ask-ic'),
+                h('span', { class: 'sub-label', text: '장치 이름 보기 (브라우저 허락)' }))]),
+            h('p', { class: 'out-note', text: '이 브라우저에서 재생기 소리만 이 장치로 보냅니다. 이퀄라이저·서라운드 같은 효과는 출력 장치에서.' }));
+    }
+
+    _syncOut() {
+        if (this.outBtn) this.outBtn.classList.toggle('on', !!audioOut.current());
     }
 
     setCueSize(size) {
@@ -2312,6 +2376,7 @@ class Player {
             if (!this.subMenu.classList.contains('hidden')) this.subMenu.classList.add('hidden');
             else if (!this.optMenu.classList.contains('hidden')) this.optMenu.classList.add('hidden');
             else if (!this.rateMenu.classList.contains('hidden')) this.rateMenu.classList.add('hidden');
+            else if (!this.outMenu.classList.contains('hidden')) this.outMenu.classList.add('hidden');
             else if (!this.drawer.classList.contains('hidden')) this.toggleDrawer(false);
             else if (!this.embedSlot) this.minimize();
         }
