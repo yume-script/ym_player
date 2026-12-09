@@ -9,6 +9,7 @@ import { registry } from '../providers/index.js';
 import { player } from '../player.js';
 import { channelHealth, isFavorite, toggleFavorite, channelSources, pickedSource, setPickedSource } from '../providers/iptv.js';
 import { emptyState, loading } from '../cards.js';
+import { iptvM3uDialog } from '../extapp.js';
 
 const PX_PER_MIN = 6;
 const SLOT_MIN = 30;
@@ -36,6 +37,17 @@ function viaLine(provider, channel, showProvider, onPick) {
 }
 
 /** 주소의 서버 이름만 (토큰·apikey가 붙은 주소를 그대로 보이지 않게) */
+/** [VLC용 M3U] - 소스가 여럿이면 고르고 (extapp.js) */
+function vlcButton(providers, cls) {
+    const pick = () => {
+        if (providers.length === 1) return iptvM3uDialog(providers[0]);
+        const dlg = modal('VLC용 M3U - 소스 고르기', h('div', { class: 'src-pick-list' }, providers.map((p) => h('button', {
+            class: 'src-pick', on: { click: () => { dlg.close(); iptvM3uDialog(p); } } }, icon('tower-broadcast'), h('b', { text: p.name })))));
+        return dlg;
+    };
+    return h('button', { class: `${cls} ext-m3u`, title: 'VLC·IPTV 앱에서 여는 채널 목록(M3U) 받기', on: { click: pick } }, icon('list'), ' VLC');
+}
+
 function hostOf(url) {
     if (String(url || '').startsWith('/')) return '이 서버';
     try { return new URL(url).host || url; } catch (e) { return String(url || '').split('?')[0]; }
@@ -136,6 +148,7 @@ export async function renderLive(main, [onlyPid], _query, ctx) {
                 h('label', { class: 'check' }, offChk, ' 안 나온 채널 숨기기'),
                 h('button', { class: 'btn', title: '채널 목록 + 영상으로 보기', on: { click: () => setView('tv') } }, icon('table-columns'), ' 채널 + 영상'),
                 h('button', { class: 'btn', title: '재생목록/편성표 다시 받기', on: { click: reload } }, icon('rotate-right')),
+                vlcButton(providers, 'btn'),
                 countEl, epgEl)),
         scroller));
 
@@ -327,7 +340,8 @@ async function renderTv(main, o) {
         h('div', { class: 'ltv-title' },
             h('h1', {}, icon('tower-broadcast'), onlyPid ? ` ${providers[0].name}` : ' 라이브 TV'),
             h('button', { class: 'btn btn-sm', title: '시간표(편성표)로 보기', on: { click: () => setView('guide') } }, icon('calendar-days'), ' 편성표'),
-            h('button', { class: 'btn btn-sm', title: '재생목록/편성표 다시 받기', on: { click: reload } }, icon('rotate-right'))),
+            h('button', { class: 'btn btn-sm', title: '재생목록/편성표 다시 받기', on: { click: reload } }, icon('rotate-right')),
+            vlcButton(providers, 'btn btn-sm')),
         h('label', { class: 'ltv-search' }, icon('magnifying-glass'), searchIn),
         groupSel,
         h('div', { class: 'ltv-checks' },

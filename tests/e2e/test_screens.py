@@ -1999,3 +1999,37 @@ def test_audio_menu_dlna_receiver(page, server, upstream):
         card.locator(".cast-found .cloud-ok:has-text('E2E 리시버 (Fake RX-1)')").wait_for(timeout=10000)
     finally:
         srv.shutdown()
+
+
+def test_open_in_vlc_and_m3u(page, server, upstream):
+    """[소리 출력 장치] > VLC로 열기 (PC: 토큰 주소가 든 .m3u 파일 + 주소 창), 라이브 TV [VLC] -> 채널 M3U 받기"""
+    import urllib.request
+    set_sources(page, server, [{"type": "radio", "name": "E2E 라디오", "enabled": True,
+                                "stations": [{"name": "테스트 방송", "url": f"{upstream.base}/live.wav"}]},
+                               {"id": "tvx", "type": "iptv", "name": "E2E 편성", "enabled": True, "m3u": f"{upstream.base}/list.m3u"}])
+    page.goto(server + "/#/home")
+    page.click(".card:has-text('테스트 방송')")
+    wait_playing(page)
+    page.locator(".player .out-btn").click()
+    with page.expect_download() as dl:
+        page.locator(".out-menu .out-vlc").click()
+    body = open(dl.value.path(), encoding="utf-8").read()
+    assert body.startswith("#EXTM3U") and "테스트 방송" in body
+    url = page.locator(".modal .ext-url").input_value()
+    assert url in body
+    if url.startswith(server):            # (중계로 튼 경우: 토큰 주소 - 쿠키 없이 열림)
+        assert "xt=" in url
+        with urllib.request.urlopen(url, timeout=10) as r:
+            assert r.status == 200 and len(r.read(1000)) > 0
+    assert page.evaluate("document.querySelector('.player video').paused")
+    page.locator(".modal .icon-btn[title='닫기']").click()
+    js_modules(page)
+    page.evaluate("window._pl.stop()")
+    # 라이브 TV: VLC용 M3U
+    page.goto(server + "/#/live/tvx")
+    page.locator(".ext-m3u").first.click()
+    page.locator(".modal .ext-days").select_option("7")
+    with page.expect_download() as dl:
+        page.locator(".modal .ext-m3u-go").click()
+    m3u = open(dl.value.path(), encoding="utf-8").read()
+    assert m3u.startswith("#EXTM3U") and "뉴스 채널" in m3u and "tvg-name=" in m3u

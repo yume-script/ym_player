@@ -10,6 +10,7 @@ import { isBackKey } from './tvnav.js';
 import { h, icon, clear, fmtClock, fmtHM, storeGet, storeSet, toast, IS_IOS, dataSaver } from './util.js';
 import * as audioOut from './audioout.js';
 import * as dlna from './dlnacast.js';
+import { openInVlc, playableUrl } from './extapp.js';
 import { channelHealth, isFavorite, toggleFavorite } from './providers/iptv.js';
 import { registry } from './providers/index.js';
 import { MODES, Visualizer } from './visualizer.js';
@@ -2311,7 +2312,32 @@ class Player {
             ] : []),
             ...this._secondOutItems(devs),
             ...this._remoteOutItems(),
-            ...this._castOutItems());
+            ...this._castOutItems(),
+            ...this._vlcOutItems());
+    }
+
+    /** 다른 앱에서 보기 (VLC) - 서버가 재생 토큰을 붙인 주소를 만들어 주고, 휴대폰은 VLC 앱을 바로 / PC는 .m3u 파일 */
+    _vlcOutItems() {
+        const pb = this.pb;
+        if (!pb || !this.srcUrl || pb.drm || /^(blob|data):/.test(this.srcUrl)) return [];
+        const go = async () => {
+            const start = pb.live ? 0 : (this.video.currentTime || 0);
+            const title = [pb.title, pb.live ? '' : pb.subtitle].filter(Boolean).join(' - ');
+            try {
+                const { url, hours } = await playableUrl(this.srcUrl);
+                this.outMenu.classList.add('hidden');
+                try { this.video.pause(); } catch (e) { /* 무시 */ }
+                openInVlc(url, title, { start, hours });
+            } catch (e) {
+                toast(`VLC로 넘기지 못했습니다: ${e.message}`, 'error', 6000);
+            }
+        };
+        return [
+            h('div', { class: 'sub-menu-head out-second-head', text: '다른 앱에서 보기' }),
+            h('div', { class: 'sub-list' }, h('button', { class: 'sub-item out-vlc', on: { click: go } },
+                icon('up-right-from-square', 'out-ask-ic'), h('span', { class: 'sub-label', text: 'VLC로 열기' }))),
+            h('p', { class: 'out-note', text: '브라우저가 못 여는 형식(MKV·AC3·DTS·MPEG-2 등)도 VLC가 원본 그대로 엽니다. VLC에서 보는 동안은 이어보기 위치가 저장되지 않습니다.' }),
+        ];
     }
 
     /** 네트워크 리시버 (DLNA) - 서버가 MP3로 바꿔 집 안의 리시버로 (dlnacast.js · dlna.py) */
