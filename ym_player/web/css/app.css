@@ -580,7 +580,7 @@ body.lib-route .view-modes { display: block; border-bottom: 1px solid var(--bord
 .guide-via .via-alts { opacity: 0.8; }
 .guide-via .via-tag.picked { border-style: dashed; }
 /* 예비 출처가 있는 채널: 눌러서 출처 고르기 (live.js chooseSource) */
-.guide-via.via-pick { display: block; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.guide-via.via-pick { display: inline-block; vertical-align: top; align-self: flex-start; width: fit-content; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .guide-via.via-pick:hover .via-alts, .guide-via.via-pick:focus-visible .via-alts { opacity: 1; color: var(--accent); }
 .src-pick-list { display: flex; flex-direction: column; gap: 0.4rem; margin-top: 0.6rem; }
 .src-pick { display: flex; align-items: center; gap: 0.6rem; padding: 0.55rem 0.7rem; border: 1px solid rgba(var(--fg-rgb), 0.15); border-radius: 8px;

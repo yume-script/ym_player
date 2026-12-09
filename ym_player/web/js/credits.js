@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 272,
+        "version": "1.4.12",
+        "date": "2026-12-09",
+        "title": "라이브 TV 채널 칸의 출처 고르기를 글자가 있는 곳까지만 - 그 오른쪽 빈 곳은 채널 재생"
+    },
+    {
         "pr": 271,
         "version": "1.4.11",
         "date": "2026-12-09",
