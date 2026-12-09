@@ -500,6 +500,13 @@ class Player {
         this._syncLp(false);
 
         let label;
+        // 확장자 없는 라이브 주소: 서버가 앞부분을 받아 보고 엔진(HLS·MPEG-TS·DASH·그대로)을 정한다
+        if (this._kindGuessed(pb) && !pb.probed) {
+            pb.probed = true;
+            const kind = await this._probeKind(pb);
+            if (token !== this.token) return;
+            if (kind && kind !== pb.kind) { console.info('[Player] 스트림 확인:', pb.kind, '->', kind); pb.kind = kind; }
+        }
         // https 페이지에서 http 방송은 브라우저가 막는다 (Mixed Content) - 바로 서버 중계로
         const mixed = location.protocol === 'https:' && /^http:\/\//i.test(pb.url || '');
         const viaProxyOnly = pb.proxyUrl && (forceProxy || mixed || (pb.channel && proxyFirst().has(pb.channel.id)));
@@ -535,6 +542,10 @@ class Player {
             console.warn('[Player] 직접 재생 실패, 서버 중계로 다시 시도:', e1.message);
             this._showMsg('서버 중계로 다시 연결하는 중...', { spinner: true });
             this.viaProxy = true;
+            // 실패한 엔진은 다음 틱에 정리된다(_destroyEngines(true)) - 그 전에 새 엔진을 붙이면 옛 mpegts의 pause()가
+            // 새 재생을 끊는다 ("The play() request was interrupted by a call to pause()")
+            await new Promise((r) => setTimeout(r, 0));
+            if (token !== this.token) return;
             try {
                 label = (await this._attemptGuess(pb, pb.proxyUrl, token)) + ' · 중계';
             } catch (e2) {
@@ -554,22 +565,60 @@ class Player {
         this._wakeUi();
     }
 
+    /** 재생 방식을 주소만 보고 HLS로 짐작한 라이브 (확장자 없는 http://셋톱/stream/868 같은 주소) */
+    _kindGuessed(pb) {
+        const path = (pb.url || '').split(/[?#]/)[0];
+        return !!pb.live && pb.kind === 'hls' && !!pb.proxyUrl && /^https?:\/\//i.test(pb.url || '')
+            && !/\.(m3u8?|mpd|ts|mp4|m4v|webm|mov|mkv|ogg|mp3|aac)$/i.test(path);
+    }
+
+    /** 서버에 스트림 앞부분을 확인해 달라고 한다 (/api/stream/probe) -> 'hls' · 'ts' · 'dash' · 'direct' · '' (모름) */
+    async _probeKind(pb) {
+        if (!/^\/api\/stream\?/.test(pb.proxyUrl || '')) return '';
+        const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctl ? setTimeout(() => ctl.abort(), 10000) : null;
+        try {
+            const r = await fetch(pb.proxyUrl.replace('/api/stream?', '/api/stream/probe?'), { signal: ctl ? ctl.signal : undefined });
+            if (!r.ok) return '';
+            const j = await r.json();
+            return ['hls', 'ts', 'dash', 'direct'].includes(j.kind) ? j.kind : '';
+        } catch (e) {
+            return '';
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+    }
+
     /**
-     * 중계 주소로 열기. 확장자 없는 라이브 주소(예: http://셋톱/stream/868)는 HLS로 짐작했는데 실제로는 끝없는 MPEG-TS인 경우가 많아,
-     * HLS로 못 열면(재생목록을 못 받음/못 읽음) mpegts.js로 한 번 더 연다
+     * 중계 주소로 열기. 확장자 없는 라이브 주소는 짐작한 방식으로 못 열면 media_tool처럼 다른 엔진을 차례로
+     * (HLS -> MPEG-TS -> 브라우저 그대로) 시도한다. 열린 방식은 pb.kind에 남겨 다시 시도·예비 주소 전환 때 바로 쓴다
      */
     async _attemptGuess(pb, url, token) {
+        const first = pb.kind;
         try {
-            return await this._attempt(url, pb.kind, token, pb.startTime || 0, !!pb.live);
+            return await this._attempt(url, first, token, pb.startTime || 0, !!pb.live);
         } catch (e) {
-            const guessed = pb.kind === 'hls' && pb.live && !/\.m3u8?$/i.test((pb.url || '').split(/[?#]/)[0]);
-            if (!guessed || e.final || token !== this.token || !(window.mpegts && window.mpegts.isSupported())) throw e;
-            console.warn('[Player] HLS로 못 열어 MPEG-TS로 다시 시도:', e.message);
-            this._destroyEngines();
-            this.needsRecreate = true;
-            const label = await this._attempt(url, 'ts', token, 0, true);
-            pb.kind = 'ts';   // (다시 시도·예비 주소 전환 때 바로 TS로)
-            return label;
+            const guessed = (pb.probed || this._kindGuessed(pb)) && pb.live;
+            if (!guessed || e.final || token !== this.token) throw e;
+            const order = ['hls', 'ts', 'direct'].filter((k) => k !== first
+                && (k !== 'ts' || (window.mpegts && window.mpegts.isSupported())));
+            let last = e;
+            for (const kind of order) {
+                if (token !== this.token) throw last;
+                console.warn(`[Player] ${first}(으)로 못 열어 ${kind}(으)로 다시 시도:`, last.message);
+                this._destroyEngines();
+                this.needsRecreate = true;
+                await new Promise((r) => setTimeout(r, 0));   // (실패한 엔진 정리가 먼저 - 위 중계 재시도와 같은 이유)
+                try {
+                    const label = await this._attempt(url, kind, token, 0, true);
+                    pb.kind = kind;
+                    return label;
+                } catch (e2) {
+                    if (e2.final) throw e2;
+                    last = e2;
+                }
+            }
+            throw e;
         }
     }
 

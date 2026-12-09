@@ -317,8 +317,15 @@ async def _fetch_bytes(session, url, timeout=30, headers=None, max_bytes=TEXT_MA
         if ctype.startswith(("video/", "audio/")) and "mpegurl" not in ctype:
             raise DirectStream(ctype)   # 목록이 아니라 방송·영상 그 자체 (확장자 없는 주소) - 끝없이 받지 않게
         buf = bytearray()
+        sniffed = False
         async for chunk in resp.content.iter_chunked(64 * 1024):
             buf.extend(chunk)
+            if not sniffed and len(buf) >= 1024:
+                # Content-Type을 안 알려 주는 끝없는 스트림(셋톱 MPEG-TS 등)을 목록인 줄 알고 끝까지 받지 않게
+                sniffed = True
+                kind = iptv.sniff_kind(ctype, url, bytes(buf[:4096]))
+                if kind in ("ts", "direct"):
+                    raise DirectStream("video/mp2t" if kind == "ts" else (ctype or "video/unknown"))
             if len(buf) > max_bytes:
                 raise web.HTTPRequestEntityTooLarge(max_size=max_bytes, actual_size=len(buf))
         return bytes(buf)
@@ -1336,6 +1343,40 @@ async def stream_proxy(request):
     if not target.startswith(("http://", "https://")):
         return _json_error(400, "http(s) 주소만 중계합니다.")
     return await _proxy(request, target, request.query.get("ua", ""), request.query.get("ref", ""), request.query.get("ck", ""))
+
+
+async def stream_probe(request):
+    """GET /api/stream/probe?url=…(&ua&ref&ck): 스트림 앞부분을 조금 받아 재생 방식(hls·dash·ts·direct)을 알려 준다.
+    확장자 없는 라이브 주소를 재생기가 어느 엔진으로 열지 고를 때 (media_tool처럼 여러 엔진을 차례로 시도하기 전에)"""
+    target = request.query.get("url", "")
+    if not target.startswith(("http://", "https://")):
+        return _json_error(400, "http(s) 주소만 확인합니다.")
+    headers = {"User-Agent": request.query.get("ua", "") or DEFAULT_UA}
+    if request.query.get("ref"):
+        headers["Referer"] = request.query["ref"]
+    if request.query.get("ck"):
+        headers["Cookie"] = request.query["ck"]
+    try:
+        async with request.app[HTTP].get(target, headers=headers, allow_redirects=True,
+                                         timeout=ClientTimeout(total=12, sock_connect=8)) as up:
+            head = b""
+            if up.status < 400:
+                async def grab():
+                    buf = b""
+                    async for chunk in up.content.iter_chunked(4096):
+                        buf += chunk
+                        if len(buf) >= 4096:
+                            break
+                    return buf
+                try:
+                    head = await asyncio.wait_for(grab(), timeout=8)
+                except asyncio.TimeoutError:
+                    head = b""
+            ctype = up.headers.get("Content-Type", "")
+            kind = iptv.sniff_kind(ctype, str(up.url), head) if up.status < 400 else ""
+            return web.json_response({"kind": kind, "status": up.status, "type": ctype.split(";")[0].strip()})
+    except Exception as e:  # noqa: BLE001 - 연결 실패 종류가 많다
+        return web.json_response({"kind": "", "status": 0, "error": f"{type(e).__name__}: {e}"[:300]})
 
 
 async def _proxy(request, target, ua="", referer="", cookie=""):
@@ -5682,6 +5723,7 @@ def create_app(require_auth=True):
     app.router.add_get("/api/iptv/{sid}/chat-url", iptv_chat_url)
     app.router.add_post("/api/iptv/{sid}/chat-url", iptv_chat_url_send)
     app.router.add_get("/api/stream", stream_proxy)
+    app.router.add_get("/api/stream/probe", stream_probe)
     app.router.add_post("/api/ext/token", ext_token)
     app.router.add_get("/api/iptv/{sid}/vlc.m3u", iptv_vlc_m3u)
     app.router.add_get(r"/api/iptv/{sid}/mcast/{key:[0-9a-f]{10}}", iptv_mcast)

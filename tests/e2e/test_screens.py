@@ -1657,24 +1657,50 @@ def test_vlc_source(page, server, upstream):
     page.wait_for_selector("text=내 방송")
 
 
-def test_extensionless_live_falls_back_to_ts(page, server):
-    """확장자 없는 라이브 주소(셋톱 http://…/stream/868)는 HLS로 짐작해 열다가 못 열면 MPEG-TS(mpegts.js)로 다시 연다.
-    .m3u8 주소는 그대로 실패"""
+def test_extensionless_live_falls_back_to_ts(page, server, upstream):
+    """확장자 없는 라이브 주소(셋톱 http://…/stream/868)는 서버가 앞부분을 보고(/api/stream/probe) 엔진을 고르고,
+    그래도 못 열면 media_tool처럼 HLS -> MPEG-TS -> 브라우저 그대로를 차례로 시도한다. .m3u8 주소는 그대로 실패"""
     page.goto(server + "/#/home")
     page.wait_for_selector(".sidebar", state="attached")
     js_modules(page)
     got = page.evaluate("""async () => {
         const pl = window._pl; const tried = [];
         const orig = pl._attempt; pl.token = 7;
-        pl._attempt = async (url, kind) => { tried.push(kind); if (kind === 'hls') throw new Error('manifestLoadError'); return kind.toUpperCase(); };
-        const pb = {url: 'http://192.168.0.20:9801/stream/868', kind: 'hls', live: true};
+        pl._attempt = async (url, kind) => { tried.push(kind); if (kind !== 'direct') throw new Error(kind + ' 실패'); return 'DIRECT'; };
+        const pb = {url: 'http://192.168.0.20:9801/stream/868', kind: 'hls', live: true, proxyUrl: '/api/stream?url=x'};
         const label = await pl._attemptGuess(pb, '/api/stream?url=x', 7);
         let err = '';
-        try { await pl._attemptGuess({url: 'http://a/b/index.m3u8', kind: 'hls', live: true}, '/api/stream?url=y', 7); } catch (e) { err = e.message; }
+        try { await pl._attemptGuess({url: 'http://a/b/index.m3u8', kind: 'hls', live: true, proxyUrl: '/api/stream?url=y'}, '/api/stream?url=y', 7); }
+        catch (e) { err = e.message; }
         pl._attempt = orig;
         return {label, tried, kind: pb.kind, err};
     }""")
-    assert got == {"label": "TS", "tried": ["hls", "ts", "hls"], "kind": "ts", "err": "manifestLoadError"}, got
+    assert got == {"label": "DIRECT", "tried": ["hls", "ts", "direct", "hls"], "kind": "direct", "err": "hls 실패"}, got
+    # 서버 확인: 끝없이 흐르는 WAV(audio/…)는 direct, M3U 목록은 hls
+    kinds = page.evaluate(f"""async () => {{
+        const q = (u) => fetch('/api/stream/probe?url=' + encodeURIComponent(u)).then((r) => r.json());
+        return [(await q('{upstream.base}/live.wav')).kind, (await q('{upstream.base}/list.m3u')).kind];
+    }}""")
+    assert kinds == ["direct", "hls"], kinds
+
+
+def test_settop_stream_plays_as_ts(page, server, upstream):
+    """VLC 소스에 넣은 셋톱 주소(확장자 없음, Content-Type 없음, 끝없는 MPEG-TS)가 실제로 재생된다 - 서버 확인으로 mpegts.js"""
+    if not upstream.ts_file:
+        pytest.skip("ffmpeg 없음")
+    set_sources(page, server, [{"id": "st1", "type": "iptv", "vlc": True, "name": "E2E 셋톱", "enabled": True,
+                                "m3u": f"채널S | {upstream.base}/stream/868",
+                                "m3u_text": f"#EXTM3U\n#EXTINF:-1,채널P\n{upstream.base}/stream/868?p=1\n"}])
+    page.goto(server + "/#/live/st1")
+    page.locator("text=채널S").first.click()
+    wait_playing(page, timeout=30)
+    js_modules(page)
+    assert page.evaluate("window._pl.pb.kind") == "ts"
+    # 붙여 넣은 M3U의 같은 주소: 채널 목록에는 재생 방식이 없어 HLS로 짐작 -> 서버 확인(/api/stream/probe)으로 TS
+    page.locator("text=채널P").first.click()
+    page.wait_for_function("window._pl.pb && window._pl.pb.title && window._pl.pb.title.includes('채널P')", timeout=10000)
+    wait_playing(page, timeout=30)
+    assert page.evaluate("[window._pl.pb.kind, !!window._pl.pb.probed]") == ["ts", True]
 
 
 def test_iptv_builtin_live_settings(page, server):

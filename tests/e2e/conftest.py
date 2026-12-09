@@ -15,6 +15,7 @@ import asyncio
 import io
 import math
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -71,6 +72,14 @@ class Upstream:
         self.wav = os.path.join(tmp, "a.wav")
         with open(self.wav, "wb") as f:
             f.write(wav_bytes())
+        self.ts_file = None   # (ffmpeg가 있으면) 20초짜리 H.264+AAC MPEG-TS - 셋톱 흉내 /stream/868
+        if shutil.which("ffmpeg"):
+            out = os.path.join(tmp, "settop.ts")
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=25", "-f", "lavfi",
+                            "-i", "sine=frequency=440", "-t", "20", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-f", "mpegts", out], check=False, timeout=60)
+            if os.path.exists(out) and os.path.getsize(out) > 1000:
+                self.ts_file = out
         self._ready = threading.Event()
         self._loop = None
         threading.Thread(target=self._run, daemon=True).start()
@@ -97,6 +106,23 @@ class Upstream:
                 for _ in range(300):
                     await resp.write(body)
                     await asyncio.sleep(1.5)
+            except (ConnectionError, asyncio.CancelledError):
+                pass
+            return resp
+
+        async def settop(request):   # 셋톱 흉내: 확장자 없는 주소로 끝없이 흐르는 MPEG-TS (Content-Type도 안 알려 줌)
+            path = getattr(self, "ts_file", None)
+            if not path:
+                raise web.HTTPNotFound()
+            resp = web.StreamResponse(headers={"Content-Type": "application/octet-stream"})
+            await resp.prepare(request)
+            with open(path, "rb") as f:
+                data = f.read()
+            try:
+                await resp.write(data)
+                for _ in range(120):
+                    await asyncio.sleep(2)
+                    await resp.write(b"")
             except (ConnectionError, asyncio.CancelledError):
                 pass
             return resp
@@ -147,6 +173,7 @@ class Upstream:
             app.router.add_get("/a.wav", wav)
             app.router.add_get("/live.wav", live)
             app.router.add_get("/list.m3u", m3u)
+            app.router.add_get("/stream/868", settop)
             app.router.add_get("/chat.html", chat)
             app.router.add_get("/epg.xml", epg)
             app.router.add_get("/notice", notice)

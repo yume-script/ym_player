@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 276,
+        "version": "1.4.16",
+        "date": "2026-12-09",
+        "title": "확장자 없는 라이브 주소: 서버가 스트림 앞부분을 보고 엔진을 고르고(/api/stream/probe), 못 열면 HLS → MPEG-TS → 그대로 차례로 시도"
+    },
+    {
         "pr": 275,
         "version": "1.4.15",
         "date": "2026-12-09",

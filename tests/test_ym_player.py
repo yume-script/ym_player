@@ -397,6 +397,20 @@ https://a.example/k.m3u8
     assert len(ebs) == 1 and ebs[0]["alts"][0]["url"] == "https://a.example/ebs1.m3u8"
 
 
+def test_sniff_kind():
+    """스트림 앞부분으로 재생 방식 짐작 (확장자 없는 라이브 주소용)"""
+    ts = (b"\x47" + b"\x00" * 187) * 3
+    assert iptv.sniff_kind("application/octet-stream", "http://x/stream/868", ts) == "ts"
+    assert iptv.sniff_kind("", "http://x/live", b"#EXTM3U\n#EXT-X-VERSION:3\n") == "hls"
+    assert iptv.sniff_kind("text/plain", "http://x/a", b"\xef\xbb\xbf#EXTM3U\n") == "hls"
+    assert iptv.sniff_kind("application/dash+xml", "http://x/m", b"<?xml") == "dash"
+    assert iptv.sniff_kind("", "http://x/m", b"<?xml version='1.0'?><MPD ") == "dash"
+    assert iptv.sniff_kind("", "http://x/v", b"\x00\x00\x00\x20ftypisom") == "direct"
+    assert iptv.sniff_kind("video/mp2t", "http://x/v", b"") == "ts"
+    assert iptv.sniff_kind("audio/mpeg", "http://x/r", b"\xff\xfb") == "direct"
+    assert iptv.sniff_kind("text/html", "http://x/", b"<!doctype html>") == ""
+
+
 def test_merge_epg_and_url_list():
     one = {"names": {"kbs1": "K"}, "icons": {}, "programmes": {"K": [[1, 2, "a", "", ""]]}}
     two = {"names": {"kbs1": "X", "mbc": "M"}, "icons": {"M": "i"}, "programmes": {"K": [[9, 9, "b", "", ""]], "M": []}}

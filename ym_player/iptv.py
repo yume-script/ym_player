@@ -206,6 +206,26 @@ def direct_channel(url, name="", source_name="IPTV", source_id="", ctype=""):
     return ch
 
 
+def sniff_kind(content_type, url, head: bytes):
+    """스트림 앞부분(몇 KB)과 Content-Type으로 재생 방식 짐작: hls · dash · ts · direct ('' = 모름).
+    확장자 없는 주소(셋톱 http://…/stream/868 등)를 주소만 보고 HLS로 열다 실패하지 않게"""
+    ctype = str(content_type or "").lower()
+    head = head or b""
+    text = head[:64].lstrip(b"\xef\xbb\xbf \t\r\n")
+    if text.startswith(b"#EXTM3U") or "mpegurl" in ctype:
+        return "hls"
+    if b"<MPD" in head[:2048] or "dash" in ctype:
+        return "dash"
+    if head[:1] == b"\x47" and (len(head) <= 188 or head[188:189] == b"\x47"):
+        return "ts"
+    if "mp2t" in ctype or "mpegts" in ctype:
+        return "ts"
+    if (head[4:8] == b"ftyp" or head[:4] in (b"\x1aE\xdf\xa3", b"OggS", b"RIFF", b"fLaC") or head[:3] == b"ID3"
+            or ctype.startswith(("video/", "audio/"))):
+        return "direct"
+    return ""
+
+
 def merge_key(name):
     """채널을 합칠 때 쓰는 이름 키: 공백·대소문자를 빼고, 숫자 뒤의 TV도 뺀다 ("KBS 2TV" = "KBS2", "EBS 1TV" = "EBS1")"""
     return re.sub(r"(?<=\d)tv$", "", normalize_name(name))
