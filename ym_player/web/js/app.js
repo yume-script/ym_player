@@ -18,6 +18,7 @@ import { renderSearch } from './views/search.js';
 const lazyView = (load, name) => async (...args) => (await load())[name](...args);
 const renderSettings = lazyView(() => import('./views/settings.js'), 'renderSettings');
 const renderChatSet = lazyView(() => import('./views/chatset.js'), 'renderChatSet');
+const renderRecordings = lazyView(() => import('./views/recordings.js'), 'renderRecordings');
 
 const ROUTES = [
     [/^\/home$/, renderHome, 'home'],
@@ -25,6 +26,7 @@ const ROUTES = [
     [/^\/item\/([^/]+)\/(.+)$/, renderDetail, null],
     [/^\/live(?:\/([^/]+))?$/, renderLive, 'live'],
     [/^\/search$/, renderSearch, null],
+    [/^\/dvr$/, renderRecordings, 'dvr'],   // 라이브 TV 녹화 (dvr.py)
     [/^\/settings$/, renderSettings, 'settings'],
     [/^\/chat-set$/, renderChatSet, null],   // 북마크 [채팅 주소 보내기]
 ];
@@ -209,6 +211,7 @@ async function finishNavEdit(save, reset = false) {
 async function buildNav() {
     clear(nav);
     nav.appendChild(navLink('#/home', 'house', '홈'));
+    if (registry.ofKind('iptv').length) nav.appendChild(navLink('#/dvr', 'circle-dot', '녹화'));   // 라이브 TV 녹화·타임시프트
     // (모든 IPTV를 합친 편성표 #/live는 사이드바에서 뺐다 - IPTV 소스마다 줄이 있어서 겹침. 주소로는 그대로 열림)
 
     // 넷플릭스처럼 사이드바에는 소스만 한 줄씩 - 라이브러리(텔레그램 채널 등)는 그 화면 위쪽 칩으로 고른다 (views/library.js).

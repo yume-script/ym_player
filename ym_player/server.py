@@ -45,7 +45,7 @@ from urllib.parse import quote, urlencode, urljoin, urlparse
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from yarl import URL
 
-from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, dlna, epgmaker, folder_watch, iptv, kradio, livetv, mcp, media_cache, memtrim, mp4cache, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates, wavve
+from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, dlna, dvr, epgmaker, folder_watch, iptv, kradio, livetv, mcp, media_cache, memtrim, mp4cache, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates, wavve
 
 log = logging.getLogger("ym_player")
 
@@ -1154,6 +1154,300 @@ async def admin_cast(request):
         request.app[CAST].found_at = 0   # 다음에 다시 찾기
     return web.json_response({"success": True, "settings": _cast_settings(), "bitrates": list(dlna.BITRATES),
                               "ffmpeg": transcode.available()})
+
+
+# ---------------------------------------------------------------------------
+# 라이브 TV 녹화 (dvr.py) - ffmpeg가 이 서버의 재생 주소를 받아 HLS로 남긴다 (녹화 중에도 처음부터 보기 = 타임시프트)
+# ---------------------------------------------------------------------------
+DVR = web.AppKey("dvr", dvr.Dvr)
+DVR_TASK = web.AppKey("dvr_task", asyncio.Task)
+DVR_BASE = web.AppKey("dvr_base", list)
+
+
+def _dvr_note_base(request):
+    """ffmpeg가 부를 이 서버 주소: 녹화 화면을 쓴 요청이 들어온 주소/포트 (MP_HOST를 LAN 주소 하나로 열어도 맞게)"""
+    sock = request.transport.get_extra_info("sockname") if request.transport else None
+    if sock:
+        host, port = sock[:2]
+        if host in ("0.0.0.0", "::", ""):
+            host = "127.0.0.1"
+        request.app[DVR_BASE][:] = [f"http://{f'[{host}]' if ':' in host else host}:{port}"]
+
+
+def _dvr_base(app):
+    if app[DVR_BASE]:
+        return app[DVR_BASE][0]
+    host = os.environ.get("MP_HOST", "127.0.0.1")
+    if host in ("0.0.0.0", "::", ""):
+        host = "127.0.0.1"
+    return f"http://{f'[{host}]' if ':' in host else host}:{int(os.environ.get('MP_PORT', '8899'))}"
+
+
+def _dvr_find_channel(channels, ch_id, name=""):
+    for c in channels:
+        if str(c.get("id")) == str(ch_id):
+            return c
+    want = iptv.normalize_name(name)
+    return next((c for c in channels if want and iptv.normalize_name(c.get("name")) == want), None)
+
+
+def _dvr_user(rec_user):
+    """녹화를 건 사람의 재생 토큰 (그 사람이 없어졌으면 첫 관리자)"""
+    user = auth.find_user(rec_user) if rec_user else None
+    if not user:
+        admins = [u for u in auth.load_users() if u["role"] == "admin"]
+        user = admins[0] if admins else None
+    if not user:
+        raise RuntimeError("녹화할 사용자(관리자)가 없습니다.")
+    return user
+
+
+def _dvr_resolver(app):
+    async def resolve(rec, attempt):
+        src = config_store.get_source(config_store.load(), rec["sid"])
+        if not src or src.get("type") != "iptv" or not src.get("enabled", True):
+            raise RuntimeError("소스가 없거나 꺼져 있습니다.")
+        data = await _iptv_channels_cached(app, src)
+        ch = _dvr_find_channel(data.get("channels") or [], rec["ch_id"], rec.get("ch_name", ""))
+        if not ch:
+            raise RuntimeError(f"채널 목록에 '{rec.get('ch_name')}'이(가) 없습니다.")
+        if ch.get("drm") or ch.get("web_only"):
+            raise RuntimeError("DRM·웹 전용 채널은 녹화할 수 없습니다.")
+        urls = [ch, *(ch.get("alts") or [])]
+        u = urls[attempt % len(urls)]
+        url = str(u.get("url") or "")
+        path = url if url.startswith("/") else iptv.stream_proxy_url(url, u.get("ua", ""), u.get("referer", ""))
+        kind = u.get("kind") or ("hls" if ".m3u8" in url.split("?")[0].lower() or "/live/" in url else "")
+        if app[REQUIRE_AUTH]:
+            xt = auth.make_ext_token(_dvr_user(rec.get("user")), [f"/api/iptv/{rec['sid']}/", "/api/stream"],
+                                     (dvr.MAX_HOURS + 1) * 3600)
+            path = _with_xt(path, xt)
+        return _dvr_base(app) + path, kind
+    return resolve
+
+
+def _dvr_programmes(app):
+    async def programmes(rule):
+        src = config_store.get_source(config_store.load(), rule["sid"])
+        if not src or not _has_epg(src):
+            return []
+        epg = await _iptv_epg_cached(app, src)
+        return _epg_for(epg, rule.get("tvg_id", ""), rule.get("ch_name", ""))
+    return programmes
+
+
+def _epg_for(epg, tvg_id, name):
+    """화면의 programmesFor와 같은 규칙: tvg-id -> 표시 이름 -> 채널 이름"""
+    progs = epg.get("programmes") or {}
+    if tvg_id and tvg_id in progs:
+        return progs[tvg_id]
+    mapped = (epg.get("names") or {}).get(iptv.normalize_name(name))
+    if mapped and mapped in progs:
+        return progs[mapped]
+    return progs.get(name) or []
+
+
+def _dvr_raise(cls, message):
+    """화면(api())이 이유를 그대로 보이게 JSON 오류로"""
+    raise cls(text=json.dumps({"success": False, "error": message}, ensure_ascii=False), content_type="application/json")
+
+
+def _dvr_visible(request, rec):
+    return auth.can_source(request.get("user"), rec["sid"])
+
+
+def _dvr_rec_or_404(request):
+    rid = request.match_info["rid"]
+    rec = request.app[DVR].get(rid)
+    if not rec or not _dvr_visible(request, rec):
+        _dvr_raise(web.HTTPNotFound, "녹화를 찾을 수 없습니다.")
+    return rec
+
+
+def _dvr_state(request):
+    d = request.app[DVR]
+    d.ensure()
+    out = {"success": True, "recs": [r for r in d.listing() if _dvr_visible(request, r)],
+           "can_record": is_admin(request), "ffmpeg": transcode.available()}
+    if is_admin(request):
+        out["rules"] = [r for r in d.rules if _dvr_visible(request, r)]
+        out["settings"] = dvr.load_settings()
+        out["root"] = dvr.rec_root()
+        try:
+            du = shutil.disk_usage(out["root"] if os.path.isdir(out["root"]) else config_store.DATA_DIR)
+            out["disk_free"] = du.free
+        except OSError:
+            pass
+    return out
+
+
+async def dvr_list(request):
+    """GET /api/dvr -> {recs, (관리자) rules, settings}"""
+    _dvr_note_base(request)
+    return web.json_response(_dvr_state(request))
+
+
+async def _dvr_channel(request, sid, ch_id):
+    src = _source_or_404(sid, "iptv", request)
+    try:
+        data = await _iptv_channels_cached(request.app, src)
+    except RuntimeError as e:
+        _dvr_raise(web.HTTPBadGateway, f"M3U 받기 실패: {e}")
+    ch = _dvr_find_channel(data.get("channels") or [], ch_id)
+    if not ch:
+        _dvr_raise(web.HTTPNotFound, "채널을 찾을 수 없습니다.")
+    if ch.get("drm") or ch.get("web_only"):
+        _dvr_raise(web.HTTPBadRequest, "DRM·웹 전용 채널은 녹화할 수 없습니다.")
+    return src, ch
+
+
+@admin_only
+async def dvr_add(request):
+    """POST /api/dvr/recs {sid, ch_id, title, start, end, desc} - 예약. now=true면 지금부터 (end가 없으면 지금 프로그램 끝 또는 정한 분)"""
+    _dvr_note_base(request)
+    if not transcode.available():
+        return _json_error(501, "서버에 ffmpeg가 없어 녹화할 수 없습니다.")
+    body = await _json_body(request)
+    src, ch = await _dvr_channel(request, str(body.get("sid") or ""), str(body.get("ch_id") or ""))
+    now = int(time.time())
+    try:
+        if body.get("now"):
+            end = int(body.get("end") or 0)
+            if end <= now + 60:
+                end = now + dvr.load_settings()["now_min"] * 60
+            rec = request.app[DVR].add(src["id"], src["name"], ch, body.get("title") or ch.get("name"), now, end,
+                                       username(request), desc=body.get("desc", ""), now=True)
+        else:
+            rec = request.app[DVR].add(src["id"], src["name"], ch, body.get("title"), int(body.get("start") or 0),
+                                       int(body.get("end") or 0), username(request), desc=body.get("desc", ""))
+    except (TypeError, ValueError) as e:
+        return _json_error(400, str(e) or "시각을 확인해 주세요.")
+    if body.get("now"):
+        await request.app[DVR].tick()   # 바로 시작
+    return web.json_response({"success": True, "rec": request.app[DVR].public(rec)})
+
+
+@admin_only
+async def dvr_stop(request):
+    rec = _dvr_rec_or_404(request)
+    await request.app[DVR].stop(rec["id"])
+    return web.json_response({"success": True, "rec": request.app[DVR].public(rec)})
+
+
+@admin_only
+async def dvr_keep(request):
+    rec = _dvr_rec_or_404(request)
+    body = await _json_body(request)
+    request.app[DVR].set_keep(rec["id"], bool(body.get("keep")))
+    return web.json_response({"success": True, "rec": request.app[DVR].public(rec)})
+
+
+@admin_only
+async def dvr_delete(request):
+    rec = _dvr_rec_or_404(request)
+    await request.app[DVR].remove(rec["id"])
+    return web.json_response({"success": True})
+
+
+async def dvr_playlist(request):
+    """GET /api/dvr/recs/{rid}/index.m3u8 - 녹화 중이면 지금까지 받은 데까지를 한 편처럼 (끝 표시를 붙여서)"""
+    rec = _dvr_rec_or_404(request)
+    path = request.app[DVR].playlist(rec)
+    try:
+        text = await asyncio.to_thread(lambda: open(path, encoding="utf-8", errors="replace").read())
+    except OSError:
+        return _json_error(404, "아직 받은 방송이 없습니다 - 몇 초 뒤에 다시 틀어 주세요.")
+    if "#EXTINF" not in text:
+        return _json_error(404, "아직 받은 방송이 없습니다 - 몇 초 뒤에 다시 틀어 주세요.")
+    return web.Response(text=dvr.snapshot_playlist(text), content_type="application/vnd.apple.mpegurl",
+                        headers={"Cache-Control": "no-store"})
+
+
+async def dvr_segment(request):
+    rec = _dvr_rec_or_404(request)
+    name = request.match_info["seg"]
+    if not dvr.SEG_RE.match(name):
+        raise web.HTTPNotFound()
+    path = os.path.join(request.app[DVR].rec_dir(rec), name)
+    if not os.path.isfile(path):
+        raise web.HTTPNotFound()
+    return web.FileResponse(path, headers={"Content-Type": "video/mp2t", "Cache-Control": "private, max-age=86400"})
+
+
+async def dvr_download(request):
+    """GET /api/dvr/recs/{rid}/download - 조각을 이어 붙인 하나의 .ts (VLC 등에서 그대로 열림)"""
+    rec = _dvr_rec_or_404(request)
+    folder = request.app[DVR].rec_dir(rec)
+    pl = request.app[DVR].playlist(rec)
+    try:
+        names = [ln.strip() for ln in open(pl, encoding="utf-8") if dvr.SEG_RE.match(ln.strip())]
+    except OSError:
+        _dvr_raise(web.HTTPNotFound, "녹화 파일이 없습니다.")
+    when = time.strftime("%Y%m%d_%H%M", time.localtime(rec["start"]))
+    name = re.sub(r'[\\/:*?"<>|\s]+', "_", f"{rec['ch_name']}_{when}_{rec['title']}")[:120] or rec["id"]
+    resp = web.StreamResponse(headers={
+        "Content-Type": "video/mp2t",
+        "Content-Disposition": f"attachment; filename=\"{rec['id']}.ts\"; filename*=UTF-8''{quote(name)}.ts"})
+    if rec["status"] != "recording":
+        resp.content_length = sum(os.path.getsize(os.path.join(folder, n)) for n in names if os.path.isfile(os.path.join(folder, n)))
+    await resp.prepare(request)
+    try:
+        for n in names:
+            try:
+                with open(os.path.join(folder, n), "rb") as f:
+                    while True:
+                        chunk = await asyncio.to_thread(f.read, 1024 * 1024)
+                        if not chunk:
+                            break
+                        await resp.write(chunk)
+            except FileNotFoundError:
+                continue
+    except (ConnectionError, asyncio.CancelledError):
+        pass
+    return resp
+
+
+@admin_only
+async def dvr_rule_add(request):
+    """POST /api/dvr/rules {sid, ch_id, keyword} - 매회 녹화 (편성표에 그 제목이 보일 때마다 예약)"""
+    _dvr_note_base(request)
+    body = await _json_body(request)
+    src, ch = await _dvr_channel(request, str(body.get("sid") or ""), str(body.get("ch_id") or ""))
+    try:
+        rule = request.app[DVR].add_rule(src["id"], src["name"], ch, body.get("keyword"), username(request))
+    except ValueError as e:
+        return _json_error(400, str(e))
+    added = await request.app[DVR].scan_rules()
+    return web.json_response({"success": True, "rule": rule, "added": added})
+
+
+@admin_only
+async def dvr_rule_delete(request):
+    if not request.app[DVR].remove_rule(request.match_info["rid"]):
+        return _json_error(404, "규칙을 찾을 수 없습니다.")
+    return web.json_response({"success": True})
+
+
+@admin_only
+async def dvr_settings_save(request):
+    """PUT /api/dvr/settings {dir, max_gb, pad_before, pad_after, audio, now_min}"""
+    body = await _json_body(request)
+    try:
+        settings = dvr.clean_settings(body)
+        if settings["dir"]:
+            os.makedirs(settings["dir"], exist_ok=True)
+            if not os.access(settings["dir"], os.W_OK):
+                raise ValueError(f"{settings['dir']}에 쓸 수 없습니다 (권한 확인).")
+    except OSError as e:
+        return _json_error(400, f"녹화 폴더를 만들 수 없습니다: {e}")
+    except ValueError as e:
+        return _json_error(400, str(e))
+    if settings["dir"] != dvr.load_settings()["dir"] and any(r["status"] == "recording" for r in request.app[DVR].recs):
+        return _json_error(409, "녹화 중에는 녹화 폴더를 바꿀 수 없습니다.")
+    cfg = config_store.load()
+    cfg["dvr"] = settings
+    config_store.save(cfg)
+    return web.json_response(_dvr_state(request))
 
 
 # ---------------------------------------------------------------------------
@@ -5544,6 +5838,7 @@ async def _on_startup(app):
         asyncio.get_running_loop().run_in_executor(None, telegram_src.warm_copy_index)
     cloudplay.CLOUD.http = app[HTTP]   # 드라이브 안 복사를 드라이브 API로 바로
     app[EPG_MAKER_TASK] = asyncio.ensure_future(_epg_maker_loop(app))   # 내장 EPG: 매일 정한 시각에 (epgmaker.py)
+    app[DVR_TASK] = asyncio.ensure_future(app[DVR].loop())   # 녹화: 예약 시각에 시작·끝, 매회 녹화 규칙 (dvr.py)
     app[CLOUD_TASK] = asyncio.ensure_future(cloudplay.CLOUD.loop())   # 30분마다 지난 클라우드 재생 복사본 정리
     app[MEMTRIM_TASK] = asyncio.ensure_future(memtrim.loop())   # 10분마다 쓰고 난 메모리를 OS에 (스왑 줄이기)
     app[UPDATE_TASK] = asyncio.ensure_future(app[UPDATES].loop(app[HTTP]))
@@ -5595,6 +5890,9 @@ async def _on_cleanup(app):
             proc.kill()
     for tok in list(app[CAST].sessions):   # (리시버로 보내던 ffmpeg)
         app[CAST]._drop(tok)
+    if app.get(DVR_TASK):
+        app[DVR_TASK].cancel()
+    await app[DVR].close()   # (녹화 중인 ffmpeg는 재생목록을 마무리하고 끝냄 - 다시 켜면 이어서)
     app[UDP].close()
     await app[HTTP].close()
     await app[BOOKOASIS].close()
@@ -5629,6 +5927,8 @@ def create_app(require_auth=True):
     app[EPG_CACHE] = {}
     app[UDP] = udpcast.Hub()
     app[EPG_MAKER] = epgmaker.EpgMaker()
+    app[DVR] = dvr.Dvr(_dvr_resolver(app), _dvr_programmes(app))
+    app[DVR_BASE] = []
     app[CAST] = dlna.CastManager()
     app[TELEGRAM] = {}
     app[PLEX_SECTIONS] = {}
@@ -5724,6 +6024,17 @@ def create_app(require_auth=True):
     app.router.add_post("/api/iptv/{sid}/chat-url", iptv_chat_url_send)
     app.router.add_get("/api/stream", stream_proxy)
     app.router.add_get("/api/stream/probe", stream_probe)
+    app.router.add_get("/api/dvr", dvr_list)
+    app.router.add_post("/api/dvr/recs", dvr_add)
+    app.router.add_post(r"/api/dvr/recs/{rid:[a-z0-9]{8,16}}/stop", dvr_stop)
+    app.router.add_post(r"/api/dvr/recs/{rid:[a-z0-9]{8,16}}/keep", dvr_keep)
+    app.router.add_delete(r"/api/dvr/recs/{rid:[a-z0-9]{8,16}}", dvr_delete)
+    app.router.add_get(r"/api/dvr/recs/{rid:[a-z0-9]{8,16}}/index.m3u8", dvr_playlist)
+    app.router.add_get(r"/api/dvr/recs/{rid:[a-z0-9]{8,16}}/download", dvr_download)
+    app.router.add_get(r"/api/dvr/recs/{rid:[a-z0-9]{8,16}}/{seg:seg_\d{5,}\.ts}", dvr_segment)
+    app.router.add_post("/api/dvr/rules", dvr_rule_add)
+    app.router.add_delete(r"/api/dvr/rules/{rid:[a-z0-9]{8,16}}", dvr_rule_delete)
+    app.router.add_put("/api/dvr/settings", dvr_settings_save)
     app.router.add_post("/api/ext/token", ext_token)
     app.router.add_get("/api/iptv/{sid}/vlc.m3u", iptv_vlc_m3u)
     app.router.add_get(r"/api/iptv/{sid}/mcast/{key:[0-9a-f]{10}}", iptv_mcast)
