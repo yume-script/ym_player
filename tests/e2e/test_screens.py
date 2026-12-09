@@ -1723,3 +1723,60 @@ def test_iptv_priority_card(page, server):
     got = page.request.get(server + "/api/admin/iptv-priority").json()["priority"]
     assert got[1] == "builtin" and got[0] == "mcast", got
     page.request.put(server + "/api/admin/iptv-priority", data='{"priority": []}', headers={"Content-Type": "application/json"})
+
+
+FAKE_SINKS = """
+(() => {
+  const sinks = new WeakMap();
+  const fake = (proto) => {
+    Object.defineProperty(proto, 'sinkId', { configurable: true, get() { return sinks.get(this) || ''; } });
+    proto.setSinkId = function (id) {
+      if (id && id !== 'dac1') return Promise.reject(new DOMException('없는 장치', 'NotFoundError'));
+      sinks.set(this, id); window._sinkCalls = (window._sinkCalls || 0) + 1; return Promise.resolve();
+    };
+  };
+  fake(HTMLMediaElement.prototype);
+  if (window.AudioContext) fake(AudioContext.prototype);
+  navigator.mediaDevices.enumerateDevices = async () => [
+    { kind: 'audiooutput', deviceId: 'default', label: '기본값', groupId: 'g' },
+    { kind: 'audiooutput', deviceId: 'dac1', label: 'USB DAC', groupId: 'g1' },
+    { kind: 'audioinput', deviceId: 'mic', label: '마이크', groupId: 'g2' },
+  ];
+})();
+"""
+
+
+def test_audio_output_device(page, server, upstream):
+    """재생기 [소리 출력 장치]: 장치를 고르면 재생기 소리(<video>, 라디오는 AudioContext까지)만 그쪽으로, 이 브라우저에 기억"""
+    page.context.add_init_script(FAKE_SINKS)
+    set_sources(page, server, [{"type": "radio", "name": "E2E 라디오", "enabled": True,
+                                "stations": [{"name": "테스트 방송", "url": f"{upstream.base}/live.wav"}]}])
+    page.goto(server + "/#/home")
+    page.click(".card:has-text('테스트 방송')")
+    wait_playing(page)
+    page.locator(".player .out-btn").click()
+    menu = page.locator(".out-menu")
+    menu.locator(".sub-item:has-text('시스템 기본 장치')").wait_for(timeout=5000)
+    assert menu.locator(".sub-item").count() == 2          # 기본 + USB DAC ("기본값" 줄·마이크는 빠짐, 이름이 보이니 허락 버튼 없음)
+    assert "null" not in menu.inner_text()
+    menu.locator(".sub-item:has-text('USB DAC')").click()
+    page.wait_for_selector(".toast:has-text('소리 출력: USB DAC')", timeout=5000)
+    assert page.evaluate("document.querySelector('.player video').sinkId") == "dac1"
+    assert page.evaluate("JSON.parse(localStorage.getItem('yp_audio_sink'))") == "dac1"
+    assert page.locator(".player .out-btn.on").count() == 1
+    js_modules(page)                                         # 라디오는 소리를 AudioContext로 끌어가므로 거기도
+    assert page.evaluate("window._pl.viz.ctx.sinkId") == "dac1"
+    # 다시 열면 그대로 (새 <video>도 고른 장치로)
+    page.evaluate("window._pl.stop()")
+    page.reload()
+    page.goto(server + "/#/home")
+    page.click(".card:has-text('테스트 방송')")
+    wait_playing(page)
+    page.wait_for_function("document.querySelector('.player video').sinkId === 'dac1'", timeout=5000)
+    # 시스템 기본으로 되돌리기
+    page.locator(".player .out-btn").click()
+    page.locator(".out-menu .sub-item:has-text('시스템 기본 장치')").click()
+    page.wait_for_function("document.querySelector('.player video').sinkId === ''", timeout=5000)
+    assert page.evaluate("JSON.parse(localStorage.getItem('yp_audio_sink'))") == ""
+    js_modules(page)
+    page.evaluate("window._pl.stop()")

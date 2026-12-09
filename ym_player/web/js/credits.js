@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 267,
+        "version": "1.4.7",
+        "date": "2026-12-09",
+        "title": "재생기 [소리 출력 장치] - 재생기 소리만 고른 장치(헤드폰·HDMI·USB DAC·블루투스)로, 이 브라우저에 기억 (크롬·엣지·파이어폭스)"
+    },
+    {
         "pr": 266,
         "version": "1.4.6",
         "date": "2026-12-08",
