@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 275,
+        "version": "1.4.15",
+        "date": "2026-12-09",
+        "title": "확장자 없는 라이브 주소(셋톱 /stream/868 등)를 HLS로 못 열면 MPEG-TS로 다시 열기 + https 화면에서 http 방송은 바로 서버 중계로"
+    },
+    {
         "pr": 274,
         "version": "1.4.14",
         "date": "2026-12-09",
