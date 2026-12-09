@@ -38,6 +38,11 @@ export async function renderSettings(main, _params, query, ctx) {
                 icon('earth-asia'), ' 공개 IPTV (iptv-org)')],
         'M3U·EPG 주소는 한 줄에 하나씩 여러 개를 넣으면 하나로 합쳐집니다. 집 안 IPTV(셋톱박스) 망의 멀티캐스트 채널(udp:// · rtp://)이 든 M3U도 '
             + '그대로 넣으면 이 서버가 받아 재생기로 보내 줍니다 (이 서버가 IPTV 망에 연결되어 있어야 함).'],
+        ['vlc', 'circle-play', 'VLC', () => [
+            h('button', { class: 'btn vlc-add', on: { click: () => add({ type: 'iptv', vlc: true, name: 'VLC', icon: 'circle-play', m3u: '', epg: '', enabled: true }) } },
+                icon('circle-play'), ' VLC 추가')],
+        'VLC처럼 아무 인터넷 주소나 넣어 봅니다: M3U 재생목록 주소, 방송 주소(.m3u8 · .mpd · .ts), 영상 파일 주소(.mp4 · .mkv …), '
+            + 'PC의 M3U 파일. 한 줄에 하나씩, "이름 | 주소"로 적으면 그 이름으로 나옵니다. 라이브 TV 화면에서 채널처럼 열립니다.'],
         ['telegram', 'paper-plane', '텔레그램', () => [
             h('button', {
                 class: 'btn',
@@ -89,8 +94,9 @@ export async function renderSettings(main, _params, query, ctx) {
     // 설정에서 한 탭으로 묶는 종류 (공중파 라디오는 라디오 탭 안의 항목 탭으로)
     const GROUP = { kradio: 'radio' };
     const groupOf = (t) => GROUP[t] || t;
+    const grp = (src) => (src.type === 'iptv' && src.vlc ? 'vlc' : groupOf(src.type));   // VLC: IPTV 소스지만 탭은 따로
     let srcType = groupOf(storeGet('yp_settings_srctype', ''));
-    if (!SRC_TYPES.some(([t]) => t === srcType)) srcType = groupOf((drafts[0] && drafts[0].type) || 'plex');
+    if (!SRC_TYPES.some(([t]) => t === srcType)) srcType = drafts[0] ? grp(drafts[0]) : 'plex';
     const srcTabs = h('div', { class: 'tabs src-tabs', role: 'tablist' });
     const addBar = h('div', { class: 'toolbar pane-toolbar' });
     const srcNote = h('p', { class: 'muted settings-note' });
@@ -312,9 +318,9 @@ export async function renderSettings(main, _params, query, ctx) {
 
     function add(src) {
         drafts.push(src);
-        itemSel[groupOf(src.type)] = keyOf(src);   // 새로 넣은 소스의 탭으로
+        itemSel[grp(src)] = keyOf(src);   // 새로 넣은 소스의 탭으로
         touch();
-        if (groupOf(src.type) !== srcType) showSrcType(groupOf(src.type)); else draw();
+        if (grp(src) !== srcType) showSrcType(grp(src)); else draw();
         list.lastElementChild && list.lastElementChild.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
 
@@ -533,11 +539,25 @@ export async function renderSettings(main, _params, query, ctx) {
         return wrap;
     }
 
+    /** VLC 소스: 주소 칸 (M3U · 방송 · 영상 주소) + M3U 파일 불러오기 + (선택) 편성표 */
+    function vlcFields(src) {
+        return [
+            m3uUrlField(src, 'vlc'),
+            m3uTextField(src),
+            field('EPG(XMLTV) 주소 (선택)', bindInput(src, 'epg', h('textarea', {
+                class: 'input url-list', rows: Math.max(1, (src.epg || '').split('\n').length), spellcheck: false, text: src.epg || '',
+                placeholder: '편성표가 있으면 - .xml 또는 .xml.gz (여러 개면 한 줄에 하나씩)',
+            }))),
+        ];
+    }
+
     /** M3U 주소 칸 + [공개 IPTV(iptv-org)에서 고르기] (고른 주소를 맨 아래 줄에 더한다) */
-    function m3uUrlField(src) {
-        const box = field('M3U 주소 · 방송 주소', bindInput(src, 'm3u', h('textarea', {
-            class: 'input url-list', rows: Math.max(2, (src.m3u || '').split('\n').length), spellcheck: false, text: src.m3u || '',
-            placeholder: 'https://iptv-org.github.io/iptv/countries/kr.m3u\n/home/me/iptv/my.m3u (이 서버 안의 파일)\n아리랑 | https://…/playlist.m3u8 (방송 주소 하나 - "이름 | 주소")\n(여러 개면 한 줄에 하나씩)',
+    function m3uUrlField(src, mode = '') {
+        const box = field(mode === 'vlc' ? '주소 (M3U · 방송 · 영상)' : 'M3U 주소 · 방송 주소', bindInput(src, 'm3u', h('textarea', {
+            class: 'input url-list', rows: Math.max(mode === 'vlc' ? 4 : 2, (src.m3u || '').split('\n').length), spellcheck: false, text: src.m3u || '',
+            placeholder: mode === 'vlc'
+                ? '아리랑 | https://…/playlist.m3u8\n영화 | https://…/movie.mp4\nhttps://…/list.m3u\n(한 줄에 하나 - "이름 | 주소" 또는 주소만)'
+                : 'https://iptv-org.github.io/iptv/countries/kr.m3u\n/home/me/iptv/my.m3u (이 서버 안의 파일)\n아리랑 | https://…/playlist.m3u8 (방송 주소 하나 - "이름 | 주소")\n(여러 개면 한 줄에 하나씩)',
         })), 'M3U 목록 주소뿐 아니라 방송·영상 주소 하나(.m3u8 · .mpd · .mp4 · .ts …)도 넣을 수 있습니다 - 그 주소가 채널 하나가 됩니다 ("이름 | 주소"로 적으면 그 이름, 아니면 주소에서 짐작). '
             + '여러 개를 넣으면 한 채널 목록으로 합칩니다. 같은 채널은 위 주소의 것을 쓰고, 아래 주소는 예비로 둡니다. '
             + '이 서버 안의 파일은 경로를 그대로 넣습니다 (/경로/파일.m3u, file:///경로, 또는 데이터 폴더 기준 상대 경로 - 도커면 컨테이너 안의 경로). 파일을 고치면 다음에 열 때 새로 읽습니다.');
@@ -733,7 +753,7 @@ export async function renderSettings(main, _params, query, ctx) {
 
     /** 지금 종류의 소스 탭을 그리고 고른 탭 키를 돌려준다 (탭이 없으면 '' - 카드를 다 보임) */
     function drawItemTabs() {
-        const mine = drafts.filter((d) => groupOf(d.type) === srcType);
+        const mine = drafts.filter((d) => grp(d) === srcType);
         const common = COMMON[srcType];
         if (!common && mine.length < (ALWAYS_TABS.has(srcType) ? 1 : 2)) { clear(itemTabs).classList.add('hidden'); return ''; }
         const keys = [...(common ? ['common'] : []), ...mine.map(keyOf)];
@@ -756,19 +776,19 @@ export async function renderSettings(main, _params, query, ctx) {
         clear(list);
         // 하위 탭 (소스 수와 함께)
         clear(srcTabs).append(...SRC_TYPES.map(([t, ic, label]) => {
-            const n = drafts.filter((d) => groupOf(d.type) === t).length;
+            const n = drafts.filter((d) => grp(d) === t).length;
             return h('button', {
                 class: `tab${t === srcType ? ' active' : ''}`, role: 'tab', on: { click: () => showSrcType(t) },
             }, icon(ic), ` ${label}`, n ? h('span', { class: 'tab-count', text: String(n) }) : null);
         }));
         const sel = drawItemTabs();
         epgBox.classList.toggle('hidden', !(srcType === 'iptv' && sel === 'common'));
-        if (!drafts.some((d) => groupOf(d.type) === srcType) && sel !== 'common') {
+        if (!drafts.some((d) => grp(d) === srcType) && sel !== 'common') {
             const label = SRC_TYPES.find(([t]) => t === srcType)[2];
             list.appendChild(h('div', { class: 'empty small' }, h('p', { text: `${label} 소스가 없습니다. 위 버튼으로 추가하세요.` })));
         }
         drafts.forEach((src, i) => {
-            if (groupOf(src.type) !== srcType) return;
+            if (grp(src) !== srcType) return;
             if (sel && keyOf(src) !== sel) return;   // (탭이 있으면 고른 소스만)
             const isPlex = src.type === 'plex';
             const isTg = src.type === 'telegram';
@@ -778,7 +798,8 @@ export async function renderSettings(main, _params, query, ctx) {
             const isReading = src.type === 'brunch' || src.type === 'recipe';
             const isKr = src.type === 'kradio';
             const isBo = src.type === 'bookoasis';
-            const fields = src.type === 'shyni' ? shyniFields(src) : isBo ? bookoasisFields(src) : isKr ? [kradioLogos(src)] : isReading ? [h('p', { class: 'field-hint', text: src.type === 'brunch'
+            const isVlc = src.type === 'iptv' && !!src.vlc;
+            const fields = isVlc ? vlcFields(src) : src.type === 'shyni' ? shyniFields(src) : isBo ? bookoasisFields(src) : isKr ? [kradioLogos(src)] : isReading ? [h('p', { class: 'field-hint', text: src.type === 'brunch'
                 ? '설정할 것이 없습니다. 브런치 연재 목록과 글은 서버가 brunch.co.kr에서 받아 보여 줍니다 (서버에서 인터넷 연결 필요).'
                 : '설정할 것이 없습니다. 레시피는 서버가 www.10000recipe.com에서 받아 보여 줍니다 (서버에서 인터넷 연결 필요).' })]
                 : isCctv ? [cctvEditor(src)] : isPod ? [feedEditor(src)] : isRadio ? [stationEditor(src)] : isTg ? [
@@ -834,15 +855,15 @@ export async function renderSettings(main, _params, query, ctx) {
             // 같은 종류끼리만 자리를 바꾼다 (다른 탭의 소스를 건너뛰고 가장 가까운 같은 종류와)
             const move = (d) => {
                 let j = i + d;
-                while (j >= 0 && j < drafts.length && groupOf(drafts[j].type) !== groupOf(src.type)) j += d;
+                while (j >= 0 && j < drafts.length && grp(drafts[j]) !== grp(src)) j += d;
                 if (j < 0 || j >= drafts.length) return;
                 [drafts[i], drafts[j]] = [drafts[j], drafts[i]]; touch(); draw();
             };
             list.appendChild(h('div', { class: `src-card${src.enabled ? '' : ' disabled'}` },
                 h('div', { class: 'src-head' },
                     h('span', { class: `src-type ${src.type}` },
-                        icon(src.type === 'recipe' ? 'utensils' : src.type === 'brunch' ? 'mug-hot' : isKr ? 'tower-cell' : isBo ? 'book' : isCctv ? 'video' : isPod ? 'podcast' : isRadio ? 'radio' : isTg ? 'paper-plane' : isPlex ? 'server' : 'tower-broadcast'),
-                        src.type === 'recipe' ? ' 레시피' : src.type === 'brunch' ? ' 브런치' : isKr ? ' 공중파 라디오' : isBo ? ' BookOasis' : isCctv ? ' CCTV' : isPod ? ' 팟캐스트' : isRadio ? ' 라디오' : isTg ? ' 텔레그램' : isPlex ? ' Plex' : ' IPTV'),
+                        icon(isVlc ? 'circle-play' : src.type === 'recipe' ? 'utensils' : src.type === 'brunch' ? 'mug-hot' : isKr ? 'tower-cell' : isBo ? 'book' : isCctv ? 'video' : isPod ? 'podcast' : isRadio ? 'radio' : isTg ? 'paper-plane' : isPlex ? 'server' : 'tower-broadcast'),
+                        isVlc ? ' VLC' : src.type === 'recipe' ? ' 레시피' : src.type === 'brunch' ? ' 브런치' : isKr ? ' 공중파 라디오' : isBo ? ' BookOasis' : isCctv ? ' CCTV' : isPod ? ' 팟캐스트' : isRadio ? ' 라디오' : isTg ? ' 텔레그램' : isPlex ? ' Plex' : ' IPTV'),
                     bindInput(src, 'name', h('input', { class: 'input src-name', value: src.name || '', placeholder: '이름', on: { input: () => setTimeout(drawItemTabs), change: () => setTimeout(drawItemTabs) } })),
                     sourceLook(src),
                     h('label', { class: 'check' }, bindInput(src, 'enabled', h('input', { type: 'checkbox', checked: !!src.enabled, on: { change: () => setTimeout(drawItemTabs) } }), 'checked'), ' 사용'),

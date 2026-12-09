@@ -1631,6 +1631,32 @@ def test_iptv_org_picker(page, server):
     }""", timeout=5000)
 
 
+def test_vlc_source(page, server, upstream):
+    """설정 > 소스 > [VLC]: IPTV와 따로 된 탭. 주소("이름 | 주소")를 넣고 저장하면 사이드바에 VLC 소스, 라이브 TV 화면에 그 채널"""
+    set_sources(page, server, [{"id": "tv1", "type": "iptv", "name": "E2E IPTV", "enabled": True, "m3u": f"{upstream.base}/list.m3u"}])
+    page.goto(server + "/#/settings")
+    page.wait_for_selector(".src-tabs")
+    page.locator(".src-tabs .tab:has-text('VLC')").click()
+    assert page.locator(".src-card:has(.src-name)").count() == 0          # IPTV 소스는 VLC 탭에 안 보인다
+    page.locator(".pane-toolbar .vlc-add").click()
+    card = page.locator(".src-card:has(.src-name)")
+    assert card.count() == 1 and "VLC" in card.locator(".src-type").inner_text()
+    assert card.locator("details.live-builtin").count() == 0   # (IPTV 전용 칸은 없음)
+    card.locator("textarea.url-list").first.fill(f"내 방송 | {upstream.base}/live.wav")
+    page.locator(".pane-toolbar button:has-text('저장')").click()
+    page.wait_for_function("""async () => {
+        const c = await (await fetch('/api/config')).json();
+        return c.sources.some(x => x.vlc && x.type === 'iptv' && x.name === 'VLC' && x.m3u.startsWith('내 방송 | '));
+    }""", timeout=5000)
+    page.locator(".src-tabs .tab:has-text('IPTV')").click()
+    assert [t.strip() for t in page.locator(".item-tabs .tab").all_inner_texts()] == ["공통", "E2E IPTV"]
+    sid = page.evaluate("(async () => (await (await fetch('/api/config')).json()).sources.find(x => x.vlc).id)()")
+    chans = page.evaluate(f"(async () => (await (await fetch('/api/iptv/{sid}/channels')).json()).channels)()")
+    assert [c["name"] for c in chans] == ["내 방송"]
+    page.goto(server + f"/#/live/{sid}")
+    page.wait_for_selector("text=내 방송")
+
+
 def test_iptv_builtin_live_settings(page, server):
     """IPTV 소스의 "내장 라이브 (KBS·MBC·SBS 온에어)": 방송사를 고르면 M3U 없이도 저장된다"""
     set_sources(page, server, [{"id": "lv1", "type": "iptv", "name": "E2E 라이브", "enabled": True, "live": ["kbs"]}])

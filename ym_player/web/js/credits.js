@@ -124,7 +124,7 @@ export const CHANGELOG = [
         "pr": 274,
         "version": "1.4.14",
         "date": "2026-12-09",
-        "title": "IPTV: 방송 주소(.m3u8 · .mp4 · .ts …)를 바로 채널로 + 공개 IPTV(iptv-org) 나라·분류 고르기"
+        "title": "VLC 소스 (아무 M3U·방송·영상 주소나 넣어 보기) + IPTV에 방송 주소 바로 넣기 + 공개 IPTV(iptv-org) 고르기"
     },
     {
         "pr": 273,
