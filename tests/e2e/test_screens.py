@@ -1756,10 +1756,10 @@ def test_audio_output_device(page, server, upstream):
     wait_playing(page)
     page.locator(".player .out-btn").click()
     menu = page.locator(".out-menu")
-    menu.locator(".sub-item:has-text('시스템 기본 장치')").wait_for(timeout=5000)
-    assert menu.locator(".sub-item").count() == 2          # 기본 + USB DAC ("기본값" 줄·마이크는 빠짐, 이름이 보이니 허락 버튼 없음)
+    menu.locator(".out-first .sub-item:has-text('시스템 기본 장치')").wait_for(timeout=5000)
+    assert menu.locator(".out-first .sub-item").count() == 2          # 기본 + USB DAC ("기본값" 줄·마이크는 빠짐, 이름이 보이니 허락 버튼 없음)
     assert "null" not in menu.inner_text()
-    menu.locator(".sub-item:has-text('USB DAC')").click()
+    menu.locator(".out-first .sub-item:has-text('USB DAC')").click()
     page.wait_for_selector(".toast:has-text('소리 출력: USB DAC')", timeout=5000)
     assert page.evaluate("document.querySelector('.player video').sinkId") == "dac1"
     assert page.evaluate("JSON.parse(localStorage.getItem('yp_audio_sink'))") == "dac1"
@@ -1775,8 +1775,59 @@ def test_audio_output_device(page, server, upstream):
     page.wait_for_function("document.querySelector('.player video').sinkId === 'dac1'", timeout=5000)
     # 시스템 기본으로 되돌리기
     page.locator(".player .out-btn").click()
-    page.locator(".out-menu .sub-item:has-text('시스템 기본 장치')").click()
+    page.locator(".out-menu .out-first .sub-item:has-text('시스템 기본 장치')").click()
     page.wait_for_function("document.querySelector('.player video').sinkId === ''", timeout=5000)
     assert page.evaluate("JSON.parse(localStorage.getItem('yp_audio_sink'))") == ""
+    js_modules(page)
+    page.evaluate("window._pl.stop()")
+
+
+def test_audio_second_output(page, server, upstream):
+    """두 번째 출력 (함께 듣기): 같은 소리를 다른 장치에도 - 고르면 실제로 소리가 흘러가고, 지연·끄기, 이 브라우저에 기억"""
+    page.context.add_init_script(FAKE_SINKS)
+    set_sources(page, server, [{"type": "radio", "name": "E2E 라디오", "enabled": True,
+                                "stations": [{"name": "테스트 방송", "url": f"{upstream.base}/live.wav"}]}])
+    page.goto(server + "/#/home")
+    page.click(".card:has-text('테스트 방송')")
+    wait_playing(page)
+    page.locator(".player .out-btn").click()
+    second = page.locator(".out-menu .out-second")
+    second.locator(".sub-item.active:has-text('끄기')").wait_for(timeout=5000)
+    second.locator(".sub-item:has-text('USB DAC')").click()
+    page.wait_for_selector(".toast:has-text('두 번째 출력: USB DAC')", timeout=5000)
+    assert page.evaluate("JSON.parse(localStorage.getItem('yp_audio_sink2'))")["id"] == "dac1"
+    assert page.evaluate("document.querySelector('.player video').sinkId") == ""     # 첫 번째는 그대로 (시스템 기본)
+    assert page.locator(".player .out-btn.on").count() == 1
+    # 두 번째 출력으로 실제로 소리가 흐른다 (복사한 소리의 크기)
+    page.evaluate("""(async () => {
+        const base = [...document.scripts].map(s => s.src).find(s => s.includes('/js/app.js')).replace('app.js', '');
+        window._ao = await import(base + 'audioout.js');
+    })()""")
+    page.wait_for_function("window._ao && window._ao.secondLevel() > 0.05", timeout=8000)
+    # 지연
+    page.locator(".out-menu .out-delay").fill("200")
+    page.wait_for_selector(".out-menu .out-delay-val:has-text('200ms')", timeout=3000)
+    assert page.evaluate("JSON.parse(localStorage.getItem('yp_audio_sink2'))")["delay"] == 200
+    # 음소거하면 두 번째도 조용
+    page.evaluate("document.querySelector('.player video').muted = true")
+    page.wait_for_function("window._ao.secondLevel() < 0.01", timeout=5000)
+    page.evaluate("document.querySelector('.player video').muted = false")
+    # 새로고침해도 켜진 채로 (새 <video>에 다시 물림)
+    page.reload()
+    page.goto(server + "/#/home")
+    page.click(".card:has-text('테스트 방송')")
+    wait_playing(page)
+    page.evaluate("""(async () => {
+        const base = [...document.scripts].map(s => s.src).find(s => s.includes('/js/app.js')).replace('app.js', '');
+        window._ao = await import(base + 'audioout.js');
+    })()""")
+    page.wait_for_function("window._ao.secondLevel() > 0.05", timeout=8000)
+    page.locator(".player .out-btn").click()
+    page.locator(".out-menu .out-second .sub-item.active:has-text('USB DAC')").wait_for(timeout=5000)
+    # 끄기
+    page.locator(".out-menu .out-second .sub-item:has-text('끄기')").click()
+    page.wait_for_selector(".toast:has-text('두 번째 출력을 껐습니다')", timeout=5000)
+    assert page.evaluate("JSON.parse(localStorage.getItem('yp_audio_sink2'))")["on"] is False
+    assert page.locator(".player .out-btn.on").count() == 0
     js_modules(page)
     page.evaluate("window._pl.stop()")

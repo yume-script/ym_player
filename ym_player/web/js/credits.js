@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 268,
+        "version": "1.4.8",
+        "date": "2026-12-09",
+        "title": "[소리 출력 장치]에 두 번째 출력(함께 듣기) - 같은 소리를 다른 장치에도 (예: 에어팟 두 개), 지연(ms)으로 싱크 맞추기 (크롬·엣지)"
+    },
+    {
         "pr": 267,
         "version": "1.4.7",
         "date": "2026-12-09",

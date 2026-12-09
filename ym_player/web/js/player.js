@@ -2283,16 +2283,50 @@ class Player {
         };
         clear(this.outMenu).append(
             h('div', { class: 'sub-menu-head', text: '소리 출력 장치' }),
-            h('div', { class: 'sub-list' }, devs.map((d) => h('button', {
+            h('div', { class: 'sub-list out-first' }, devs.map((d) => h('button', {
                 class: `sub-item${d.id === cur ? ' active' : ''}`, on: { click: () => pick(d.id) },
             }, icon('check', 'sub-check'), h('span', { class: 'sub-label', text: d.label })))),
             ...(named ? [] : [h('button', { class: 'sub-item out-ask', on: { click: ask } }, icon('key', 'out-ask-ic'),
                 h('span', { class: 'sub-label', text: '장치 이름 보기 (브라우저 허락)' }))]),
-            h('p', { class: 'out-note', text: '이 브라우저에서 재생기 소리만 이 장치로 보냅니다. 이퀄라이저·서라운드 같은 효과는 출력 장치에서.' }));
+            h('p', { class: 'out-note', text: '이 브라우저에서 재생기 소리만 이 장치로 보냅니다. 이퀄라이저·서라운드 같은 효과는 출력 장치에서.' }),
+            ...this._secondOutItems(devs));
+    }
+
+    /** 두 번째 출력 (함께 듣기) - 같은 소리를 다른 장치에도 (크롬·엣지) */
+    _secondOutItems(devs) {
+        if (!audioOut.secondSupported()) return [];
+        const st = audioOut.secondState();
+        const pick2 = async (id) => {
+            try {
+                if (id === null) { await audioOut.stopSecond(); toast('두 번째 출력을 껐습니다'); } else {
+                    await audioOut.chooseSecond(id);
+                    const d = devs.find((x) => x.id === id);
+                    toast(`두 번째 출력: ${d ? d.label : '시스템 기본 장치'}`);
+                }
+            } catch (e) {
+                toast(`두 번째 출력을 바꾸지 못했습니다: ${e.message}`, 'error', 6000);
+            }
+            this._syncOut();
+            this._renderOutMenu();
+        };
+        const val = h('span', { class: 'out-delay-val', text: `${st.delay}ms` });
+        const range = h('input', { type: 'range', class: 'out-delay', min: '0', max: String(audioOut.SECOND_DELAY_MAX), step: '10', value: String(st.delay),
+            on: { input: (e) => { audioOut.setSecondDelay(e.target.value); val.textContent = `${audioOut.secondState().delay}ms`; } } });
+        const item = (id, label, active) => h('button', { class: `sub-item${active ? ' active' : ''}`, on: { click: () => pick2(id) } },
+            icon('check', 'sub-check'), h('span', { class: 'sub-label', text: label }));
+        return [
+            h('div', { class: 'sub-menu-head out-second-head', text: '두 번째 출력 (함께 듣기)' }),
+            h('div', { class: 'sub-list out-second' },
+                item(null, '끄기', !st.on),
+                devs.map((d) => item(d.id, d.label, st.on && st.id === d.id))),
+            ...(st.on ? [h('label', { class: 'out-delay-row', title: '두 번째 장치 소리를 늦춥니다 - 첫 번째가 블루투스처럼 늦게 나오면 맞춰 주세요' },
+                h('span', { text: '지연' }), range, val)] : []),
+            h('p', { class: 'out-note', text: '같은 소리를 이 장치에도 함께 보냅니다 (예: 에어팟 두 개). 두 장치의 소리가 어긋나면 지연으로 맞추세요.' }),
+        ];
     }
 
     _syncOut() {
-        if (this.outBtn) this.outBtn.classList.toggle('on', !!audioOut.current());
+        if (this.outBtn) this.outBtn.classList.toggle('on', !!audioOut.current() || audioOut.secondState().on);
     }
 
     setCueSize(size) {
