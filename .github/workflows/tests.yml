@@ -19,6 +19,7 @@ jobs:
           cache: pip
       - name: Install
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg   # (변환·네트워크 리시버 테스트)
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest pyflakes
       - name: Lint (pyflakes)
@@ -41,6 +42,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest playwright==1.64.0
           python -m playwright install --with-deps chromium
+          sudo apt-get install -y -qq ffmpeg   # (네트워크 리시버 화면 테스트 - 서버가 MP3로 바꿈)
       - name: Screen tests (Playwright)
         env:
           YMP_E2E: "1"

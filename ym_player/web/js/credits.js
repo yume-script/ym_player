@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 270,
+        "version": "1.4.10",
+        "date": "2026-12-09",
+        "title": "[소리 출력 장치]에 네트워크 리시버(DLNA) - 서버가 MP3로 바꿔 집 안의 AV 리시버·네트워크 스피커로"
+    },
+    {
         "pr": 269,
         "version": "1.4.9",
         "date": "2026-12-09",

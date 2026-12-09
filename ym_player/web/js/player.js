@@ -9,6 +9,7 @@
 import { isBackKey } from './tvnav.js';
 import { h, icon, clear, fmtClock, fmtHM, storeGet, storeSet, toast, IS_IOS, dataSaver } from './util.js';
 import * as audioOut from './audioout.js';
+import * as dlna from './dlnacast.js';
 import { channelHealth, isFavorite, toggleFavorite } from './providers/iptv.js';
 import { registry } from './providers/index.js';
 import { MODES, Visualizer } from './visualizer.js';
@@ -233,9 +234,9 @@ class Player {
                     this.rateBtn = h('button', { class: 'pbtn rate-btn vod-only', title: '재생 속도 (< >)',
                         on: { click: (e) => { e.stopPropagation(); this.toggleRateMenu(); } } }),
                     this.optBtn = btn('sliders', '음성·화질', () => this.toggleOptMenu(), 'vod-only'),
-                    // 소리 출력 장치 (헤드폰·HDMI·USB DAC … - 되는 브라우저에서만)
-                    this.outBtn = (audioOut.supported() || audioOut.remoteSupported()) ? h('button', { class: 'pbtn out-btn', title: '소리 출력 장치',
-                        on: { click: (e) => { e.stopPropagation(); this.toggleOutMenu(); } } }, icon('headphones')) : null,
+                    // 소리 출력 장치 (헤드폰·HDMI·USB DAC … · 네트워크 리시버는 어느 브라우저에서나)
+                    this.outBtn = h('button', { class: 'pbtn out-btn', title: '소리 출력 장치',
+                        on: { click: (e) => { e.stopPropagation(); this.toggleOutMenu(); } } }, icon('headphones')),
                     this.vizBtn = btn('wave-square', '시각화', () => this.toggleVizMenu(), 'radio-only'),
                     this.lpBtn = btn('record-vinyl', 'LP 잡음', () => this.toggleLp(), 'radio-only'),
                     btn('clone', '화면 속 화면', () => this.togglePip()),
@@ -333,6 +334,10 @@ class Player {
         v.addEventListener('playing', () => this.root.classList.remove('connecting'));
         v.addEventListener('progress', () => this._renderBuffered());
         v.addEventListener('ended', () => this._onEnded());
+        // 네트워크 리시버로 보내는 중이면 재생·멈춤·탐색을 따라간다
+        v.addEventListener('playing', () => { if (this.video === v) this._castFollow(); });
+        v.addEventListener('pause', () => { if (this.video === v && dlna.active()) dlna.pause().then(() => this._syncOut()); });
+        v.addEventListener('seeked', () => { if (this.video === v && dlna.active() && !v.paused && this.pb && !this.pb.live) this._castFollow(true); });
         v.addEventListener('volumechange', () => this._syncVolume());
         v.addEventListener('waiting', () => { if (this.pb && !this.msgEl.classList.contains('error')) this._spinner(true); });
         v.addEventListener('playing', () => this._spinner(false));
@@ -614,6 +619,7 @@ class Player {
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
         this.viz.show(false);
         this.viz.setPlaying(false);
+        if (dlna.active()) { dlna.off(); this.video.muted = storeGet('yp_muted', false); this._syncOut(); }
         this.pb = null;
         this.root.classList.add('hidden');
         this.mini.classList.add('hidden');
@@ -796,6 +802,7 @@ class Player {
     // 엔진
     // ------------------------------------------------------------------
     _attempt(url, kind, token, startTime, live) {
+        this.srcUrl = url;   // (네트워크 리시버로 보낼 주소)
         const v = this.video;
         // 같은 채널 안에서도 직접 시도 -> 중계 시도로 넘어가므로 시도마다 번호를 따로 매긴다.
         // 버린 엔진이 늦게 던지는 오류가 새 엔진을 끄지 못하게 하기 위함.
@@ -1817,7 +1824,7 @@ class Player {
         this.viz.syncVolume();
         const v = this.video;
         storeSet('yp_volume', v.volume);
-        storeSet('yp_muted', v.muted);
+        if (!dlna.active()) storeSet('yp_muted', v.muted);   // (리시버로 보내는 동안 꺼 둔 소리는 기억하지 않음)
         this.volRange.value = String(v.muted ? 0 : v.volume);
         this.muteBtn.firstChild.className = v.muted || v.volume === 0 ? 'fa-solid fa-volume-xmark'
             : v.volume < 0.5 ? 'fa-solid fa-volume-low' : 'fa-solid fa-volume-high';
@@ -2303,7 +2310,100 @@ class Player {
                 h('p', { class: 'out-note', text: '이 브라우저에서 재생기 소리만 이 장치로 보냅니다. 이퀄라이저·서라운드 같은 효과는 출력 장치에서.' }),
             ] : []),
             ...this._secondOutItems(devs),
-            ...this._remoteOutItems());
+            ...this._remoteOutItems(),
+            ...this._castOutItems());
+    }
+
+    /** 네트워크 리시버 (DLNA) - 서버가 MP3로 바꿔 집 안의 리시버로 (dlnacast.js · dlna.py) */
+    _castOutItems() {
+        const st = dlna.state();
+        if (st.receivers === null && !this._castFinding) {   // 처음 열 때 찾기 (끝나면 메뉴를 다시 그림)
+            this._castFinding = dlna.find().catch((e) => { this._castErr = e.message; })
+                .finally(() => { this._castFinding = null; if (!this.outMenu.classList.contains('hidden')) this._renderOutMenu(); });
+        }
+        const rescan = async () => {
+            this._castErr = '';
+            this._castFinding = true;
+            this._renderOutMenu();
+            try { await dlna.find(true); } catch (e) { this._castErr = e.message; }
+            this._castFinding = null;
+            this._renderOutMenu();
+        };
+        const pickRx = async (rec) => {
+            try {
+                if (!rec) {
+                    await dlna.off();
+                    this.video.muted = storeGet('yp_muted', false);
+                    toast('네트워크 리시버로 보내기를 껐습니다');
+                } else {
+                    await dlna.choose(rec, this._castSrc());
+                    this.video.muted = true;
+                    toast(`${rec.name}(으)로 소리를 보냅니다`);
+                }
+            } catch (e) {
+                await dlna.off();
+                this.video.muted = storeGet('yp_muted', false);
+                toast(`리시버로 보내지 못했습니다: ${e.message}`, 'error', 7000);
+            }
+            this._syncOut();
+            this._renderOutMenu();
+        };
+        const item = (rec, label, active) => h('button', { class: `sub-item${active ? ' active' : ''}`, on: { click: () => pickRx(rec) } },
+            icon('check', 'sub-check'), h('span', { class: 'sub-label', text: label }));
+        const list = st.receivers || [];
+        const rows = [item(null, '끄기', !st.chosen)];
+        for (const r of list) rows.push(item(r, r.model ? `${r.name} · ${r.model}` : r.name, !!st.chosen && st.chosen.id === r.id));
+        if (st.chosen && !list.some((r) => r.id === st.chosen.id)) rows.push(item(st.chosen, st.chosen.name, true));
+        rows.push(h('button', { class: 'sub-item out-cast-find', on: { click: rescan } },
+            icon(this._castFinding ? 'circle-notch' : 'rotate', `out-ask-ic${this._castFinding ? ' fa-spin' : ''}`),
+            h('span', { class: 'sub-label', text: this._castFinding ? '찾는 중…' : '다시 찾기' })));
+        const extra = [];
+        if (st.session && st.session.volume) {
+            const val = h('span', { class: 'out-delay-val', text: '…' });
+            const range = h('input', { type: 'range', class: 'out-cast-vol', min: '0', max: '100', step: '1', value: '0' });
+            let t = 0;
+            range.addEventListener('input', () => {
+                val.textContent = range.value;
+                clearTimeout(t);
+                t = setTimeout(() => dlna.volume(Number(range.value)).catch((e) => toast(`리시버 소리 크기: ${e.message}`, 'error')), 250);
+            });
+            dlna.volume().then((v) => { range.value = String(v); val.textContent = String(v); }).catch(() => { val.textContent = '?'; });
+            extra.push(h('label', { class: 'out-delay-row', title: '리시버의 소리 크기' }, h('span', { text: '소리' }), range, val));
+        }
+        if (st.session && st.session.error) extra.push(h('p', { class: 'out-note error', text: `서버 변환 오류: ${st.session.error}` }));
+        if (this._castErr) extra.push(h('p', { class: 'out-note error', text: this._castErr }));
+        else if (st.receivers && !list.length && !this._castFinding) {
+            extra.push(h('p', { class: 'out-note out-cast-none', text: '찾은 리시버가 없습니다. 리시버의 DLNA(네트워크 재생)를 켜 두고, 서버가 도커면 host 네트워크로 띄우거나 '
+                + '설정 > 공통 > 네트워크 리시버에 리시버 IP를 적어 주세요.' }));
+        }
+        return [
+            h('div', { class: 'sub-menu-head out-second-head', text: '네트워크 리시버 (DLNA)' }),
+            h('div', { class: 'sub-list out-cast' }, rows),
+            ...extra,
+            h('p', { class: 'out-note', text: '서버가 소리를 MP3로 바꿔 집 안의 AV 리시버·네트워크 스피커로 보냅니다. 보내는 동안 이 기기의 소리는 꺼지고, 리시버 소리는 몇 초 늦게 나옵니다.' }),
+        ];
+    }
+
+    /** 지금 재생을 리시버로 보낼 정보 (멈춰 있으면 null - 재생하면 보냄) */
+    _castSrc() {
+        const pb = this.pb;
+        if (!pb || !this.srcUrl || this.video.paused) return null;
+        return { url: this.srcUrl, start: pb.live ? 0 : (this.video.currentTime || 0), live: !!pb.live,
+            title: [pb.title, pb.live ? '' : pb.subtitle].filter(Boolean).join(' - ') };
+    }
+
+    /** 재생이 시작되면(새 채널·새 위치) 리시버로 다시 보낸다 - force: 같은 주소라도 (탐색) */
+    _castFollow(force = false) {
+        if (!dlna.active() || !this.pb) return;
+        this.video.muted = true;
+        if (!force && dlna.sending(this.srcUrl)) return;
+        clearTimeout(this._castTimer);
+        this._castTimer = setTimeout(() => {
+            const src = this._castSrc();
+            if (!src || !dlna.active()) return;
+            dlna.send(src).then(() => this._syncOut())
+                .catch((e) => toast(`리시버로 보내지 못했습니다: ${e.message}`, 'error', 6000));
+        }, force ? 600 : 150);
     }
 
     /** 네트워크 기기 (AirPlay · Chromecast) - 브라우저의 기기 고르기 창 */
@@ -2362,7 +2462,7 @@ class Player {
     }
 
     _syncOut() {
-        if (this.outBtn) this.outBtn.classList.toggle('on', !!audioOut.current() || audioOut.secondState().on);
+        if (this.outBtn) this.outBtn.classList.toggle('on', !!audioOut.current() || audioOut.secondState().on || dlna.active());
     }
 
     setCueSize(size) {

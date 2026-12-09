@@ -40,12 +40,12 @@ import platform
 import secrets
 import shutil
 import time
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlparse
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from yarl import URL
 
-from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, epgmaker, folder_watch, iptv, kradio, livetv, mcp, media_cache, memtrim, mp4cache, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates, wavve
+from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, dlna, epgmaker, folder_watch, iptv, kradio, livetv, mcp, media_cache, memtrim, mp4cache, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates, wavve
 
 log = logging.getLogger("ym_player")
 
@@ -228,7 +228,7 @@ async def auth_middleware(request, handler):
         request["activity_token"] = True
         return await handler(request)
     # /mcp는 쿠키가 아니라 MCP 토큰으로 (mcp_endpoint가 확인)
-    if request.path in _PUBLIC_PATHS or request.path.startswith(("/static/", "/s/", "/internal/tg/", "/mcp/")) or request.path == "/mcp":
+    if request.path in _PUBLIC_PATHS or request.path.startswith(("/static/", "/s/", "/internal/tg/", "/mcp/", "/cast/")) or request.path == "/mcp":
         return await handler(request)
     if request.path.startswith("/api/"):
         return web.json_response({"success": False, "error": "로그인이 필요합니다.", "login": True}, status=401)
@@ -796,6 +796,166 @@ async def epg_xmltv(request):
     if not epgmaker.xml_mtime():
         raise web.HTTPNotFound(text="아직 만든 편성표가 없습니다.")
     return web.FileResponse(epgmaker.xml_path(), headers={"Content-Type": "application/xml; charset=utf-8"})
+
+
+# ---------------------------------------------------------------------------
+# 네트워크 리시버 (dlna.py) - 재생 중인 소리를 집 안의 DLNA/UPnP 리시버로 (이 서버가 MP3로 바꿔 리시버가 받아 감)
+# ---------------------------------------------------------------------------
+CAST = web.AppKey("cast", dlna.CastManager)
+
+
+def _cast_settings(cfg=None):
+    return dlna.clean_settings((cfg or config_store.load()).get("cast") or {})
+
+
+def _cast_base_url(request, settings, receiver):
+    """리시버가 이 서버를 부를 주소: 설정값, 없으면 리시버 쪽으로 나가는 이 서버의 IP + 듣는 포트"""
+    if settings["base_url"]:
+        return settings["base_url"]
+    sock = request.transport.get_extra_info("sockname") if request.transport else None
+    port = sock[1] if sock else int(os.environ.get("MP_PORT", "8899"))
+    host = urlparse(receiver.get("location") or receiver.get("avt") or "").hostname or ""
+    ip = dlna.lan_ip_towards(host) if host else ""
+    if not ip:
+        raise RuntimeError("리시버가 이 서버를 부를 주소를 알 수 없습니다 - 설정 > 공통 > 네트워크 리시버에 YMP 주소를 넣어 주세요")
+    return f"http://{ip}:{port}"
+
+
+def _cast_source(request, url):
+    """재생기가 트는 주소 -> ffmpeg가 받을 주소와 헤더 (이 서버 주소면 같은 로그인 쿠키로 이 서버에서 직접)"""
+    url = str(url or "").strip()
+    if url.startswith("/") and not url.startswith("//"):
+        sock = request.transport.get_extra_info("sockname") if request.transport else None
+        port = sock[1] if sock else int(os.environ.get("MP_PORT", "8899"))
+        cookie = request.cookies.get(auth.COOKIE)
+        return f"http://127.0.0.1:{port}{url}", ({"Cookie": f"{auth.COOKIE}={cookie}"} if cookie else {})
+    p = urlparse(url)
+    if p.scheme in ("http", "https") and p.netloc:
+        own = request.host and p.netloc == request.host
+        if own:   # 이 서버의 바깥 주소(https://ymp.example.com/api/…)로 왔으면 안쪽으로
+            return _cast_source(request, url[url.index(p.netloc) + len(p.netloc):] or "/")
+        return url, {}
+    raise ValueError("이 재생은 리시버로 보낼 수 없는 주소입니다")
+
+
+async def cast_receivers(request):
+    """GET /api/cast/receivers?refresh=1 -> {receivers: [{id, name, model}], session}"""
+    mgr = request.app[CAST]
+    found = await mgr.discover(_cast_settings(), refresh=request.query.get("refresh") == "1")
+    found.sort(key=lambda r: r["name"])
+    return web.json_response({"success": True, "receivers": [{"id": r["id"], "name": r["name"], "model": r["model"]} for r in found],
+                              "session": mgr.public(mgr.session_of(request["user"]["username"]))})
+
+
+async def cast_start(request):
+    """POST /api/cast/start {receiver, url, start, live, title} - 이 리시버로 보내기 (이전 것은 멈춤)"""
+    if not transcode.available():
+        return _json_error(501, "서버에 ffmpeg가 없어 리시버로 보낼 수 없습니다.")
+    body = await request.json()
+    mgr = request.app[CAST]
+    settings = _cast_settings()
+    rid = str(body.get("receiver") or "")
+    rec = mgr.found.get(rid)
+    if not rec:
+        await mgr.discover(settings)
+        rec = mgr.found.get(rid)
+    if not rec:
+        return _json_error(404, "리시버를 찾지 못했습니다 - [다시 찾기]를 눌러 보세요.")
+    try:
+        src, headers = _cast_source(request, body.get("url"))
+        base = _cast_base_url(request, settings, rec)
+        sess = await mgr.start(request["user"]["username"], rec, src, headers, body.get("start") or 0, bool(body.get("live")),
+                               str(body.get("title") or "")[:200], base, settings["bitrate"])
+    except (ValueError, RuntimeError) as e:
+        return _json_error(400, str(e))
+    except (ClientError, asyncio.TimeoutError, OSError) as e:
+        return _json_error(502, f"리시버에 연결하지 못했습니다: {e or type(e).__name__}")
+    log.info("[리시버] %s -> %s (%s)", request["user"]["username"], rec["name"], sess["title"])
+    return web.json_response({"success": True, "session": mgr.public(sess)})
+
+
+async def cast_stop(request):
+    """POST /api/cast/stop"""
+    await request.app[CAST].stop(request["user"]["username"])
+    return web.json_response({"success": True})
+
+
+async def cast_volume(request):
+    """GET/POST /api/cast/volume {volume: 0~100}"""
+    mgr = request.app[CAST]
+    value = None
+    if request.method == "POST":
+        value = (await request.json()).get("volume")
+    try:
+        v = await mgr.volume(request["user"]["username"], value)
+    except (RuntimeError, ValueError, TypeError) as e:
+        return _json_error(400, str(e))
+    except (ClientError, asyncio.TimeoutError, OSError) as e:
+        return _json_error(502, f"리시버에 연결하지 못했습니다: {e or type(e).__name__}")
+    return web.json_response({"success": True, "volume": v})
+
+
+async def cast_stream(request):
+    """GET/HEAD /cast/{token}.mp3 - 리시버가 받아 가는 소리 (로그인 없이, 토큰으로). ffmpeg가 MP3로 바꿔 흘려보낸다"""
+    mgr = request.app[CAST]
+    sess = mgr.sessions.get(request.match_info["token"])
+    if not sess:
+        raise web.HTTPNotFound()
+    resp = web.StreamResponse(headers={
+        "Content-Type": "audio/mpeg", "Cache-Control": "no-cache", "Accept-Ranges": "none",
+        "transferMode.dlna.org": "Streaming", "contentFeatures.dlna.org": dlna.DLNA_FEATURES,
+        "icy-name": sess["title"].encode("utf-8", "replace").decode("latin-1", "replace")})
+    if request.method == "HEAD":
+        await resp.prepare(request)
+        return resp
+    proc = await asyncio.create_subprocess_exec(*mgr.ffmpeg_args(transcode.ffmpeg_path() or "ffmpeg", sess),
+                                                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                                                stderr=asyncio.subprocess.PIPE)
+    sess["procs"].add(proc)
+    errs = []
+
+    async def drain():
+        async for line in proc.stderr:
+            errs.append(line.decode("utf-8", "replace").strip())
+            del errs[:-5]
+    drainer = asyncio.ensure_future(drain())
+    try:
+        await resp.prepare(request)
+        while True:
+            chunk = await proc.stdout.read(16384)
+            if not chunk:
+                break
+            await resp.write(chunk)
+    except (ConnectionResetError, ConnectionError, asyncio.CancelledError):
+        pass
+    finally:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        await proc.wait()
+        drainer.cancel()
+        sess["procs"].discard(proc)
+        if proc.returncode not in (0, -9) and errs:
+            sess["error"] = errs[-1][:200]
+            log.info("[리시버] ffmpeg: %s", sess["error"])
+    return resp
+
+
+@admin_only
+async def admin_cast(request):
+    """GET/PUT /api/admin/cast - 네트워크 리시버 설정 (직접 적은 리시버 주소, 리시버가 부를 YMP 주소, 음질)"""
+    if request.method == "PUT":
+        try:
+            cfg = config_store.load()
+            cfg["cast"] = dlna.clean_settings(await request.json())
+        except ValueError as e:
+            return _json_error(400, str(e))
+        config_store.save(cfg)
+        request.app[CAST].found_at = 0   # 다음에 다시 찾기
+    return web.json_response({"success": True, "settings": _cast_settings(), "bitrates": list(dlna.BITRATES),
+                              "ffmpeg": transcode.available()})
 
 
 # ---------------------------------------------------------------------------
@@ -5201,6 +5361,8 @@ async def _on_cleanup(app):
     for proc in list(app[TRANSCODES].values()):
         if proc.returncode is None:
             proc.kill()
+    for tok in list(app[CAST].sessions):   # (리시버로 보내던 ffmpeg)
+        app[CAST]._drop(tok)
     app[UDP].close()
     await app[HTTP].close()
     await app[BOOKOASIS].close()
@@ -5235,6 +5397,7 @@ def create_app(require_auth=True):
     app[EPG_CACHE] = {}
     app[UDP] = udpcast.Hub()
     app[EPG_MAKER] = epgmaker.EpgMaker()
+    app[CAST] = dlna.CastManager()
     app[TELEGRAM] = {}
     app[PLEX_SECTIONS] = {}
     app[TG_INTERNAL] = {}
@@ -5337,6 +5500,13 @@ def create_app(require_auth=True):
     app.router.add_put("/api/admin/epg-maker", admin_epg_maker_save)
     app.router.add_post("/api/admin/epg-maker/run", admin_epg_maker_run)
     app.router.add_get("/api/epg/xmltv.xml", epg_xmltv)
+    app.router.add_get("/api/cast/receivers", cast_receivers)
+    app.router.add_post("/api/cast/start", cast_start)
+    app.router.add_post("/api/cast/stop", cast_stop)
+    app.router.add_route("*", "/api/cast/volume", cast_volume)
+    app.router.add_get(r"/cast/{token:[\w\-]{10,60}}.mp3", cast_stream)   # (HEAD도 - aiohttp가 GET에 붙여 줌)
+    app.router.add_get("/api/admin/cast", admin_cast)
+    app.router.add_put("/api/admin/cast", admin_cast)
     app.router.add_get("/api/radio/{sid}/now", radio_now)
     app.router.add_get("/api/podcast/{sid}/shows", podcast_shows)
     app.router.add_get("/api/cctv/{sid}/cams", cctv_cams)

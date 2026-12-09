@@ -1876,3 +1876,118 @@ def test_audio_menu_network_devices(page, server, upstream):
     page.wait_for_selector(".out-menu", state="hidden", timeout=3000)
     js_modules(page)
     page.evaluate("window._pl.stop()")
+
+
+FAKE_RENDERER_DESC = """<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device>
+<deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType><friendlyName>E2E 리시버</friendlyName>
+<manufacturer>Fake</manufacturer><modelName>RX-1</modelName><UDN>uuid:e2e-rx</UDN><serviceList>
+<service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>/avt</controlURL></service>
+<service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType><controlURL>/rc</controlURL></service>
+</serviceList></device></root>"""
+
+
+def _fake_renderer():
+    """가짜 DLNA 리시버 (설명서 + SOAP). SetAVTransportURI를 받으면 진짜 리시버처럼 그 주소에서 소리를 받아 본다"""
+    import threading
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    rx = {"actions": [], "got": 0, "vol": 40}
+
+    def pull(url):
+        try:
+            with urllib.request.urlopen(url, timeout=10) as r:
+                rx["got"] = len(r.read(8000))
+        except Exception as e:  # noqa: BLE001
+            rx["pull_error"] = str(e)
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, body, ctype="text/xml"):
+            b = body.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            self._send(FAKE_RENDERER_DESC)
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+            action = self.headers["SOAPAction"].strip('"').split("#")[1]
+            args = dict(re.findall(r"<(\w+)>([^<]*)</\1>", body))
+            rx["actions"].append(action)
+            if action == "SetAVTransportURI":
+                threading.Thread(target=pull, args=(args["CurrentURI"],), daemon=True).start()
+            if action == "SetVolume":
+                rx["vol"] = int(args["DesiredVolume"])
+            extra = f"<CurrentVolume>{rx['vol']}</CurrentVolume>" if action == "GetVolume" else ""
+            self._send(f'<s:Envelope xmlns:s="s"><s:Body><u:{action}Response xmlns:u="u">{extra}</u:{action}Response></s:Body></s:Envelope>')
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, rx
+
+
+def test_audio_menu_dlna_receiver(page, server, upstream):
+    """[소리 출력 장치] > 네트워크 리시버: 설정에 적은 리시버를 찾아 고르면 서버가 MP3로 보내고(리시버가 받아 감) 이 기기 소리는 꺼짐.
+    멈추면 리시버도 멈춤, 재생을 닫으면 끊기고 소리는 원래대로"""
+    import json
+    import time
+    srv, rx = _fake_renderer()
+    try:
+        r = page.request.put(server + "/api/admin/cast", headers={"Content-Type": "application/json"},
+                             data=json.dumps({"receivers": f"http://127.0.0.1:{srv.server_port}/desc.xml"}))
+        assert r.ok, r.text()
+        if not r.json()["ffmpeg"]:
+            pytest.skip("서버에 ffmpeg 없음")
+        set_sources(page, server, [{"type": "radio", "name": "E2E 라디오", "enabled": True,
+                                    "stations": [{"name": "테스트 방송", "url": f"{upstream.base}/live.wav"}]}])
+        page.goto(server + "/#/home")
+        page.click(".card:has-text('테스트 방송')")
+        wait_playing(page)
+        page.locator(".player .out-btn").click()
+        item = page.locator(".out-menu .out-cast .sub-item:has-text('E2E 리시버')")
+        item.wait_for(timeout=10000)
+        assert "RX-1" in item.inner_text()
+        item.click()
+        page.wait_for_selector(".toast:has-text('E2E 리시버(으)로 소리를 보냅니다')", timeout=10000)
+        assert rx["actions"][:3] == ["Stop", "SetAVTransportURI", "Play"], rx
+        assert page.evaluate("document.querySelector('.player video').muted") is True
+        assert page.locator(".player .out-btn.on").count() == 1
+        deadline = time.time() + 15
+        while time.time() < deadline and not rx["got"] and "pull_error" not in rx:
+            page.wait_for_timeout(200)
+        assert rx["got"] >= 4000, rx                       # 리시버가 MP3를 받아 감
+        # 리시버 소리 크기
+        page.locator(".out-menu .out-cast-vol").wait_for(timeout=5000)
+        page.wait_for_function("document.querySelector('.out-menu .out-cast-vol').value === '40'", timeout=5000)
+        page.locator(".out-menu .out-cast-vol").fill("25")
+        deadline = time.time() + 5
+        while time.time() < deadline and rx["vol"] != 25:
+            page.wait_for_timeout(100)
+        assert rx["vol"] == 25
+        # 멈추면 리시버도 멈춤
+        js_modules(page)
+        n = len(rx["actions"])
+        page.evaluate("window._pl.video.pause()")
+        deadline = time.time() + 5
+        while time.time() < deadline and "Stop" not in rx["actions"][n:]:
+            page.wait_for_timeout(100)
+        assert "Stop" in rx["actions"][n:], rx
+        page.evaluate("window._pl.stop()")
+        assert page.locator(".player .out-btn.on").count() == 0
+        assert page.evaluate("document.querySelector('.player video').muted") is False
+        # 설정 > 공통 > 네트워크 리시버: [찾아보기]
+        page.goto(server + "/#/settings?tab=general")
+        card = page.locator(".cast-card")
+        card.locator(".cast-find").wait_for(timeout=10000)
+        assert f"127.0.0.1:{srv.server_port}/desc.xml" in card.locator(".cast-receivers").input_value()
+        card.locator(".cast-find").click()
+        card.locator(".cast-found .cloud-ok:has-text('E2E 리시버 (Fake RX-1)')").wait_for(timeout=10000)
+    finally:
+        srv.shutdown()
