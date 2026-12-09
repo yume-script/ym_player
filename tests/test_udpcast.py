@@ -86,6 +86,7 @@ def test_settings_check(monkeypatch, tmp_path):
     # 예전 화면이 "udp"로 보내도 IPTV로
     config_store.replace_sources(cfg, [{"id": "old", "type": "udp", "name": "멀티캐스트", "m3u": M3U}])
     assert cfg["sources"][0]["type"] == "iptv" and cfg["sources"][0]["m3u_text"] == M3U.strip()
+    assert cfg["sources"][0]["vlc"] is True     # (멀티캐스트는 VLC 소스로)
 
 
 def test_old_udp_source_becomes_iptv(monkeypatch, tmp_path):
@@ -98,10 +99,32 @@ def test_old_udp_source_becomes_iptv(monkeypatch, tmp_path):
          "iface": "192.168.0.20", "transcode": "audio", "hwaccel": "none", "height": 720, "device": "/dev/dri/renderD128"}]}),
         encoding="utf-8")
     src = config_store.load()["sources"][0]
-    assert src["type"] == "iptv" and src["id"] == "mc" and src["name"] == "집 IPTV"
+    assert src["type"] == "iptv" and src["vlc"] is True and src["id"] == "mc" and src["name"] == "집 IPTV"
     assert src["m3u"] == "" and src["m3u_text"] == M3U and src["epg"] == "http://e/epg.xml"
     assert src["iface"] == "192.168.0.20" and src["transcode"] == "audio"
     assert json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))["sources"][0]["type"] == "iptv"   # 저장도
+
+
+def test_multicast_iptv_source_moves_to_vlc(monkeypatch, tmp_path):
+    """멀티캐스트 목록을 붙여 넣은 IPTV 소스는 불러올 때 한 번 VLC 소스로 (내장 라이브를 쓰는 소스·일반 IPTV는 그대로).
+    사용자가 나중에 IPTV로 되돌리면 다시 옮기지 않는다"""
+    import json
+    monkeypatch.setattr(config_store, "CONFIG_FILE", str(tmp_path / "config.json"))
+    monkeypatch.setattr(config_store, "DATA_DIR", str(tmp_path))
+    (tmp_path / "config.json").write_text(json.dumps({"client_id": "x", "sources": [
+        {"id": "mc", "type": "iptv", "name": "멀티캐스트", "enabled": True, "m3u": "", "m3u_text": M3U, "iface": "192.168.0.20"},
+        {"id": "al", "type": "iptv", "name": "공통 IPTV", "enabled": True, "m3u": "http://alive/list.m3u", "m3u_text": ""},
+        {"id": "lv", "type": "iptv", "name": "개인 IPTV", "enabled": True, "m3u": "", "m3u_text": M3U, "live": ["kbs"]}]}),
+        encoding="utf-8")
+    got = {s["id"]: s for s in config_store.load()["sources"]}
+    assert got["mc"].get("vlc") is True and got["mc"]["iface"] == "192.168.0.20" and got["mc"]["name"] == "멀티캐스트"
+    assert not got["al"].get("vlc") and not got["lv"].get("vlc")
+    saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert saved["mcast_in_vlc"] is True and saved["sources"][0]["vlc"] is True
+    # 되돌린 뒤 다시 불러와도 그대로
+    saved["sources"][0].pop("vlc")
+    (tmp_path / "config.json").write_text(json.dumps(saved), encoding="utf-8")
+    assert not config_store.load()["sources"][0].get("vlc")
 
 
 def test_ffmpeg_args():
