@@ -219,3 +219,33 @@ export function secondLevel() {
 }
 
 export const SECOND_DELAY_MAX = DELAY_MAX;
+
+
+// ---------------------------------------------------------------------------
+// 네트워크 기기 (AirPlay · Chromecast) - 브라우저가 가진 기기 고르기 창을 띄운다.
+// Safari(아이폰·맥)는 AirPlay 수신기(AirPlay 2 리시버·HomePod·애플 TV), 안드로이드 크롬은 Chromecast.
+// 브라우저가 영상 주소를 그 기기에 넘겨 기기가 직접 받는다. (hls.js 같은 MSE 재생은 기기로 못 넘길 수 있다)
+// ---------------------------------------------------------------------------
+export function remoteSupported(el) {
+    const v = el || (typeof HTMLVideoElement !== 'undefined' ? HTMLVideoElement.prototype : null);
+    return !!v && (typeof v.webkitShowPlaybackTargetPicker === 'function' || ('remote' in v));
+}
+
+export const remoteKind = () => (typeof HTMLVideoElement !== 'undefined'
+    && typeof HTMLVideoElement.prototype.webkitShowPlaybackTargetPicker === 'function' ? 'AirPlay' : 'Chromecast');
+
+/** 기기 고르기 창 (AirPlay / Remote Playback). 사용자가 누른 그 순간에 불러야 한다 */
+export async function promptRemote(el) {
+    if (!el) throw new Error('재생 중인 영상이 없습니다');
+    el.disableRemotePlayback = false;
+    if (typeof el.webkitShowPlaybackTargetPicker === 'function') { el.webkitShowPlaybackTargetPicker(); return; }
+    if (el.remote && el.remote.prompt) { await el.remote.prompt(); return; }
+    throw new Error('이 브라우저는 네트워크 기기로 보내기를 지원하지 않습니다');
+}
+
+/** 지금 네트워크 기기로 재생 중인지 */
+export function remoteConnected(el) {
+    if (!el) return false;
+    if (el.webkitCurrentPlaybackTargetIsWireless) return true;
+    return !!(el.remote && el.remote.state === 'connected');
+}

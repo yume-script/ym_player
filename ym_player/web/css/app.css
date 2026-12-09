@@ -1603,3 +1603,15 @@ body.nav-editing .nav-group.nav-single .nav-items { display: block; }
 .out-menu .out-delay-row { display: flex; align-items: center; gap: 0.6rem; padding: 0.4rem 0.6rem; font-size: 0.8rem; }
 .out-menu .out-delay { flex: 1; accent-color: var(--accent); }
 .out-menu .out-delay-val { width: 3.6rem; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* 화면 안에 넣은 작은 재생기(휴대폰 라이브 TV 등)는 메뉴가 재생기보다 커서 위가 잘린다 -> 화면 아래에서 올라오는 시트로 */
+.sub-menu { max-height: min(60vh, calc(100% - 7rem)); }
+.player.embedded .sub-menu { max-height: calc(100% - 4.5rem); bottom: 4rem; }
+@media (max-width: 700px) {
+    .player.embedded .sub-menu {
+        position: fixed; left: 0; right: 0; bottom: 0; top: auto; width: auto; max-width: none; max-height: 70vh;
+        z-index: 60; border-radius: 14px 14px 0 0; padding: 0.6rem 0.6rem calc(0.8rem + env(safe-area-inset-bottom));
+    }
+    .player.embedded .sub-item { padding: 0.7rem 0.6rem; }
+}
+.out-menu > .out-second-head:first-child { margin-top: 0; border-top: 0; padding-top: 0.5rem; }
