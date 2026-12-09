@@ -1473,6 +1473,51 @@ async function renderGeneral(pane) {
             + '처음 한 번은 바꾸는 동안 기다리지만(진행률 표시) Plex HLS 변환보다 끊김이 적고 탐색이 빠릅니다. 바꾼 파일은 MP4 보관함(기본 20GB)에 두고 다시 쓰고, 12GB보다 큰 원본은 바꾸지 않습니다. '
             + '끄면 모든 사용자가 예전처럼 Plex 원본 그대로 또는 Plex 서버 변환(HLS)으로 봅니다 (서버 디스크·CPU를 쓰지 않음). '
             + '켜 있어도 사람마다 사이드바 [테마] 창의 "MKV 등은 HLS 대신 MP4로 바꿔서 재생"을 끄면 그 브라우저에서는 쓰지 않습니다. 텔레그램 영상의 MP4 변환은 이 설정과 상관없습니다.' })));
+    renderCast(pane);
+}
+
+/** 설정 > 공통 아래: 네트워크 리시버 (DLNA) - dlna.py */
+async function renderCast(pane) {
+    const card = h('div', { class: 'src-card cast-card' }, h('p', { class: 'muted', text: '불러오는 중...' }));
+    pane.appendChild(card);
+    let d;
+    try { d = await api('/api/admin/cast'); } catch (e) { clear(card).appendChild(h('p', { class: 'muted error', text: e.message })); return; }
+    const st = d.settings;
+    const recvIn = h('textarea', { class: 'input mono cast-receivers', rows: 3, spellcheck: false,
+        placeholder: '선택 - 한 줄에 하나: 192.168.0.50 또는 http://192.168.0.50:49152/description.xml' });
+    recvIn.value = (st.receivers || []).join('\n');
+    const baseIn = h('input', { class: 'input mono cast-base', value: st.base_url || '', placeholder: '선택 - 예: http://192.168.0.31:8899', spellcheck: false });
+    const brIn = h('select', { class: 'select cast-bitrate' }, d.bitrates.map((b) => h('option', { value: String(b), text: `MP3 ${b}kbps`, selected: st.bitrate === b })));
+    const out = h('div', { class: 'cloud-test cast-found' });
+    const body = () => ({ receivers: recvIn.value, base_url: baseIn.value.trim(), bitrate: Number(brIn.value) });
+    const save = h('button', { class: 'btn btn-accent' }, icon('check'), ' 저장');
+    const find = h('button', { class: 'btn cast-find' }, icon('magnifying-glass'), ' 찾아보기');
+    save.addEventListener('click', async () => {
+        save.disabled = true;
+        try { d = await api('/api/admin/cast', { method: 'PUT', json: body() }); toast('네트워크 리시버 설정을 저장했습니다.', 'success'); } catch (e) { toast(e.message, 'error', 6000); } finally { save.disabled = false; }
+    });
+    find.addEventListener('click', async () => {
+        find.disabled = true;
+        clear(out).append(h('p', { class: 'muted' }, icon('circle-notch', 'fa-spin'), ' 찾는 중...'));
+        try {
+            await api('/api/admin/cast', { method: 'PUT', json: body() });
+            const r = await api('/api/cast/receivers?refresh=1');
+            clear(out).append(...(r.receivers.length
+                ? r.receivers.map((x) => h('p', { class: 'cloud-ok' }, icon('circle-check'), ` ${x.name}${x.model ? ` (${x.model})` : ''}`))
+                : [h('p', { class: 'error' }, icon('circle-xmark'), ' 찾은 리시버가 없습니다. 리시버의 DLNA(네트워크 재생) 기능이 켜져 있는지, 도커라면 host 네트워크인지 보세요. 안 되면 위에 리시버 IP를 적어 보세요.')]));
+        } catch (e) { clear(out).append(h('p', { class: 'error', text: e.message })); } finally { find.disabled = false; }
+    });
+    clear(card).append(
+        h('h3', { class: 'pane-title' }, icon('tower-broadcast'), ' 네트워크 리시버 (DLNA)'),
+        h('p', { class: 'field-hint', text: '재생기의 [소리 출력 장치]에서 집 안의 DLNA/UPnP 리시버(AV 리시버, 네트워크 스피커, 스마트 TV)를 고르면, 이 서버가 재생 중인 소리를 MP3로 바꿔 '
+            + '리시버로 보냅니다. 리시버가 이 서버에서 직접 받아 재생하므로 같은 집 네트워크에 있어야 하고, 서버에 ffmpeg가 있어야 합니다'
+            + (d.ffmpeg ? '.' : ' (지금 서버에 ffmpeg가 없습니다).') + ' 리시버 소리는 화면보다 몇 초 늦게 나옵니다.' }),
+        field('리시버 주소 (직접)', recvIn, '리시버는 보통 저절로 찾습니다 (SSDP). 도커를 bridge 네트워크로 띄웠으면 찾기 신호가 밖으로 나가지 않으니 network_mode: host로 띄우거나 '
+            + '여기에 리시버 IP를 적으세요. 그래도 안 되면 리시버의 설명서 주소(http://…/description.xml)를 적습니다.'),
+        field('리시버가 부를 YMP 주소', baseIn, '비워 두면 리시버 쪽으로 나가는 이 서버의 IP와 포트를 씁니다. 도커 bridge·리버스 프록시 뒤라 리시버가 그 주소로 못 오면 '
+            + '집 네트워크에서 YMP를 여는 주소를 적으세요 (https가 아닌 http 권장 - 리시버는 인증서를 잘 못 다룹니다).'),
+        field('음질', brIn),
+        h('div', { class: 'row-gap' }, save, find), out);
 }
 
 async function renderCache(pane) {
