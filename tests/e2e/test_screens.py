@@ -1943,6 +1943,8 @@ def test_audio_menu_dlna_receiver(page, server, upstream):
         r = page.request.put(server + "/api/admin/cast", headers={"Content-Type": "application/json"},
                              data=json.dumps({"receivers": f"http://127.0.0.1:{srv.server_port}/desc.xml"}))
         assert r.ok, r.text()
+        if not r.json()["ffmpeg"]:
+            pytest.skip("서버에 ffmpeg 없음")
         set_sources(page, server, [{"type": "radio", "name": "E2E 라디오", "enabled": True,
                                     "stations": [{"name": "테스트 방송", "url": f"{upstream.base}/live.wav"}]}])
         page.goto(server + "/#/home")
