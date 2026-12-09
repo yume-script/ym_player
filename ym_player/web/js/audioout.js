@@ -3,6 +3,9 @@
 // - <video>는 HTMLMediaElement.setSinkId, 라디오 시각화처럼 소리를 AudioContext로 끌어간 경우는 AudioContext.setSinkId.
 // - 크롬·엣지·파이어폭스(데스크톱). 아이폰·아이패드 Safari는 안 됨 (메뉴가 안 보임).
 // - 장치 이름은 브라우저 허락(마이크 권한 또는 파이어폭스의 장치 고르기 창)을 받아야 보인다. 허락 전에는 "장치 1, 2 …".
+// - 두 번째 출력(함께 듣기): 재생 중인 <video>의 소리를 captureStream으로 복사해 따로 만든 AudioContext로 다른 장치에도
+//   보낸다 (예: 에어팟 두 개). 소리 크기·음소거는 재생기를 따르고, 블루투스처럼 늦게 나오는 장치에 맞추도록 지연(ms)을 줄 수 있다.
+//   크롬·엣지만 (AudioContext.setSinkId). 다른 사이트에서 CORS 없이 바로 받는 영상은 브라우저가 복사를 막아 조용하다.
 import { storeGet, storeSet } from './util.js';
 
 const KEY = 'yp_audio_sink';
@@ -26,6 +29,10 @@ export function track(t) {
     if (!t || !supported()) return;
     targets.add(t);
     if (sink) applyTo(t).catch((e) => console.warn('[소리 출력] 장치를 바꾸지 못했습니다:', e.message));
+    if (t instanceof HTMLMediaElement) {   // 두 번째 출력은 마지막 <video>를 따라간다
+        lastEl = t;
+        if (second.on && secondSupported()) _bind(t);
+    }
 }
 
 export function untrack(t) { targets.delete(t); }
@@ -83,3 +90,132 @@ if (supported() && navigator.mediaDevices.addEventListener) {
         if (sink) for (const t of targets) applyTo(t).catch(() => {});
     });
 }
+
+
+// ---------------------------------------------------------------------------
+// 두 번째 출력 (함께 듣기)
+// ---------------------------------------------------------------------------
+const KEY2 = 'yp_audio_sink2';
+const DELAY_MAX = 1000;
+let second = { on: false, id: '', delay: 0, ...(storeGet(KEY2, {}) || {}) };
+let lastEl = null;   // 마지막으로 등록한 <video> (두 번째 출력이 따라감)
+const s2 = { ctx: null, src: null, track: null, delay: null, gain: null, analyser: null, el: null, stream: null };
+
+export const secondSupported = () => supported() && typeof AudioContext !== 'undefined'
+    && 'setSinkId' in AudioContext.prototype && 'captureStream' in HTMLMediaElement.prototype;
+
+export const secondState = () => ({ ...second });
+
+function _save2() { storeSet(KEY2, { on: second.on, id: second.id, delay: second.delay }); }
+
+function _syncGain() {
+    if (s2.gain && s2.el) s2.gain.gain.value = s2.el.muted ? 0 : s2.el.volume;
+}
+
+/** 지금 <video>의 소리 줄(track)이 바뀌었으면 다시 문다 (채널을 바꾸면 줄이 바뀜) */
+function _rewire() {
+    if (!s2.ctx || !s2.el) return;
+    if (s2.ctx.state === 'suspended') s2.ctx.resume().catch(() => {});
+    if (!s2.stream) {
+        try { s2.stream = s2.el.captureStream(); } catch (e) { console.warn('[두 번째 출력] 소리를 복사하지 못했습니다:', e.message); return; }
+        s2.stream.addEventListener('addtrack', _rewire);
+        s2.stream.addEventListener('removetrack', _rewire);
+    }
+    const t = s2.stream.getAudioTracks()[0] || null;
+    if (t === s2.track) return;
+    if (s2.src) { try { s2.src.disconnect(); } catch (e) { /* 이미 끊김 */ } s2.src = null; }
+    s2.track = t;
+    if (!t) return;
+    s2.src = s2.ctx.createMediaStreamSource(new MediaStream([t]));
+    s2.src.connect(s2.delay);
+}
+
+function _unbind() {
+    if (s2.el) {
+        s2.el.removeEventListener('volumechange', _syncGain);
+        s2.el.removeEventListener('playing', _rewire);
+    }
+    if (s2.stream) {
+        s2.stream.removeEventListener('addtrack', _rewire);
+        s2.stream.removeEventListener('removetrack', _rewire);
+    }
+    if (s2.src) { try { s2.src.disconnect(); } catch (e) { /* 이미 끊김 */ } }
+    Object.assign(s2, { src: null, track: null, el: null, stream: null });
+}
+
+/** 두 번째 출력을 이 <video>에 문다 (켜 있을 때) */
+function _ensureCtx() {
+    if (!s2.ctx) {
+        s2.ctx = new AudioContext();
+        s2.delay = s2.ctx.createDelay(DELAY_MAX / 1000 + 0.1);
+        s2.gain = s2.ctx.createGain();
+        s2.analyser = s2.ctx.createAnalyser();
+        s2.delay.connect(s2.gain);
+        s2.gain.connect(s2.analyser);
+        s2.analyser.connect(s2.ctx.destination);
+        if (second.id) s2.ctx.setSinkId(second.id).catch((e) => console.warn('[두 번째 출력] 장치를 바꾸지 못했습니다:', e.message));
+    }
+    s2.delay.delayTime.value = second.delay / 1000;
+    // (새로고침 뒤 처음엔 브라우저가 소리를 막아 둘 수 있다 - 재생할 때마다 다시 깨운다)
+    if (s2.ctx.state === 'suspended') s2.ctx.resume().catch(() => {});
+}
+
+function _bind(el) {
+    if (!second.on || !secondSupported() || !el) return;
+    _ensureCtx();
+    if (s2.el !== el) {
+        _unbind();
+        s2.el = el;
+        el.addEventListener('volumechange', _syncGain);
+        el.addEventListener('playing', _rewire);
+    }
+    _syncGain();
+    _rewire();
+}
+
+async function _stop2() {
+    _unbind();
+    if (s2.ctx) { const c = s2.ctx; s2.ctx = null; await c.close().catch(() => {}); }
+}
+
+/** 두 번째 출력 켜기/장치 바꾸기 (id: 장치, '' = 시스템 기본) */
+export async function chooseSecond(id) {
+    if (!secondSupported()) throw new Error('이 브라우저는 두 번째 출력을 지원하지 않습니다 (크롬·엣지)');
+    const prev = { ...second };
+    second = { ...second, on: true, id: id || '' };
+    try {
+        _ensureCtx();   // (재생 전이어도 장치는 맞춰 둔다)
+        if ((s2.ctx.sinkId || '') !== second.id) await s2.ctx.setSinkId(second.id);
+        _bind(lastEl);
+        _save2();
+    } catch (e) {
+        second = prev;
+        if (!prev.on) await _stop2();
+        throw e;
+    }
+}
+
+export async function stopSecond() {
+    second = { ...second, on: false };
+    _save2();
+    await _stop2();
+}
+
+/** 두 번째 출력 지연 (ms) - 늦게 나오는 장치(블루투스)와 맞출 때 */
+export function setSecondDelay(ms) {
+    second.delay = Math.max(0, Math.min(DELAY_MAX, Math.round(Number(ms) || 0)));
+    if (s2.delay) s2.delay.delayTime.value = second.delay / 1000;
+    _save2();
+}
+
+/** 두 번째 출력에서 지금 나가는 소리 크기 (0~1, 시험·표시용) */
+export function secondLevel() {
+    if (!s2.analyser) return 0;
+    const d = new Uint8Array(s2.analyser.fftSize);
+    s2.analyser.getByteTimeDomainData(d);
+    let mx = 0;
+    for (const x of d) mx = Math.max(mx, Math.abs(x - 128));
+    return mx / 128;
+}
+
+export const SECOND_DELAY_MAX = DELAY_MAX;

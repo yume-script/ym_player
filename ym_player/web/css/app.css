@@ -1599,3 +1599,7 @@ body.nav-editing .nav-group.nav-single .nav-items { display: block; }
 .out-menu .out-ask { color: var(--muted); }
 .out-menu .out-ask-ic { width: 1rem; }
 .out-menu .out-note { margin: 0.4rem 0.6rem 0.2rem; font-size: 0.72rem; color: var(--muted); line-height: 1.4; }
+.out-menu .out-second-head { margin-top: 0.4rem; border-top: 1px solid var(--border); padding-top: 0.7rem; }
+.out-menu .out-delay-row { display: flex; align-items: center; gap: 0.6rem; padding: 0.4rem 0.6rem; font-size: 0.8rem; }
+.out-menu .out-delay { flex: 1; accent-color: var(--accent); }
+.out-menu .out-delay-val { width: 3.6rem; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
