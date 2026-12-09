@@ -1657,6 +1657,26 @@ def test_vlc_source(page, server, upstream):
     page.wait_for_selector("text=내 방송")
 
 
+def test_extensionless_live_falls_back_to_ts(page, server):
+    """확장자 없는 라이브 주소(셋톱 http://…/stream/868)는 HLS로 짐작해 열다가 못 열면 MPEG-TS(mpegts.js)로 다시 연다.
+    .m3u8 주소는 그대로 실패"""
+    page.goto(server + "/#/home")
+    page.wait_for_selector(".sidebar", state="attached")
+    js_modules(page)
+    got = page.evaluate("""async () => {
+        const pl = window._pl; const tried = [];
+        const orig = pl._attempt; pl.token = 7;
+        pl._attempt = async (url, kind) => { tried.push(kind); if (kind === 'hls') throw new Error('manifestLoadError'); return kind.toUpperCase(); };
+        const pb = {url: 'http://192.168.0.20:9801/stream/868', kind: 'hls', live: true};
+        const label = await pl._attemptGuess(pb, '/api/stream?url=x', 7);
+        let err = '';
+        try { await pl._attemptGuess({url: 'http://a/b/index.m3u8', kind: 'hls', live: true}, '/api/stream?url=y', 7); } catch (e) { err = e.message; }
+        pl._attempt = orig;
+        return {label, tried, kind: pb.kind, err};
+    }""")
+    assert got == {"label": "TS", "tried": ["hls", "ts", "hls"], "kind": "ts", "err": "manifestLoadError"}, got
+
+
 def test_iptv_builtin_live_settings(page, server):
     """IPTV 소스의 "내장 라이브 (KBS·MBC·SBS 온에어)": 방송사를 고르면 M3U 없이도 저장된다"""
     set_sources(page, server, [{"id": "lv1", "type": "iptv", "name": "E2E 라이브", "enabled": True, "live": ["kbs"]}])

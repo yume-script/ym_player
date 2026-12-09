@@ -500,12 +500,14 @@ class Player {
         this._syncLp(false);
 
         let label;
-        const viaProxyOnly = pb.proxyUrl && (forceProxy || (pb.channel && proxyFirst().has(pb.channel.id)));
+        // https 페이지에서 http 방송은 브라우저가 막는다 (Mixed Content) - 바로 서버 중계로
+        const mixed = location.protocol === 'https:' && /^http:\/\//i.test(pb.url || '');
+        const viaProxyOnly = pb.proxyUrl && (forceProxy || mixed || (pb.channel && proxyFirst().has(pb.channel.id)));
         this.viaProxy = false;
         try {
             if (viaProxyOnly) {
                 this.viaProxy = true;
-                label = (await this._attempt(pb.proxyUrl, pb.kind, token, pb.startTime || 0, !!pb.live)) + ' · 중계';
+                label = (await this._attemptGuess(pb, pb.proxyUrl, token)) + ' · 중계';
             } else {
                 label = await this._attempt(pb.url, pb.kind, token, pb.startTime || 0, !!pb.live);
             }
@@ -534,7 +536,7 @@ class Player {
             this._showMsg('서버 중계로 다시 연결하는 중...', { spinner: true });
             this.viaProxy = true;
             try {
-                label = (await this._attempt(pb.proxyUrl, pb.kind, token, pb.startTime || 0, !!pb.live)) + ' · 중계';
+                label = (await this._attemptGuess(pb, pb.proxyUrl, token)) + ' · 중계';
             } catch (e2) {
                 if (token !== this.token) return;
                 return this._failedOrAlternate(pb, e2, token);
@@ -550,6 +552,25 @@ class Player {
         if (pb.channel) channelHealth.set(pb.channel.id, 'online');
         if (pb.onStarted) pb.onStarted(); // 이 방법으로 나왔다 (라디오: HLS로 나온 방송국 기억)
         this._wakeUi();
+    }
+
+    /**
+     * 중계 주소로 열기. 확장자 없는 라이브 주소(예: http://셋톱/stream/868)는 HLS로 짐작했는데 실제로는 끝없는 MPEG-TS인 경우가 많아,
+     * HLS로 못 열면(재생목록을 못 받음/못 읽음) mpegts.js로 한 번 더 연다
+     */
+    async _attemptGuess(pb, url, token) {
+        try {
+            return await this._attempt(url, pb.kind, token, pb.startTime || 0, !!pb.live);
+        } catch (e) {
+            const guessed = pb.kind === 'hls' && pb.live && !/\.m3u8?$/i.test((pb.url || '').split(/[?#]/)[0]);
+            if (!guessed || e.final || token !== this.token || !(window.mpegts && window.mpegts.isSupported())) throw e;
+            console.warn('[Player] HLS로 못 열어 MPEG-TS로 다시 시도:', e.message);
+            this._destroyEngines();
+            this.needsRecreate = true;
+            const label = await this._attempt(url, 'ts', token, 0, true);
+            pb.kind = 'ts';   // (다시 시도·예비 주소 전환 때 바로 TS로)
+            return label;
+        }
     }
 
     retry() {
