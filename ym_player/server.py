@@ -1217,11 +1217,12 @@ def _dvr_resolver(app):
         u = urls[attempt % len(urls)]
         url = str(u.get("url") or "")
         path = url if url.startswith("/") else iptv.stream_proxy_url(url, u.get("ua", ""), u.get("referer", ""))
+        kind = u.get("kind") or ("hls" if ".m3u8" in url.split("?")[0].lower() or "/live/" in url else "")
         if app[REQUIRE_AUTH]:
             xt = auth.make_ext_token(_dvr_user(rec.get("user")), [f"/api/iptv/{rec['sid']}/", "/api/stream"],
                                      (dvr.MAX_HOURS + 1) * 3600)
             path = _with_xt(path, xt)
-        return _dvr_base(app) + path
+        return _dvr_base(app) + path, kind
     return resolve
 
 

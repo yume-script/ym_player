@@ -159,10 +159,10 @@ def _hls_picky_opt():
     return ["-extension_picky", "0"] if _PICKY else []
 
 
-def ffmpeg_args(url, out_dir, audio="aac", seconds=0, resume=False):
+def ffmpeg_args(url, out_dir, audio="aac", seconds=0, resume=False, hls=False):
     args = [transcode.ffmpeg_path() or "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
             "-rw_timeout", "20000000", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
-            *_hls_picky_opt(), "-i", url,
+            *(_hls_picky_opt() if hls else []), "-i", url,   # (hls 입력 전용 옵션 - 다른 입력에 주면 ffmpeg가 거절)
             "-map", "0:v:0?", "-map", "0:a?", "-sn", "-dn", "-c:v", "copy"]
     args += ["-c:a", "aac", "-b:a", "192k"] if audio == "aac" else ["-c:a", "copy"]
     if seconds > 0:
@@ -421,7 +421,11 @@ class Dvr:
                 continue
             if job:   # 끊겼다
                 self.jobs.pop(rec["id"], None)
-                tail = " / ".join(list(job.log)[-2:])
+                try:
+                    await asyncio.wait_for(job.reader, 2)
+                except (asyncio.TimeoutError, Exception):  # noqa: BLE001
+                    pass
+                tail = " / ".join(list(job.log)[-2:]) or f"ffmpeg 종료 코드 {job.proc.returncode}"
                 self.last_error[rec["id"]] = f"끊겨서 다시 붙는 중{': ' + tail if tail else ''}"
                 log.info("[녹화] %s 끊김 (%s) - %d초 뒤 다시", rec["title"], tail, RETRY_SEC)
                 self.retry_at[rec["id"]] = now + RETRY_SEC
@@ -443,7 +447,8 @@ class Dvr:
         attempt = self.attempts.get(rec["id"], 0)
         self.attempts[rec["id"]] = attempt + 1
         try:
-            url = await self.resolve(rec, attempt)
+            got = await self.resolve(rec, attempt)
+            url, kind = got if isinstance(got, tuple) else (got, "")
         except Exception as e:  # noqa: BLE001
             self.last_error[rec["id"]] = str(e)
             self.retry_at[rec["id"]] = time.time() + RETRY_SEC * 3
@@ -458,7 +463,7 @@ class Dvr:
         resume = os.path.exists(pl)
         if resume:
             strip_endlist(pl)
-        args = ffmpeg_args(url, out, settings["audio"], seconds + 30, resume)
+        args = ffmpeg_args(url, out, settings["audio"], seconds + 30, resume, hls=kind == "hls")
         proc = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.DEVNULL,
                                                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
         self.jobs[rec["id"]] = Job(proc)
@@ -474,6 +479,9 @@ class Dvr:
         rec["size"] = await asyncio.to_thread(dir_size, self.rec_dir(rec))
         rec["duration"] = round(dur, 1)
         rec["finished"] = int(time.time())
+        if not n:
+            job_log = self.last_error.get(rec["id"])
+            log.warning("[녹화] 받은 것 없음: %s - %s (%s)", rec["ch_name"], rec["title"], job_log)
         if n:
             rec.update(status="done", error="")
         else:

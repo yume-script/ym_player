@@ -36,11 +36,15 @@ def test_playlist_helpers(tmp_path):
     assert dvr.SEG_RE.match("seg_00012.ts") and not dvr.SEG_RE.match("../index.m3u8")
 
 
-def test_ffmpeg_args(tmp_path):
+def test_ffmpeg_args(monkeypatch, tmp_path):
     a = dvr.ffmpeg_args("http://127.0.0.1:8899/api/iptv/tv/mcast/abc?xt=t", str(tmp_path), "aac", 3600)
     assert a[a.index("-i") + 1].endswith("?xt=t")
     assert a[a.index("-c:v") + 1] == "copy" and a[a.index("-c:a") + 1] == "aac" and a[a.index("-t") + 1] == "3600"
     assert a[a.index("-hls_playlist_type") + 1] == "event" and "discont_start" not in a[a.index("-hls_flags") + 1]
+    monkeypatch.setattr(dvr, "_PICKY", True)   # (ffmpeg 7.1+) hls 입력에만 - TS 입력에 주면 ffmpeg가 "Option not found"로 거절
+    assert "-extension_picky" not in dvr.ffmpeg_args("http://x/", str(tmp_path))
+    h = dvr.ffmpeg_args("http://x/a.m3u8", str(tmp_path), hls=True)
+    assert h[h.index("-extension_picky") + 1] == "0" and h.index("-extension_picky") < h.index("-i")
     b = dvr.ffmpeg_args("http://x/", str(tmp_path), "copy", 0, resume=True)
     assert b[b.index("-c:a") + 1] == "copy" and "-t" not in b and "+discont_start" in b[b.index("-hls_flags") + 1]
 
@@ -148,7 +152,9 @@ def test_record_iptv_channel(monkeypatch, tmp_path):
                     if text.count("#EXTINF") >= 1:
                         break
                 await asyncio.sleep(0.2)
-            assert "#EXTINF" in text and text.rstrip().endswith("#EXT-X-ENDLIST"), text
+            dv = client.server.app[server.DVR]
+            assert "#EXTINF" in text and text.rstrip().endswith("#EXT-X-ENDLIST"), (
+                text, dv.last_error, {k: list(j.log) for k, j in dv.jobs.items()})
             seg = next(ln for ln in text.splitlines() if ln.startswith("seg_"))
             r = await client.get(f"/api/dvr/recs/{rid}/{seg}")
             body = await r.read()
