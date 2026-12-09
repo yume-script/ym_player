@@ -91,6 +91,10 @@ def parse_m3u(text, source_name="IPTV", source_id=""):
             cur["id"] = f"{source_id}:{cur['name']}"
             channels.append(cur)
             cur = None
+        elif not line.startswith("#") and cur is None and _looks_like_stream_line(line):
+            # #EXTINF 없이 주소만 (또는 "이름 | 주소") 적은 줄 -> 그 주소 하나가 채널
+            name, url = split_entry(line)
+            channels.append(direct_channel(url, name, source_name, source_id))
         elif not line.startswith("#") and cur is not None:
             cur["url"] = line
             cur.update(opts)
@@ -101,6 +105,105 @@ def parse_m3u(text, source_name="IPTV", source_id=""):
             cur = None
             opts = {}
     return channels
+
+
+# iptv-org(https://github.com/iptv-org/iptv) 공개 목록: 이름 뒤에 화질·상태 꼬리표가 붙고 분류가 영어라서 정리한다
+IPTV_ORG_GROUPS = {
+    "general": "종합", "news": "뉴스", "religious": "종교", "shop": "홈쇼핑", "education": "교육", "kids": "어린이",
+    "music": "음악", "movies": "영화", "sports": "스포츠", "entertainment": "예능·드라마", "documentary": "다큐",
+    "culture": "문화", "business": "경제", "lifestyle": "생활", "legislative": "국회·공공", "public": "공공",
+    "animation": "애니메이션", "series": "시리즈", "comedy": "코미디", "classic": "클래식", "cooking": "요리",
+    "travel": "여행", "outdoor": "야외", "family": "가족", "science": "과학", "weather": "날씨", "auto": "자동차",
+    "relax": "휴식", "interactive": "인터랙티브", "xxx": "성인", "undefined": "기타",
+}
+_IPTV_ORG_TAIL = re.compile(r"\s*(?:\(\d{3,4}[pi]\)|\[(?:not 24/7|geo-blocked)\])\s*$", re.I)
+_IPTV_ORG_COUNTRY = re.compile(r"\s*\((?:[A-Z][a-z]+)(?: [A-Z][a-z]+){0,3}\)\s*$")   # "(South Korea)" 같은 나라 이름
+
+
+def is_iptv_org(url):
+    return "iptv-org" in str(url or "").lower()
+
+
+def tidy_iptv_org(channels):
+    """iptv-org 목록 채널: "EBS 1TV (400p) [Not 24/7]" -> "EBS 1TV" (다른 목록의 같은 채널과 이름으로 합쳐지게),
+    "BBS TV (South Korea)" -> "BBS TV", 분류 "General;News" -> 첫 분류를 한국어로 ("종합").
+    채널 id는 tvg-id 그대로라 이름을 바꿔도 즐겨찾기가 안 깨진다"""
+    for ch in channels:
+        name = ch.get("name") or ""
+        prev = None
+        while prev != name:
+            prev = name
+            name = _IPTV_ORG_TAIL.sub("", name)
+        name = _IPTV_ORG_COUNTRY.sub("", name).strip()
+        if name:
+            ch["name"] = name
+        first = str(ch.get("group") or "").split(";")[0].strip()
+        if first:
+            ch["group"] = IPTV_ORG_GROUPS.get(first.lower(), first)
+    return channels
+
+
+# ---- 방송 주소를 바로 넣기 (M3U 목록이 아니라 .m3u8 스트림·영상 파일 주소 하나) ----
+DIRECT_EXTS = (".mp4", ".m4v", ".mkv", ".webm", ".mov", ".ts", ".mpd", ".flv", ".mp3", ".aac", ".m4a", ".ogg", ".opus", ".wav")
+_GENERIC_PARTS = {"playlist", "index", "master", "chunklist", "live", "stream", "manifest", "mono", "main", "hls", "video", "tracks-v1a1"}
+
+
+def split_entry(line):
+    """"이름 | 주소" -> (이름, 주소). 이름이 없으면 ("", 주소)"""
+    line = str(line or "").strip()
+    if " | " in line:
+        name, _, url = line.partition(" | ")
+        return name.strip()[:80], url.strip()
+    return "", line
+
+
+def _looks_like_stream_line(line):
+    return split_entry(line)[1].lower().startswith(("http://", "https://"))
+
+
+def is_direct_url(url):
+    """받아 보지 않아도 목록이 아니라 방송·영상 주소 하나인 것 (확장자로)"""
+    from urllib.parse import urlsplit
+    path = urlsplit(str(url or "")).path.lower()
+    return str(url or "").lower().startswith(("http://", "https://")) and path.endswith(DIRECT_EXTS)
+
+
+def is_hls_stream(text):
+    """받은 내용이 채널 목록이 아니라 HLS 방송 그 자체(#EXT-X-…)인지"""
+    head = str(text or "")[:4000]
+    return head.lstrip().startswith("#EXTM3U") and "#EXT-X-" in head
+
+
+def name_from_url(url):
+    """주소에서 채널 이름 짐작: 경로의 마지막 의미 있는 조각 (playlist·index 같은 것은 건너뜀), 없으면 호스트"""
+    from urllib.parse import unquote, urlsplit
+    parts = urlsplit(str(url or ""))
+    for seg in reversed([unquote(x) for x in parts.path.split("/") if x]):
+        stem = re.sub(r"\.[A-Za-z0-9]{1,5}$", "", seg.split(":")[-1])
+        stem = re.sub(r"\.smil$", "", stem)
+        if stem and stem.lower() not in _GENERIC_PARTS and not re.fullmatch(r"[\d_.-]+", stem):
+            return stem[:80]
+    return (parts.hostname or "방송").removeprefix("www.")
+
+
+def kind_from_type(ctype):
+    """확장자 없는 스트림 주소의 Content-Type -> 재생 방식 (화면의 detectKind가 주소로 못 고를 때)"""
+    ctype = str(ctype or "").lower()
+    if "mp2t" in ctype:
+        return "ts"
+    if "dash" in ctype:
+        return "dash"
+    return "direct"
+
+
+def direct_channel(url, name="", source_name="IPTV", source_id="", ctype=""):
+    """방송 주소 하나 -> 채널 (id는 주소로 - 이름을 바꿔도 즐겨찾기가 안 깨지게).
+    ctype: 받아 본 Content-Type (video/ · audio/) - 있으면 재생 방식(kind)을 정해 둔다"""
+    ch = {"tvg_id": "", "name": name or name_from_url(url), "logo": "", "group": "직접 넣은 주소", "chno": "",
+          "url": url, "source": source_name, "source_id": source_id, "id": f"{source_id}:{url}"}
+    if ctype:
+        ch["kind"] = kind_from_type(ctype)
+    return ch
 
 
 def merge_key(name):

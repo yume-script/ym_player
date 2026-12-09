@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 274,
+        "version": "1.4.14",
+        "date": "2026-12-09",
+        "title": "IPTV: 방송 주소(.m3u8 · .mp4 · .ts …)를 바로 채널로 + 공개 IPTV(iptv-org) 나라·분류 고르기"
+    },
+    {
         "pr": 273,
         "version": "1.4.13",
         "date": "2026-12-09",

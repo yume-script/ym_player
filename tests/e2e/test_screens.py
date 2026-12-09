@@ -1604,6 +1604,33 @@ def test_settings_radio_group_and_single_tabs(page, server):
     assert page.locator(".item-tabs .tab.active").inner_text().strip() == "공중파 라디오"
 
 
+def test_iptv_org_picker(page, server):
+    """IPTV 탭 [공개 IPTV (iptv-org)]: 나라를 고르면 그 M3U 주소로 새 IPTV 소스, 기존 소스에는 [고르기]로 주소를 한 줄 더한다"""
+    set_sources(page, server, [{"id": "io1", "type": "iptv", "name": "E2E 기존", "enabled": True, "m3u": "http://127.0.0.1:9/a.m3u"}])
+    page.goto(server + "/#/settings")
+    page.wait_for_selector(".src-tabs")
+    page.locator(".src-tabs .tab:has-text('IPTV')").click()
+    page.locator(".pane-toolbar .iptvorg-add").click()
+    assert page.locator(".modal .iptvorg-url").input_value() == "https://iptv-org.github.io/iptv/countries/kr.m3u"
+    page.locator(".modal .iptvorg-item").select_option("jp")
+    page.locator(".modal .iptvorg-go").click()
+    assert page.locator(".item-tabs .tab.active").inner_text().strip() == "iptv-org 일본"
+    assert "countries/jp.m3u" in page.locator(".src-card textarea.url-list").first.input_value()
+    page.locator(".item-tabs .tab:has-text('E2E 기존')").click()
+    page.locator(".src-card .iptvorg-pick").click()
+    page.locator(".modal .iptvorg-kind").select_option("categories")
+    page.locator(".modal .iptvorg-item").select_option("news")
+    page.locator(".modal .iptvorg-go").click()
+    assert page.locator(".src-card textarea.url-list").first.input_value() == (
+        "http://127.0.0.1:9/a.m3u\nhttps://iptv-org.github.io/iptv/categories/news.m3u")
+    page.locator(".pane-toolbar button:has-text('저장')").click()
+    page.wait_for_function("""async () => {
+        const c = await (await fetch('/api/config')).json();
+        const a = c.sources.find(x => x.id === 'io1'); const b = c.sources.find(x => x.name === 'iptv-org 일본');
+        return a && a.m3u.endsWith('categories/news.m3u') && b && b.m3u.endsWith('countries/jp.m3u');
+    }""", timeout=5000)
+
+
 def test_iptv_builtin_live_settings(page, server):
     """IPTV 소스의 "내장 라이브 (KBS·MBC·SBS 온에어)": 방송사를 고르면 M3U 없이도 저장된다"""
     set_sources(page, server, [{"id": "lv1", "type": "iptv", "name": "E2E 라이브", "enabled": True, "live": ["kbs"]}])

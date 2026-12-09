@@ -303,12 +303,19 @@ def require_source(request, sid):
         raise web.HTTPNotFound(text="소스를 찾을 수 없습니다.")
 
 
+class DirectStream(Exception):
+    """M3U 칸의 주소가 목록이 아니라 방송·영상 스트림 그 자체 (Content-Type이 video/ · audio/)"""
+
+
 async def _fetch_bytes(session, url, timeout=30, headers=None, max_bytes=TEXT_MAX_BYTES):
     hdrs = {"User-Agent": DEFAULT_UA, "Accept-Encoding": "gzip, deflate"}
     hdrs.update(headers or {})
     async with session.get(url, headers=hdrs, timeout=ClientTimeout(total=timeout)) as resp:
         if resp.status >= 400:
             raise web.HTTPBadGateway(text=f"원본 서버 응답 HTTP {resp.status}")
+        ctype = resp.headers.get("Content-Type", "").lower()
+        if ctype.startswith(("video/", "audio/")) and "mpegurl" not in ctype:
+            raise DirectStream(ctype)   # 목록이 아니라 방송·영상 그 자체 (확장자 없는 주소) - 끝없이 받지 않게
         buf = bytearray()
         async for chunk in resp.content.iter_chunked(64 * 1024):
             buf.extend(chunk)
@@ -482,14 +489,36 @@ def _short_url(url):
 async def _load_m3u(request, src, timeout=20):
     """소스의 M3U 주소들(과 붙여 넣은 M3U)을 받아 합친 채널 목록과 목록별 결과. 하나도 못 받으면 RuntimeError.
     멀티캐스트(udp:// · rtp://) 채널은 이 서버가 받아 보내는 주소로 바꾼다 (_mark_mcast)"""
-    urls = config_store.url_list(src.get("m3u"))
+    names, urls, direct = {}, [], {}
+    for line in config_store.url_list(src.get("m3u")):
+        name, url = iptv.split_entry(line)   # "이름 | 주소"도 된다 (방송 주소 하나를 채널로 넣을 때)
+        names[url] = name
+        if iptv.is_direct_url(url):   # 영상·방송 주소 하나 (.mp4·.ts·.mpd …) - 받아 볼 것 없이 채널 하나
+            direct[url] = iptv.direct_channel(url, name, src["name"], src["id"])
+        urls.append(url)
     lists, report = [], []
-    for url, got in await _fetch_all(request, urls, timeout):
+    fetched = dict(await _fetch_all(request, [u for u in urls if u not in direct], timeout))
+    for url in urls:
+        if url in direct:
+            lists.append(_with_via([direct[url]], _via_label(url)))
+            report.append({"url": _short_url(url), "ok": True, "count": 1, "error": ""})
+            continue
+        got = fetched[url]
+        if isinstance(got, DirectStream):
+            lists.append(_with_via([iptv.direct_channel(url, names.get(url, ""), src["name"], src["id"], ctype=str(got))], _via_label(url)))
+            report.append({"url": _short_url(url), "ok": True, "count": 1, "error": ""})
+            continue
         if isinstance(got, Exception):
             report.append({"url": _short_url(url), "ok": False, "error": _fetch_error(got)})
             continue
         text = iptv.decode_text(got)
-        chans = _with_via(iptv.parse_m3u(text, src["name"], src["id"]), _via_label(url))
+        if iptv.is_hls_stream(text):   # .m3u8 방송 주소 그 자체 (채널 목록이 아님) -> 채널 하나
+            chans = [iptv.direct_channel(url, names.get(url, ""), src["name"], src["id"])]
+        else:
+            chans = iptv.parse_m3u(text, src["name"], src["id"])
+        if iptv.is_iptv_org(url):
+            iptv.tidy_iptv_org(chans)
+        chans = _with_via(chans, _via_label(url))
         note = ""
         if not chans and text.lstrip()[:80].lower().startswith(("<!doctype", "<html")):
             note = "로그인 화면(HTML)이 온 것 같습니다. apikey를 확인하세요"

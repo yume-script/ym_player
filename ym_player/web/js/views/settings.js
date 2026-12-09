@@ -7,6 +7,7 @@ import { applyBranding } from '../brand.js';
 import { setGithubInfo, showGithubUpdate } from '../notice.js';
 import { ownThemeLabel, setDefaults, themePicker, useDefaultTheme } from '../theme.js';
 import { CHANGELOG, CREDITS, REPO } from '../credits.js';
+import { iptvOrgDialog } from '../iptvorg.js';
 
 function field(label, input, hint) {
     return h('label', { class: 'field' }, h('span', { class: 'field-label', text: label }), input,
@@ -32,7 +33,9 @@ export async function renderSettings(main, _params, query, ctx) {
         'Plex 토큰은 이 서버(data/config.json)에만 저장되고 브라우저로는 내려오지 않습니다. 토큰 칸을 비워두고 저장하면 기존 토큰을 그대로 씁니다.'],
         ['iptv', 'tower-broadcast', 'IPTV', () => [
             h('button', { class: 'btn', on: { click: () => add({ type: 'iptv', name: 'IPTV', m3u: '', epg: '', enabled: true }) } },
-                icon('tower-broadcast'), ' IPTV 추가')],
+                icon('tower-broadcast'), ' IPTV 추가'),
+            h('button', { class: 'btn iptvorg-add', on: { click: () => iptvOrgDialog(({ url, name }) => add({ type: 'iptv', name, m3u: url, epg: '', enabled: true })) } },
+                icon('earth-asia'), ' 공개 IPTV (iptv-org)')],
         'M3U·EPG 주소는 한 줄에 하나씩 여러 개를 넣으면 하나로 합쳐집니다. 집 안 IPTV(셋톱박스) 망의 멀티캐스트 채널(udp:// · rtp://)이 든 M3U도 '
             + '그대로 넣으면 이 서버가 받아 재생기로 보내 줍니다 (이 서버가 IPTV 망에 연결되어 있어야 함).'],
         ['telegram', 'paper-plane', '텔레그램', () => [
@@ -530,6 +533,28 @@ export async function renderSettings(main, _params, query, ctx) {
         return wrap;
     }
 
+    /** M3U 주소 칸 + [공개 IPTV(iptv-org)에서 고르기] (고른 주소를 맨 아래 줄에 더한다) */
+    function m3uUrlField(src) {
+        const box = field('M3U 주소 · 방송 주소', bindInput(src, 'm3u', h('textarea', {
+            class: 'input url-list', rows: Math.max(2, (src.m3u || '').split('\n').length), spellcheck: false, text: src.m3u || '',
+            placeholder: 'https://iptv-org.github.io/iptv/countries/kr.m3u\n/home/me/iptv/my.m3u (이 서버 안의 파일)\n아리랑 | https://…/playlist.m3u8 (방송 주소 하나 - "이름 | 주소")\n(여러 개면 한 줄에 하나씩)',
+        })), 'M3U 목록 주소뿐 아니라 방송·영상 주소 하나(.m3u8 · .mpd · .mp4 · .ts …)도 넣을 수 있습니다 - 그 주소가 채널 하나가 됩니다 ("이름 | 주소"로 적으면 그 이름, 아니면 주소에서 짐작). '
+            + '여러 개를 넣으면 한 채널 목록으로 합칩니다. 같은 채널은 위 주소의 것을 쓰고, 아래 주소는 예비로 둡니다. '
+            + '이 서버 안의 파일은 경로를 그대로 넣습니다 (/경로/파일.m3u, file:///경로, 또는 데이터 폴더 기준 상대 경로 - 도커면 컨테이너 안의 경로). 파일을 고치면 다음에 열 때 새로 읽습니다.');
+        const area = box.querySelector('textarea');
+        const pick = h('button', { type: 'button', class: 'btn btn-sm iptvorg-pick', on: { click: (e) => {
+            e.preventDefault();
+            iptvOrgDialog(({ url }) => {
+                const lines = (area.value || '').split('\n').map((x) => x.trim()).filter(Boolean);
+                if (!lines.includes(url)) lines.push(url);
+                area.value = lines.join('\n');
+                area.rows = Math.max(2, lines.length);
+                area.dispatchEvent(new Event('input'));
+            }, '주소에 넣기');
+        } } }, icon('earth-asia'), ' 공개 IPTV (iptv-org)에서 고르기');
+        return h('div', { class: 'm3u-url-field' }, box, pick);
+    }
+
     function bindInput(src, key, input, kind = 'value') {
         input.addEventListener(kind === 'checked' ? 'change' : 'input', () => { src[key] = input[kind]; touch(); });
         return input;
@@ -780,11 +805,7 @@ export async function renderSettings(main, _params, query, ctx) {
                     ' HTTPS 인증서 확인 (자체 서명 인증서면 끄기)'),
                 libraryPicker(src),
             ] : [
-                field('M3U 주소', bindInput(src, 'm3u', h('textarea', {
-                    class: 'input url-list', rows: Math.max(2, (src.m3u || '').split('\n').length), spellcheck: false, text: src.m3u || '',
-                    placeholder: 'https://iptv-org.github.io/iptv/countries/kr.m3u\n/home/me/iptv/my.m3u (이 서버 안의 파일)\n(여러 개면 한 줄에 하나씩)',
-                })), '여러 개를 넣으면 한 채널 목록으로 합칩니다. 같은 채널은 위 주소의 것을 쓰고, 아래 주소는 예비로 둡니다. '
-                    + '이 서버 안의 파일은 경로를 그대로 넣습니다 (/경로/파일.m3u, file:///경로, 또는 데이터 폴더 기준 상대 경로 - 도커면 컨테이너 안의 경로). 파일을 고치면 다음에 열 때 새로 읽습니다.'),
+                m3uUrlField(src),
                 m3uTextField(src),
                 field('EPG(XMLTV) 주소', bindInput(src, 'epg', h('textarea', {
                     class: 'input url-list', rows: Math.max(1, (src.epg || '').split('\n').length), spellcheck: false, text: src.epg || '',
@@ -930,7 +951,7 @@ export async function renderSettings(main, _params, query, ctx) {
     function m3uTextField(src) {
         const ta = bindInput(src, 'm3u_text', h('textarea', {
             class: 'input url-list', rows: Math.min(14, Math.max(2, (src.m3u_text || '').split('\n').length)), spellcheck: false, text: src.m3u_text || '',
-            placeholder: '#EXTM3U\n#EXTINF:-1 tvg-id="KBS1" group-title="지상파",KBS1\nudp://@239.192.67.100:49220',
+            placeholder: '#EXTM3U\n#EXTINF:-1 tvg-id="KBS1" group-title="지상파",KBS1\nudp://@239.192.67.100:49220\n뉴스 | https://…/live.m3u8',
         }));
         const file = h('input', { type: 'file', accept: '.m3u,.m3u8,.txt,audio/x-mpegurl,application/vnd.apple.mpegurl', hidden: true });
         file.addEventListener('change', async () => {
@@ -942,7 +963,7 @@ export async function renderSettings(main, _params, query, ctx) {
             file.value = '';
         });
         return h('div', {},
-            field('M3U 내용 붙여 넣기 (선택)', ta, 'M3U 주소 대신, 또는 주소와 함께. 위 주소 목록 뒤에 합칩니다. '
+            field('M3U 내용 붙여 넣기 (선택)', ta, 'M3U 주소 대신, 또는 주소와 함께. 위 주소 목록 뒤에 합칩니다. #EXTINF 없이 주소만 (또는 "이름 | 주소") 한 줄에 하나씩 적어도 됩니다. '
                 + '멀티캐스트 채널(udp:// · rtp://, 앞의 @는 있어도 없어도 됨)은 이 서버가 받아 보냅니다 - 아래 "멀티캐스트 채널" 설정.'),
             h('button', { class: 'btn btn-sm', type: 'button', on: { click: () => file.click() } }, icon('file-arrow-up'), ' M3U 파일 불러오기'),
             file);

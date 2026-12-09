@@ -1615,3 +1615,5 @@ body.nav-editing .nav-group.nav-single .nav-items { display: block; }
     .player.embedded .sub-item { padding: 0.7rem 0.6rem; }
 }
 .out-menu > .out-second-head:first-child { margin-top: 0; border-top: 0; padding-top: 0.5rem; }
+/* IPTV 소스: M3U 주소 칸 아래 [공개 IPTV (iptv-org)에서 고르기] */
+.m3u-url-field .iptvorg-pick { margin: -0.3rem 0 0.6rem; }

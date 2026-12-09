@@ -341,10 +341,15 @@ def local_path(entry):
     return os.path.normpath(entry)
 
 
+def _entry_addr(line):
+    """"이름 | 주소" 줄의 주소 (iptv.split_entry와 같은 규칙)"""
+    return line.partition(" | ")[2].strip() if " | " in line else line
+
+
 def check_local_list(value, label):
     """칸 안의 파일 줄이 받을 수 있는 종류(.m3u·.m3u8·.txt·.xml·.gz)인지 - 아니면 ValueError"""
     for line in url_list(value):
-        path = local_path(line)
+        path = local_path(_entry_addr(line))
         if path is not None and not path.lower().endswith(LOCAL_EXTS):
             raise ValueError(f"{label}: 이 서버 안의 파일은 {'·'.join(LOCAL_EXTS)} 파일만 읽습니다 ({line}).")
 
@@ -353,7 +358,7 @@ def local_stamp(value):
     """칸 안의 파일들의 (경로, 고친 시각, 크기) - 파일을 고치면 기억해 둔 목록을 새로 읽게 (캐시 키에 넣는다)"""
     out = []
     for line in url_list(value):
-        path = local_path(line)
+        path = local_path(_entry_addr(line))
         if path is not None:
             try:
                 st = os.stat(path)
