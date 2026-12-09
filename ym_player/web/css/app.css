@@ -1617,3 +1617,44 @@ body.nav-editing .nav-group.nav-single .nav-items { display: block; }
 .out-menu > .out-second-head:first-child { margin-top: 0; border-top: 0; padding-top: 0.5rem; }
 /* IPTV 소스: M3U 주소 칸 아래 [공개 IPTV (iptv-org)에서 고르기] */
 .m3u-url-field .iptvorg-pick { margin: -0.3rem 0 0.6rem; }
+
+/* ----- 라이브 TV 녹화 (dvr.js · views/recordings.js) ----- */
+.pbtn.rec-btn.on { color: var(--danger); animation: dvr-blink 1.6s ease-in-out infinite; }
+@keyframes dvr-blink { 50% { opacity: 0.45; } }
+.dvr-mark { color: var(--muted); font-size: 0.7em; margin-right: 0.3em; }
+.dvr-mark.rec { color: var(--danger); }
+.guide-prog.has-rec { box-shadow: inset 3px 0 0 var(--danger); }
+.ltv-sched-label .dvr-mark { margin-left: 0.4em; }
+.ltv-rec { margin-left: 0.6rem; padding: 0.05rem 0.5rem; font-size: 0.72rem; }
+.ltv-rec .fa-circle-dot { color: var(--danger); }
+.ltv-next-list li.can-rec { cursor: pointer; border-radius: 4px; }
+.ltv-next-list li.can-rec:hover { background: rgba(var(--fg-rgb, 255, 255, 255), 0.06); }
+.dvr-prog .dvr-desc { white-space: pre-line; max-height: 12rem; overflow: auto; }
+.dvr-state.rec { color: var(--danger); }
+.dvr-sec { margin: 0 0 1.6rem; }
+.dvr-sec h2 { font-size: 1.05rem; margin: 0 0 0.6rem; }
+.dvr-list { display: flex; flex-direction: column; gap: 0.4rem; }
+.dvr-row { display: flex; align-items: center; gap: 0.8rem; padding: 0.55rem 0.7rem; border-radius: 8px;
+    background: rgba(var(--fg-rgb, 255, 255, 255), 0.04); }
+.dvr-row.recording { box-shadow: inset 3px 0 0 var(--danger); }
+.dvr-row.failed { opacity: 0.75; }
+.dvr-logo { width: 3rem; height: 2rem; flex: none; display: flex; align-items: center; justify-content: center; }
+.dvr-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.dvr-info { flex: 1; min-width: 0; }
+.dvr-title { display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
+.dvr-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dvr-meta { font-size: 0.82rem; }
+.dvr-error { font-size: 0.8rem; color: var(--danger); overflow-wrap: anywhere; }
+.dvr-keep { color: var(--accent); font-size: 0.8em; }
+.dvr-badge { font-size: 0.68rem; font-weight: 700; padding: 0.05rem 0.4rem; border-radius: 4px; flex: none; }
+.dvr-badge.rec { background: var(--danger); color: #fff; }
+.dvr-badge.rec.warn { background: #b45309; }
+.dvr-badge.fail { background: rgba(var(--fg-rgb, 255, 255, 255), 0.15); }
+.dvr-btns { display: flex; gap: 0.35rem; flex-wrap: wrap; justify-content: flex-end; }
+.dvr-btns .btn.on { color: var(--accent); }
+.dvr-settings .field { display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 0.8rem; }
+@media (max-width: 640px) {
+    .dvr-row { flex-wrap: wrap; }
+    .dvr-btns { width: 100%; justify-content: flex-start; }
+}
+.dvr-body .notice.error { color: var(--danger); margin-bottom: 1rem; }

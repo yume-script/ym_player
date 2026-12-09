@@ -2135,3 +2135,86 @@ def test_open_in_vlc_and_m3u(page, server, upstream):
         page.locator(".modal .ext-m3u-go").click()
     m3u = open(dl.value.path(), encoding="utf-8").read()
     assert m3u.startswith("#EXTM3U") and "뉴스 채널" in m3u and "tvg-name=" in m3u
+
+
+def test_dvr_record_and_timeshift(page, server, upstream):
+    """라이브 TV 녹화: 채널을 보다가 재생기 [녹화] -> 지금 녹화 -> 녹화 화면에서 녹화 중인 것을 처음부터(타임시프트) -> 멈추기 -> 보기·지우기"""
+    if not upstream.ts_file:
+        pytest.skip("ffmpeg 없음")
+    set_sources(page, server, [{"id": "dv1", "type": "iptv", "vlc": True, "name": "E2E 녹화", "enabled": True,
+                                "m3u": f"녹화채널 | {upstream.base}/stream/868"}])
+    page.goto(server + "/#/live/dv1")
+    page.locator(".ltv-ch:has-text('녹화채널')").click()
+    wait_playing(page, timeout=30)
+    rec_btn = page.locator(".player .rec-btn")
+    rec_btn.wait_for(state="visible", timeout=5000)
+    rec_btn.click()
+    page.locator(".modal button:has-text('지금 녹화')").click()
+    page.wait_for_selector(".player .rec-btn.on", timeout=10000)
+    js_modules(page)
+    page.evaluate("window._pl.stop()")
+
+    page.goto(server + "/#/dvr")
+    row = page.locator(".dvr-row.recording:has-text('녹화채널')")
+    row.wait_for(timeout=10000)
+    assert "● 녹화 중" in row.inner_text()
+    # 첫 조각이 생기기 전에 눌러도 재생기가 기다렸다가 튼다 (녹화를 막 시작했을 때)
+    row.locator("button:has-text('처음부터')").click()
+    wait_playing(page, timeout=40)
+    js_modules(page)
+    assert page.evaluate("[window._pl.pb.kind, !!window._pl.pb.dvr, !!window._pl.pb.extend]") == ["hls", True, True]
+    assert page.evaluate("window._pl.video.currentTime") < 20   # 처음부터
+    # 받은 데까지 다 보면 더 받은 데까지 다시 불러 이어 본다 (extend: 지금 위치부터, 새 주소)
+    nxt = page.evaluate("window._pl.pb.extend(0).then(n => n && [n.startTime, n.url !== window._pl.pb.url, !!n.extend])")
+    assert nxt and nxt[0] < 1 and nxt[1] and nxt[2], nxt
+    page.evaluate("window._pl.stop()")
+
+    page.locator(".dvr-row.recording button:has-text('멈추기')").click()
+    done = page.locator(".dvr-row.done:has-text('녹화채널')")
+    done.wait_for(timeout=20000)
+    assert done.locator("a[href$='/download']").count() == 1
+    done.locator("button:has-text('보기')").click()
+    wait_playing(page, timeout=30)
+    assert page.evaluate("window._pl.pb.extend") is None   # 다 녹화한 것은 늘어나지 않는다
+    page.evaluate("window._pl.stop()")
+    page.once("dialog", lambda d: d.accept())
+    done.locator("button[title='지우기']").click()
+    page.wait_for_selector(".dvr-row.done", state="detached", timeout=10000)
+
+
+def test_dvr_schedule_from_guide(page, server, upstream):
+    """편성표에서 앞으로 할 프로그램을 누르면 녹화 예약 · 매회 녹화 (제목에 글자가 든 것을 알아서 예약) -> 칸에 표시, 녹화 화면에 목록"""
+    set_sources(page, server, [{"id": "tvr", "type": "iptv", "name": "E2E 예약", "enabled": True, "m3u": f"{upstream.base}/list.m3u",
+                                "epg": f"{upstream.base}/epg.xml"}])
+    page.evaluate("localStorage.setItem('yp_live_view', JSON.stringify('tv'))")
+    page.goto(server + "/#/live/tvr")
+    page.wait_for_selector(".ltv-ch", timeout=15000)
+    page.click(".ltv-ch:has-text('뉴스 채널')")
+    nxt = page.locator(".ltv-next-list li:has-text('날씨와 생활')")
+    nxt.wait_for(timeout=15000)
+    nxt.click()
+    dlg = page.locator(".modal")
+    assert "날씨와 생활" in dlg.locator("h3").inner_text()
+    dlg.locator("button:has-text('녹화 예약')").click()
+    page.wait_for_selector(".modal", state="detached", timeout=5000)
+    # 매회 녹화: "뉴스" -> 저녁 뉴스(앞으로)가 예약된다 (아침 뉴스는 지금 방송이라 예약하지 않음 - 지금 녹화는 따로)
+    page.once("dialog", lambda d: d.accept("뉴스"))
+    page.locator(".ltv-next-list li:has-text('저녁 뉴스')").click()
+    page.locator(".modal button:has-text('매회 녹화')").click()
+    page.wait_for_selector(".modal", state="detached", timeout=5000)
+    page.goto(server + "/#/dvr")
+    page.wait_for_selector(".dvr-row.scheduled", timeout=10000)
+    titles = page.locator(".dvr-row.scheduled .dvr-title b").all_inner_texts()
+    assert titles == ["날씨와 생활", "저녁 뉴스"], titles
+    assert "매회 녹화" in page.locator(".dvr-row.scheduled:has-text('저녁 뉴스') .dvr-meta").inner_text()
+    assert '"뉴스"' in page.locator(".dvr-row.rule").inner_text()
+    # 편성표 보기에도 예약 표시
+    page.evaluate("localStorage.setItem('yp_live_view', JSON.stringify('guide'))")
+    page.goto(server + "/#/live/tvr")
+    page.wait_for_selector(".guide-prog.has-rec:has-text('날씨와 생활')", timeout=15000)
+    # 규칙을 지우면 아직 안 한 예약(저녁 뉴스)도 지운다
+    page.goto(server + "/#/dvr")
+    page.once("dialog", lambda d: d.accept())
+    page.locator(".dvr-row.rule button[title^='규칙 지우기']").click()
+    page.wait_for_selector(".dvr-row.rule", state="detached", timeout=5000)
+    assert page.locator(".dvr-row.scheduled .dvr-title b").all_inner_texts() == ["날씨와 생활"]

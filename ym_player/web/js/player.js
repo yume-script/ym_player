@@ -13,6 +13,7 @@ import * as dlna from './dlnacast.js';
 import { openInVlc, playableUrl } from './extapp.js';
 import { channelHealth, isFavorite, toggleFavorite } from './providers/iptv.js';
 import { registry } from './providers/index.js';
+import { canRecord, loadDvr, programDialog, recordingOf } from './dvr.js';
 import { MODES, Visualizer } from './visualizer.js';
 import { PipArt, requestPip, watchWebkitPip } from './pipart.js';
 
@@ -235,6 +236,8 @@ class Player {
                     this.rateBtn = h('button', { class: 'pbtn rate-btn vod-only', title: '재생 속도 (< >)',
                         on: { click: (e) => { e.stopPropagation(); this.toggleRateMenu(); } } }),
                     this.optBtn = btn('sliders', '음성·화질', () => this.toggleOptMenu(), 'vod-only'),
+                    // 녹화 (관리자, IPTV 채널) - 지금 녹화 / 녹화 중이면 처음부터 보기(타임시프트)·멈추기 (dvr.js)
+                    this.recBtn = btn('circle-dot', '녹화 (R)', () => this.recMenu(), 'live-only rec-btn hidden'),
                     // 소리 출력 장치 (헤드폰·HDMI·USB DAC … · 네트워크 리시버는 어느 브라우저에서나)
                     this.outBtn = h('button', { class: 'pbtn out-btn', title: '소리 출력 장치',
                         on: { click: (e) => { e.stopPropagation(); this.toggleOutMenu(); } } }, icon('headphones')),
@@ -470,6 +473,7 @@ class Player {
         this.outMenu.classList.add('hidden');
         this.ccBtn.classList.toggle('hidden', !(pb.subtitles && pb.subtitles.length));
         this.optBtn.classList.toggle('hidden', !((pb.audios && pb.audios.length > 1) || (pb.qualities && pb.qualities.length)));
+        this._syncRec(pb);
         this._syncCc();
         this._syncFav();
         if (quiet) this._spinner(true);
@@ -1529,6 +1533,30 @@ class Player {
         if (channel && channel.web_url) window.open(channel.web_url, '_blank', 'noopener');
     }
 
+    /** 녹화 단추: 관리자 + IPTV 채널일 때만. 이 채널을 녹화 중이면 빨갛게 */
+    _syncRec(pb) {
+        const ok = !!(pb && pb.live && pb.channel && pb.provider && pb.provider.kind === 'iptv' && canRecord()
+            && !pb.channel.drm && !pb.channel.web_only);
+        this.recBtn.classList.toggle('hidden', !ok);
+        this.recBtn.classList.remove('on');
+        if (!ok) return;
+        loadDvr().then(() => {
+            if (this.pb === pb) this.recBtn.classList.toggle('on', !!recordingOf(pb.provider, pb.channel));
+        }).catch(() => {});
+    }
+
+    /** [녹화] - 지금 방송으로 녹화 창 (지금 녹화 / 녹화 중이면 처음부터 보기·멈추기 / 매회 녹화) */
+    async recMenu() {
+        const pb = this.pb;
+        if (!pb || !pb.live || !pb.channel || this.recBtn.classList.contains('hidden')) return;
+        const now = Date.now() / 1000;
+        const { cur } = pb.provider.nowNext ? pb.provider.nowNext(pb.channel) : {};
+        const dlg = await programDialog(pb.provider, pb.channel, cur || [now - 1, 0, pb.channel.name, ''], null);
+        // 창이 닫히면 단추 색을 다시
+        const obs = new MutationObserver(() => { if (!dlg.el.isConnected) { obs.disconnect(); this._syncRec(this.pb); } });
+        obs.observe(document.body, { childList: true });
+    }
+
     playChannel(provider, channel, playlist) {
         // DRM(복제 방지)이 걸려 이 서버로는 못 트는 채널(웨이브) - 재생기를 열지 않고 웨이브 사이트로
         if (channel && channel.drm && channel.web_url) {
@@ -1859,6 +1887,15 @@ class Player {
     async _onEnded() {
         const pb = this.pb;
         if (!pb || pb.live) return;
+        // 녹화 중인 것(타임시프트): 받은 데까지 다 봤으면 그 뒤로 더 받은 데까지 다시 불러 이어 본다
+        if (pb.extend) {
+            this._spinner(true);
+            const next = await pb.extend(this._duration()).catch(() => null);
+            if (this.pb !== pb) return;
+            this._spinner(false);
+            if (next) return this.start(next, null, { auto: true, quiet: true });
+            return;
+        }
         if (pb.onProgress) pb.onProgress('stopped', this._duration());
         // 음악(곡 목록): 한 곡 반복 / 섞어 듣기 / 다음 곡 (전체 반복이면 처음으로)
         if (pb.queue && pb.queue.length) return this._musicNext(pb, 1, true);
@@ -2636,6 +2673,7 @@ class Player {
         else if (k === 'i' || k === 'I') this.showOsd();
         else if ((k === 'n' || k === 'N') && this.shuffle) this.shuffleNext();
         else if ((k === 'c' || k === 'C') && !live) this.toggleSubMenu();
+        else if ((k === 'r' || k === 'R') && live && !e.ctrlKey && !e.metaKey) this.recMenu();
         else if ((k === '>' || k === '.') && e.shiftKey && !live) this.stepRate(1);
         else if ((k === '<' || k === ',') && e.shiftKey && !live) this.stepRate(-1);
         else if (k === 'Escape' && !document.fullscreenElement) {

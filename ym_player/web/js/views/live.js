@@ -10,6 +10,7 @@ import { player } from '../player.js';
 import { channelHealth, isFavorite, toggleFavorite, channelSources, pickedSource, setPickedSource } from '../providers/iptv.js';
 import { emptyState, loading } from '../cards.js';
 import { iptvM3uDialog } from '../extapp.js';
+import { canRecord, loadDvr, onDvrChange, programDialog, recMark } from '../dvr.js';
 
 const PX_PER_MIN = 6;
 const SLOT_MIN = 30;
@@ -189,11 +190,14 @@ export async function renderLive(main, [onlyPid], _query, ctx) {
             const left = x(start), w = Math.max(2, x(stop) - left);
             const isNow = start <= now && stop > now;
             const past = stop <= now;
+            // 앞으로 할 프로그램을 누르면 (관리자) 녹화 예약 창 - 지금 방송은 누르면 채널을 튼다 (녹화는 재생기의 녹화 단추)
+            const recEl = recMark(provider, channel, start);
             box.appendChild(h('div', {
-                class: `guide-prog${isNow ? ' now' : ''}${past ? ' past' : ''}`,
+                class: `guide-prog${isNow ? ' now' : ''}${past ? ' past' : ''}${recEl ? ' has-rec' : ''}`,
                 style: { left: `${left}px`, width: `${w}px` },
-                title: `${fmtHM(start)} ~ ${fmtHM(stop)}  ${title}${cat ? ` [${cat}]` : ''}${desc ? `\n\n${desc}` : ''}`,
-            }, h('b', { text: title }), h('span', { text: `${fmtHM(start)} ~ ${fmtHM(stop)}` })));
+                title: `${fmtHM(start)} ~ ${fmtHM(stop)}  ${title}${cat ? ` [${cat}]` : ''}${desc ? `\n\n${desc}` : ''}${!isNow && !past && canRecord() ? '\n\n누르면 녹화 예약' : ''}`,
+                on: !isNow && !past && (canRecord() || recEl) ? { click: (e) => { e.stopPropagation(); programDialog(provider, channel, pg, null); } } : {},
+            }, h('b', {}, recEl, title), h('span', { text: `${fmtHM(start)} ~ ${fmtHM(stop)}` })));
         }
         return box;
     };
@@ -257,6 +261,9 @@ export async function renderLive(main, [onlyPid], _query, ctx) {
     const wanted = providers.filter((p) => p.hasEpg).length;
     clear(epgEl).append(wanted ? `편성표 ${okCount}/${wanted}개 적용` : '편성표 없음');
     if (okCount) filter();
+    // 녹화 예약 표시 (● 녹화 중 / ◷ 예약) - 예약을 바꾸면 다시 그린다
+    ctx.onLeave(onDvrChange(() => { if (ctx.alive()) filter(); }));
+    loadDvr().catch(() => {});
 }
 
 /** 지금 방송 [시작, 끝, 제목] 과 진행 비율(0~1) */
@@ -287,7 +294,7 @@ function dayLabel(t) {
 
 /** 영상 아래 편성: 왼쪽 [지금 방송] 제목·진행 막대·시간·분류, 오른쪽 [다음 방송] 시각 + 제목 몇 줄 */
 const SCHED_NEXT = 6;
-function schedView(list, now) {
+function schedView(list, now, provider, channel) {
     const live = list.length && list[0][0] <= now ? list[0] : null;
     const next = (live ? list.slice(1) : list).slice(0, SCHED_NEXT);
     const tip = (pg) => {
@@ -300,8 +307,11 @@ function schedView(list, now) {
         const stop = stopRaw || start + 3600;
         const pct = Math.min(100, Math.max(0, ((now - start) / Math.max(60, stop - start)) * 100));
         const left = Math.max(0, Math.round((stop - now) / 60));
+        const recEl = recMark(provider, channel, start);
         nowCol = h('div', { class: 'ltv-now', title: tip(live) },
-            h('div', { class: 'ltv-sched-label', text: '지금 방송' }),
+            h('div', { class: 'ltv-sched-label' }, '지금 방송', recEl,
+                canRecord() || recEl ? h('button', { class: 'btn btn-sm ltv-rec', title: '녹화 (R)', on: { click: () => programDialog(provider, channel, live, null) } },
+                    icon('circle-dot'), recEl ? ' 녹화 중' : ' 녹화') : null),
             h('b', { class: 'ltv-now-title', text: title || '(제목 없음)' }),
             h('div', { class: 'ltv-now-bar' }, h('i', { style: { width: `${pct}%` } })),
             h('div', { class: 'ltv-now-meta muted', text: [`${fmtHM(start)} ~ ${fmtHM(stop)}`, cat, left ? `${left}분 남음` : ''].filter(Boolean).join(' · ') }),
@@ -314,8 +324,10 @@ function schedView(list, now) {
     const nextCol = h('div', { class: 'ltv-next' },
         h('div', { class: 'ltv-sched-label', text: '다음 방송' }),
         next.length
-            ? h('ol', { class: 'ltv-next-list' }, ...next.map((pg) => h('li', { title: tip(pg) },
-                h('span', { class: 'ltv-next-time', text: `${dayLabel(pg[0])}${fmtHM(pg[0])}` }),
+            ? h('ol', { class: 'ltv-next-list' }, ...next.map((pg) => h('li', {
+                title: `${tip(pg)}${canRecord() ? '\n\n누르면 녹화 예약' : ''}`, class: canRecord() ? 'can-rec' : '',
+                on: canRecord() ? { click: () => programDialog(provider, channel, pg, null) } : {} },
+                h('span', { class: 'ltv-next-time' }, recMark(provider, channel, pg[0]), `${dayLabel(pg[0])}${fmtHM(pg[0])}`),
                 h('span', { class: 'ltv-next-title', text: pg[2] || '(제목 없음)' }),
                 pg[4] ? h('span', { class: 'ltv-next-cat muted', text: pg[4] }) : null)))
             : h('span', { class: 'muted', text: '이후 편성 정보가 없습니다' }));
@@ -436,7 +448,7 @@ async function renderTv(main, o) {
         else if (!list.length) {
             clear(sched).append(h('p', { class: 'muted ltv-sched-empty',
                 text: !epgReady && providers.some((p) => p.hasEpg) ? '편성표 불러오는 중...' : `${ch.name}: 편성 정보가 없습니다 (EPG에 없는 채널).` }));
-        } else clear(sched).append(...schedView(list, now));
+        } else clear(sched).append(...schedView(list, now, prov, ch));
     };
 
     let lastMark = null;
@@ -497,4 +509,6 @@ async function renderTv(main, o) {
     if (okCount) { const now = Date.now() / 1000; cards.forEach((c) => fillProg(c, now)); }
     epgReady = true;
     renderSched(true);
+    ctx.onLeave(onDvrChange(() => { if (ctx.alive()) renderSched(true); }));   // 녹화를 걸거나 멈추면 표시를 다시
+    loadDvr().catch(() => {});
 }

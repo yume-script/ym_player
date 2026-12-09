@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 278,
+        "version": "1.4.18",
+        "date": "2026-12-09",
+        "title": "라이브 TV 녹화 - 편성표에서 녹화 예약·매회 녹화, 보던 채널 지금 녹화(R), 녹화 중에도 처음부터 보기(타임시프트), 사이드바 [녹화]"
+    },
+    {
         "pr": 277,
         "version": "1.4.17",
         "date": "2026-12-09",
