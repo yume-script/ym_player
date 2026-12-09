@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 277,
+        "version": "1.4.17",
+        "date": "2026-12-09",
+        "title": "멀티캐스트 채널 설정을 IPTV에서 VLC 소스로 옮김 - 멀티캐스트 목록을 붙여 넣은 IPTV 소스는 VLC 소스로 한 번 옮겨짐"
+    },
+    {
         "pr": 276,
         "version": "1.4.16",
         "date": "2026-12-09",

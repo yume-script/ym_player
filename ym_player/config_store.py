@@ -125,7 +125,7 @@ def clean_names(raw):
 
 def _udp_to_iptv(src):
     """예전 "udp"(멀티캐스트 IPTV) 소스 -> IPTV 소스 (붙여 넣은 M3U는 m3u_text로). id는 그대로 - 즐겨찾기가 안 깨지게"""
-    return {**src, "type": "iptv", "m3u": "", "m3u_text": src.get("m3u") or ""}
+    return {**src, "type": "iptv", "vlc": True, "m3u": "", "m3u_text": src.get("m3u") or ""}
 
 
 def _migrate(cfg):
@@ -136,7 +136,20 @@ def _migrate(cfg):
         if isinstance(s, dict) and s.get("type") == "udp":
             sources[i] = _udp_to_iptv(s)
             changed = True
+    if not cfg.get("mcast_in_vlc"):
+        # 멀티캐스트 채널(udp:// · rtp://)을 붙여 넣은 IPTV 소스는 VLC 소스로 (한 번만 - 나중에 사용자가 되돌려도 다시 옮기지 않게).
+        # 내장 라이브를 쓰는 소스는 IPTV에 남긴다
+        for s in sources:
+            if (isinstance(s, dict) and s.get("type") == "iptv" and not s.get("vlc") and not s.get("live")
+                    and _has_mcast(s.get("m3u_text"))):
+                s["vlc"] = True
+        cfg["mcast_in_vlc"] = True
+        changed = True
     return changed
+
+
+def _has_mcast(text):
+    return any(line.strip().lower().startswith(("udp://", "rtp://")) for line in str(text or "").splitlines())
 
 
 def _clean_source(raw, old):

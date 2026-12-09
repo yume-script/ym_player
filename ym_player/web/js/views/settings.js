@@ -36,13 +36,13 @@ export async function renderSettings(main, _params, query, ctx) {
                 icon('tower-broadcast'), ' IPTV 추가'),
             h('button', { class: 'btn iptvorg-add', on: { click: () => iptvOrgDialog(({ url, name }) => add({ type: 'iptv', name, m3u: url, epg: '', enabled: true })) } },
                 icon('earth-asia'), ' 공개 IPTV (iptv-org)')],
-        'M3U·EPG 주소는 한 줄에 하나씩 여러 개를 넣으면 하나로 합쳐집니다. 집 안 IPTV(셋톱박스) 망의 멀티캐스트 채널(udp:// · rtp://)이 든 M3U도 '
-            + '그대로 넣으면 이 서버가 받아 재생기로 보내 줍니다 (이 서버가 IPTV 망에 연결되어 있어야 함).'],
+        'M3U·EPG 주소는 한 줄에 하나씩 여러 개를 넣으면 하나로 합쳐집니다. 집 안 IPTV(셋톱박스) 망의 멀티캐스트 채널(udp:// · rtp://)은 VLC 탭에서 넣습니다.'],
         ['vlc', 'circle-play', 'VLC', () => [
             h('button', { class: 'btn vlc-add', on: { click: () => add({ type: 'iptv', vlc: true, name: 'VLC', icon: 'circle-play', m3u: '', epg: '', enabled: true }) } },
                 icon('circle-play'), ' VLC 추가')],
         'VLC처럼 아무 인터넷 주소나 넣어 봅니다: M3U 재생목록 주소, 방송 주소(.m3u8 · .mpd · .ts), 영상 파일 주소(.mp4 · .mkv …), '
-            + 'PC의 M3U 파일. 한 줄에 하나씩, "이름 | 주소"로 적으면 그 이름으로 나옵니다. 라이브 TV 화면에서 채널처럼 열립니다.'],
+            + 'PC의 M3U 파일. 한 줄에 하나씩, "이름 | 주소"로 적으면 그 이름으로 나옵니다. 라이브 TV 화면에서 채널처럼 열립니다. '
+            + '집 안 IPTV(셋톱박스) 망의 멀티캐스트 채널(udp:// · rtp://)이 든 M3U도 붙여 넣으면 이 서버가 받아 재생기로 보내 줍니다 (아래 "멀티캐스트 채널" 설정, 이 서버가 IPTV 망에 연결되어 있어야 함).'],
         ['telegram', 'paper-plane', '텔레그램', () => [
             h('button', {
                 class: 'btn',
@@ -105,7 +105,7 @@ export async function renderSettings(main, _params, query, ctx) {
     const itemTabs = h('div', { class: 'tabs item-tabs', role: 'tablist' });
     const COMMON = { iptv: '공통' };
     // 항목이 하나여도 탭을 보이는 종류 (여러 개 넣는 일이 많은 것들)
-    const ALWAYS_TABS = new Set(['plex', 'iptv', 'telegram', 'radio']);   // 종류별 공통 설정 탭 (IPTV: 내장 EPG)
+    const ALWAYS_TABS = new Set(['plex', 'iptv', 'vlc', 'telegram', 'radio']);   // 종류별 공통 설정 탭 (IPTV: 내장 EPG)
     const itemSel = storeGet('yp_settings_item', {}) || {};
     const newKeys = new WeakMap();   // 아직 저장 안 한 소스(id 없음)의 탭 키
     const keyOf = (src) => src.id || newKeys.get(src) || (newKeys.set(src, `new-${Math.random().toString(36).slice(2)}`), newKeys.get(src));
@@ -543,11 +543,12 @@ export async function renderSettings(main, _params, query, ctx) {
     function vlcFields(src) {
         return [
             m3uUrlField(src, 'vlc'),
-            m3uTextField(src),
+            m3uTextField(src, 'vlc'),
             field('EPG(XMLTV) 주소 (선택)', bindInput(src, 'epg', h('textarea', {
                 class: 'input url-list', rows: Math.max(1, (src.epg || '').split('\n').length), spellcheck: false, text: src.epg || '',
                 placeholder: '편성표가 있으면 - .xml 또는 .xml.gz (여러 개면 한 줄에 하나씩)',
             }))),
+            mcastFields(src),
         ];
     }
 
@@ -849,7 +850,6 @@ export async function renderSettings(main, _params, query, ctx) {
                     field('채팅 주소의 호스트', bindInput(src, 'chat_host', h('input', { class: 'input', value: src.chat_host || '', placeholder: '예: bizchataicloud.com', spellcheck: false })),
                         '사이트 페이지에서 이 호스트가 들어간 주소만 채팅으로 띄웁니다.'),
                     chatBookmarklet(src)),
-                mcastFields(src),
                 liveFields(src),
             ];
             // 같은 종류끼리만 자리를 바꾼다 (다른 탭의 소스를 건너뛰고 가장 가까운 같은 종류와)
@@ -969,7 +969,7 @@ export async function renderSettings(main, _params, query, ctx) {
 
     /** Shyni 소스: 주소·계정·재생 방식 + 연결 확인 */
     /** IPTV: 주소로 받을 수 없는 M3U (셋톱박스용 멀티캐스트 목록 등) - 붙여 넣거나 파일로 */
-    function m3uTextField(src) {
+    function m3uTextField(src, mode = '') {
         const ta = bindInput(src, 'm3u_text', h('textarea', {
             class: 'input url-list', rows: Math.min(14, Math.max(2, (src.m3u_text || '').split('\n').length)), spellcheck: false, text: src.m3u_text || '',
             placeholder: '#EXTM3U\n#EXTINF:-1 tvg-id="KBS1" group-title="지상파",KBS1\nudp://@239.192.67.100:49220\n뉴스 | https://…/live.m3u8',
@@ -985,12 +985,14 @@ export async function renderSettings(main, _params, query, ctx) {
         });
         return h('div', {},
             field('M3U 내용 붙여 넣기 (선택)', ta, 'M3U 주소 대신, 또는 주소와 함께. 위 주소 목록 뒤에 합칩니다. #EXTINF 없이 주소만 (또는 "이름 | 주소") 한 줄에 하나씩 적어도 됩니다. '
-                + '멀티캐스트 채널(udp:// · rtp://, 앞의 @는 있어도 없어도 됨)은 이 서버가 받아 보냅니다 - 아래 "멀티캐스트 채널" 설정.'),
+                + (mode === 'vlc'
+                    ? '멀티캐스트 채널(udp:// · rtp://, 앞의 @는 있어도 없어도 됨)은 이 서버가 받아 보냅니다 - 아래 "멀티캐스트 채널" 설정.'
+                    : '멀티캐스트 채널(udp:// · rtp://)은 VLC 소스에 넣으세요 (받을 네트워크 카드·변환 설정이 거기 있습니다).')),
             h('button', { class: 'btn btn-sm', type: 'button', on: { click: () => file.click() } }, icon('file-arrow-up'), ' M3U 파일 불러오기'),
             file);
     }
 
-    /** IPTV: M3U에 멀티캐스트(udp:// · rtp://) 채널이 있을 때 - 받을 네트워크 카드, 변환 (udpcast.py) */
+    /** VLC: M3U에 멀티캐스트(udp:// · rtp://) 채널이 있을 때 - 받을 네트워크 카드, 변환 (udpcast.py) */
     /** 내장 라이브 (livetv.py): KBS·MBC·SBS 온에어를 이 소스의 채널로 */
     function liveFields(src) {
         const pick = (p) => {

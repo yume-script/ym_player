@@ -1468,10 +1468,10 @@ def test_ios_home_screen_app_pip_message(browser, server):
 
 
 def test_iptv_with_multicast_channels(page, server, upstream):
-    """IPTV 소스 하나에 M3U 주소 + 붙여 넣은 멀티캐스트 목록: 채널이 합쳐지고, 멀티캐스트 채널은 서버가 받는 주소(mpegts)로 연다.
-    설정 화면에는 붙여 넣기 칸과 멀티캐스트 설정이 IPTV 안에 있고, 따로 "멀티캐스트" 탭은 없다"""
+    """VLC 소스 하나에 M3U 주소 + 붙여 넣은 멀티캐스트 목록: 채널이 합쳐지고, 멀티캐스트 채널은 서버가 받는 주소(mpegts)로 연다.
+    설정 화면에는 붙여 넣기 칸과 멀티캐스트 설정이 VLC 소스 안에 있고 (IPTV에는 없음), 따로 "멀티캐스트" 탭은 없다"""
     m3u = '#EXTM3U\n#EXTINF:-1 group-title="지상파",멀티캐스트 KBS\nudp://@239.192.67.100:49220\n'
-    set_sources(page, server, [{"id": "tv4", "type": "iptv", "name": "E2E TV4", "enabled": True, "m3u": f"{upstream.base}/list.m3u",
+    set_sources(page, server, [{"id": "tv4", "type": "iptv", "vlc": True, "name": "E2E TV4", "enabled": True, "m3u": f"{upstream.base}/list.m3u",
                                 "m3u_text": m3u, "iface": "192.168.0.20"}])
     page.goto(server + "/#/live/tv4")
     page.wait_for_selector("text=멀티캐스트 KBS", timeout=15000)
@@ -1487,6 +1487,9 @@ def test_iptv_with_multicast_channels(page, server, upstream):
     page.wait_for_selector(".src-tabs")
     assert "멀티캐스트" not in " ".join(page.locator(".src-tabs .tab").all_inner_texts())
     page.locator(".src-tabs .tab:has-text('IPTV')").click()
+    assert page.locator(".item-tabs .tab:has-text('E2E TV4')").count() == 0   # 멀티캐스트는 VLC 탭으로 옮겼다
+    assert page.locator("details:has(summary:has-text('멀티캐스트 채널'))").count() == 0
+    page.locator(".src-tabs .tab:has-text('VLC')").click()
     page.locator(".item-tabs .tab:has-text('E2E TV4')").click()          # (소스마다 탭 - 고른 소스의 카드만)
     page.wait_for_selector("textarea:has-text('udp://@239.192.67.100:49220')", timeout=5000)
     assert page.locator("details:has(summary:has-text('멀티캐스트 채널'))").evaluate("e => e.open")
