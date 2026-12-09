@@ -103,28 +103,50 @@ def parse_m3u(text, source_name="IPTV", source_id=""):
     return channels
 
 
+def merge_key(name):
+    """채널을 합칠 때 쓰는 이름 키: 공백·대소문자를 빼고, 숫자 뒤의 TV도 뺀다 ("KBS 2TV" = "KBS2", "EBS 1TV" = "EBS1")"""
+    return re.sub(r"(?<=\d)tv$", "", normalize_name(name))
+
+
+IDENTITY_KEYS = ("id", "name", "tvg_id", "logo", "chno", "group")
+
+
 def merge_channels(lists):
     """여러 M3U에서 읽은 채널 목록을 하나로. 앞 목록이 우선이다.
 
-    뒤 목록의 채널이 앞 목록에 이미 있으면(같은 tvg-id, 공백·대소문자 빼고 같은 이름, 또는 같은 스트림 주소)
+    뒤 목록의 채널이 앞 목록에 이미 있으면(같은 tvg-id, 이름(merge_key)이 같음, 또는 같은 스트림 주소)
     따로 늘어놓지 않고 그 주소를 alts(예비 주소)로 붙여, 첫 주소가 안 나오면 재생기가 차례로 시도하게 한다.
-    한 목록 안의 채널끼리는 합치지 않는다 (목록 하나만 넣으면 예전과 똑같이 보이게).
+    한 목록 안의 채널끼리는 채널 id가 같을 때만 합친다 (id가 같으면 즐겨찾기·재생 중 표시가 둘을 구분하지 못하니까).
+    alive 목록의 채널이 합쳐지면 채널 id·이름·tvg-id·로고·자리는 alive 것을 쓴다 (편성표·즐겨찾기를 alive 기준으로).
     """
-    merged, by_url, by_tvg, by_name = [], {}, {}, {}
+    merged, by_url, by_tvg, by_name, by_id = [], {}, {}, {}, {}
     for channels in lists:
         added = []
         for ch in channels:
             url = ch.get("url", "")
             tvg = ch.get("tvg_id", "").strip().lower()
-            name = normalize_name(ch.get("name"))
-            hit = (tvg and by_tvg.get(tvg)) or (name and by_name.get(name)) or by_url.get(url)
+            name = merge_key(ch.get("name"))
+            hit = ((tvg and by_tvg.get(tvg)) or (name and by_name.get(name)) or by_url.get(url)
+                   or (ch.get("id") and by_id.get(ch["id"])))
             if hit is None:
                 hit = dict(ch, alts=[])
                 merged.append(hit)
                 added.append(hit)
+                if hit.get("id"):
+                    by_id[hit["id"]] = hit   # (같은 목록 안에서도 - id가 같은 채널)
                 continue
             if url != hit["url"] and all(url != a["url"] for a in hit["alts"]):
                 hit["alts"].append({k: ch[k] for k in ("url", "ua", "referer", "kind", "relay", "via") if ch.get(k)})
+            if ch.get("via") == "alive" and not hit.get("_alive_id") and hit.get("via") != "alive":
+                # alive 기준: 채널 id·이름·tvg-id·로고·자리를 alive 것으로 (주소 순서는 apply_priority가 출처 순서로)
+                for k in IDENTITY_KEYS:
+                    if ch.get(k):
+                        hit[k] = ch[k]
+                hit["_alive_id"] = True
+                added.append(hit)
+                if hit.get("id"):
+                    by_id[hit["id"]] = hit
+                continue
             if not hit.get("logo") and ch.get("logo"):
                 hit["logo"] = ch["logo"]
             if not hit.get("tvg_id") and ch.get("tvg_id"):
@@ -133,7 +155,9 @@ def merge_channels(lists):
             by_url.setdefault(hit["url"], hit)
             if hit["tvg_id"]:
                 by_tvg.setdefault(hit["tvg_id"].strip().lower(), hit)
-            by_name.setdefault(normalize_name(hit["name"]), hit)
+            by_name.setdefault(merge_key(hit["name"]), hit)
+    for hit in merged:
+        hit.pop("_alive_id", None)
     return merged
 
 
