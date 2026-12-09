@@ -179,7 +179,7 @@ class Player {
         this.vizCanvas = h('canvas', { class: 'viz-canvas hidden', title: '눌러서 시각화 바꾸기',
             on: { click: (e) => { e.stopPropagation(); this.cycleViz(); } } });
         this.viz = new Visualizer(this.vizCanvas);
-        this.stage = h('div', { class: 'player-stage', on: { click: () => this.togglePlay(), dblclick: () => this.toggleFullscreen() } },
+        this.stage = h('div', { class: 'player-stage', on: { click: () => { if (!this._closeMenus()) this.togglePlay(); }, dblclick: () => this.toggleFullscreen() } },
             this.video, this.posterEl, this.vizCanvas, this.msgEl, this.osdEl);
 
         this.titleEl = h('h2');
@@ -234,7 +234,7 @@ class Player {
                         on: { click: (e) => { e.stopPropagation(); this.toggleRateMenu(); } } }),
                     this.optBtn = btn('sliders', '음성·화질', () => this.toggleOptMenu(), 'vod-only'),
                     // 소리 출력 장치 (헤드폰·HDMI·USB DAC … - 되는 브라우저에서만)
-                    this.outBtn = audioOut.supported() ? h('button', { class: 'pbtn out-btn', title: '소리 출력 장치',
+                    this.outBtn = (audioOut.supported() || audioOut.remoteSupported()) ? h('button', { class: 'pbtn out-btn', title: '소리 출력 장치',
                         on: { click: (e) => { e.stopPropagation(); this.toggleOutMenu(); } } }, icon('headphones')) : null,
                     this.vizBtn = btn('wave-square', '시각화', () => this.toggleVizMenu(), 'radio-only'),
                     this.lpBtn = btn('record-vinyl', 'LP 잡음', () => this.toggleLp(), 'radio-only'),
@@ -307,6 +307,8 @@ class Player {
                 btn('xmark', '닫기', () => this.stop())));
 
         document.body.append(this.root, this.mini);
+        // 메뉴 밖을 누르면 닫는다 (휴대폰에서는 메뉴가 화면 아래 시트라 단추를 가린다)
+        document.addEventListener('click', () => this._closeMenus());
         document.body.dataset.cueSize = storeGet('yp_cue_size', 'm');
         const vol = storeGet('yp_volume', 1);
         this.volRange.value = String(vol);
@@ -2244,6 +2246,15 @@ class Player {
             }, icon('check', 'sub-check'), h('span', { class: 'sub-label', text: r === 1 ? '1× (보통)' : fmtRate(r) })))));
     }
 
+    /** 열린 자막·음성·속도·출력 메뉴를 닫는다 - 닫은 것이 있으면 true */
+    _closeMenus() {
+        let closed = false;
+        for (const m of [this.subMenu, this.optMenu, this.rateMenu, this.outMenu]) {
+            if (!m.classList.contains('hidden')) { m.classList.add('hidden'); closed = true; }
+        }
+        return closed;
+    }
+
     // 소리 출력 장치 (audioout.js) - 이 브라우저에 기억, 재생기 소리만 그 장치로
     toggleOutMenu() {
         if (!this.outBtn) return;
@@ -2282,14 +2293,39 @@ class Player {
             this._renderOutMenu();
         };
         clear(this.outMenu).append(
-            h('div', { class: 'sub-menu-head', text: '소리 출력 장치' }),
-            h('div', { class: 'sub-list out-first' }, devs.map((d) => h('button', {
-                class: `sub-item${d.id === cur ? ' active' : ''}`, on: { click: () => pick(d.id) },
-            }, icon('check', 'sub-check'), h('span', { class: 'sub-label', text: d.label })))),
-            ...(named ? [] : [h('button', { class: 'sub-item out-ask', on: { click: ask } }, icon('key', 'out-ask-ic'),
-                h('span', { class: 'sub-label', text: '장치 이름 보기 (브라우저 허락)' }))]),
-            h('p', { class: 'out-note', text: '이 브라우저에서 재생기 소리만 이 장치로 보냅니다. 이퀄라이저·서라운드 같은 효과는 출력 장치에서.' }),
-            ...this._secondOutItems(devs));
+            ...(audioOut.supported() ? [
+                h('div', { class: 'sub-menu-head', text: '소리 출력 장치' }),
+                h('div', { class: 'sub-list out-first' }, devs.map((d) => h('button', {
+                    class: `sub-item${d.id === cur ? ' active' : ''}`, on: { click: () => pick(d.id) },
+                }, icon('check', 'sub-check'), h('span', { class: 'sub-label', text: d.label })))),
+                ...(named ? [] : [h('button', { class: 'sub-item out-ask', on: { click: ask } }, icon('key', 'out-ask-ic'),
+                    h('span', { class: 'sub-label', text: '장치 이름 보기 (브라우저 허락)' }))]),
+                h('p', { class: 'out-note', text: '이 브라우저에서 재생기 소리만 이 장치로 보냅니다. 이퀄라이저·서라운드 같은 효과는 출력 장치에서.' }),
+            ] : []),
+            ...this._secondOutItems(devs),
+            ...this._remoteOutItems());
+    }
+
+    /** 네트워크 기기 (AirPlay · Chromecast) - 브라우저의 기기 고르기 창 */
+    _remoteOutItems() {
+        if (!audioOut.remoteSupported(this.video)) return [];
+        const kind = audioOut.remoteKind();
+        const on = audioOut.remoteConnected(this.video);
+        const go = async () => {
+            try { await audioOut.promptRemote(this.video); this.outMenu.classList.add('hidden'); } catch (e) {
+                if (e && e.name === 'AbortError') return;   // (창을 그냥 닫음)
+                toast(e.name === 'NotFoundError' ? `찾은 ${kind} 기기가 없습니다` : `${kind}: ${e.message}`, 'error', 6000);
+            }
+        };
+        return [
+            h('div', { class: 'sub-menu-head out-second-head', text: `네트워크 기기 (${kind})` }),
+            h('div', { class: 'sub-list' }, h('button', { class: `sub-item out-remote${on ? ' active' : ''}`, on: { click: go } },
+                icon(kind === 'AirPlay' ? 'tower-broadcast' : 'tv', 'out-ask-ic'),
+                h('span', { class: 'sub-label', text: on ? `${kind}로 재생 중 - 바꾸기·끊기` : `${kind} 기기 고르기…` }))),
+            h('p', { class: 'out-note', text: kind === 'AirPlay'
+                ? 'AirPlay 2를 지원하는 리시버·HomePod·애플 TV로 보냅니다. 기기가 영상 주소를 직접 받아 재생합니다.'
+                : 'Chromecast(구글 TV, 캐스트 지원 리시버)로 보냅니다. 기기가 영상 주소를 직접 받아 재생합니다.' }),
+        ];
     }
 
     /** 두 번째 출력 (함께 듣기) - 같은 소리를 다른 장치에도 (크롬·엣지) */

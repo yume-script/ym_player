@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 269,
+        "version": "1.4.9",
+        "date": "2026-12-09",
+        "title": "휴대폰 작은 재생기에서 [소리 출력 장치] 메뉴가 잘리던 것 - 화면 아래 시트로, 밖을 누르면 닫힘 + 네트워크 기기(AirPlay·Chromecast) 고르기"
+    },
+    {
         "pr": 268,
         "version": "1.4.8",
         "date": "2026-12-09",

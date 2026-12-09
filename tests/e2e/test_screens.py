@@ -1831,3 +1831,48 @@ def test_audio_second_output(page, server, upstream):
     assert page.locator(".player .out-btn.on").count() == 0
     js_modules(page)
     page.evaluate("window._pl.stop()")
+
+
+def test_audio_menu_on_phone(page, server, upstream):
+    """휴대폰 라이브 TV(작은 재생기)에서 [소리 출력 장치] 메뉴가 잘리지 않게 화면 아래 시트로, 밖을 누르면 닫힘 (재생은 그대로)"""
+    page.context.add_init_script(FAKE_SINKS)
+    page.set_viewport_size({"width": 390, "height": 844})
+    set_sources(page, server, [{"id": "tvs", "type": "iptv", "name": "E2E 편성", "enabled": True, "m3u": f"{upstream.base}/list.m3u",
+                                "epg": f"{upstream.base}/epg.xml"}])
+    page.evaluate("localStorage.setItem('yp_live_view', JSON.stringify('tv'))")
+    page.goto(server + "/#/live/tvs")
+    page.wait_for_selector(".ltv-ch", timeout=15000)
+    page.click(".ltv-ch:has-text('뉴스 채널')")
+    page.locator(".player .out-btn").click()
+    menu = page.locator(".out-menu")
+    menu.locator(".out-first .sub-item:has-text('USB DAC')").wait_for(timeout=5000)
+    box = menu.bounding_box()
+    assert box["y"] >= 0 and box["y"] + box["height"] <= 844 + 1, box              # 화면 안에 다 보임
+    head = menu.locator(".sub-menu-head").first.bounding_box()
+    assert page.evaluate(f"document.elementFromPoint({head['x'] + 5}, {head['y'] + 5}).closest('.out-menu') !== null")   # 위가 가려지지 않음
+    paused = page.evaluate("document.querySelector('.player video').paused")
+    page.mouse.click(195, 120)                                                       # 메뉴 밖
+    page.wait_for_selector(".out-menu", state="hidden", timeout=3000)
+    assert page.evaluate("document.querySelector('.player video').paused") == paused
+
+
+def test_audio_menu_network_devices(page, server, upstream):
+    """[소리 출력 장치] > 네트워크 기기: Safari는 AirPlay 고르기 창, 그 밖(크롬)은 Remote Playback(Chromecast) 창을 띄운다"""
+    page.context.add_init_script(FAKE_SINKS + """
+      HTMLMediaElement.prototype.webkitShowPlaybackTargetPicker = function () { window._airplay = (window._airplay || 0) + 1; };
+    """)
+    set_sources(page, server, [{"type": "radio", "name": "E2E 라디오", "enabled": True,
+                                "stations": [{"name": "테스트 방송", "url": f"{upstream.base}/live.wav"}]}])
+    page.goto(server + "/#/home")
+    page.click(".card:has-text('테스트 방송')")
+    wait_playing(page)
+    page.locator(".player .out-btn").click()
+    item = page.locator(".out-menu .out-remote")
+    item.wait_for(timeout=5000)
+    assert "AirPlay 기기 고르기" in item.inner_text()
+    assert "네트워크 기기 (AirPlay)" in page.locator(".out-menu").inner_text()
+    item.click()
+    page.wait_for_function("window._airplay === 1", timeout=3000)
+    page.wait_for_selector(".out-menu", state="hidden", timeout=3000)
+    js_modules(page)
+    page.evaluate("window._pl.stop()")
