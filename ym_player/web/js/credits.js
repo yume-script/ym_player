@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 273,
+        "version": "1.4.13",
+        "date": "2026-12-09",
+        "title": "VLC로 열기 (재생 화면) + 라이브 TV [VLC] 채널 M3U 받기 - 로그인 대신 재생 토큰이 붙은 주소"
+    },
+    {
         "pr": 272,
         "version": "1.4.12",
         "date": "2026-12-09",

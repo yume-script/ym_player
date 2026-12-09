@@ -281,6 +281,42 @@ def user_from_token(token):
 
 
 # ---------------------------------------------------------------------------
+# 외부 앱(VLC 등) 재생 토큰 - 로그인 쿠키가 없는 앱이 정해진 재생 주소만 받게 (주소의 ?xt=)
+# ---------------------------------------------------------------------------
+EXT_SEP = "\x1f"
+
+
+def make_ext_token(user, scopes, ttl):
+    """scopes: 열 수 있는 경로 - "/"로 끝나면 그 아래 전부, 아니면 그 경로만. 비밀번호를 바꾸면 무효"""
+    expires = int(time.time()) + int(ttl)
+    body = EXT_SEP.join(["ext", user["username"], str(expires), user["pw_ver"], *scopes]).encode("utf-8")
+    sig = hmac.new(secret_key(), body, hashlib.sha256).digest()
+    return f"{_b64(body)}.{_b64(sig)}"
+
+
+def ext_scope_ok(scopes, path):
+    return any(path.startswith(s) if s.endswith("/") else path == s for s in scopes)
+
+
+def user_from_ext_token(token, path):
+    """올바르고 만료 안 됐고 path가 토큰의 범위 안이면 사용자, 아니면 None (로그인 쿠키 토큰은 여기서 안 통한다)"""
+    try:
+        body_b64, sig_b64 = str(token or "").split(".", 1)
+        body = _unb64(body_b64)
+        if not hmac.compare_digest(hmac.new(secret_key(), body, hashlib.sha256).digest(), _unb64(sig_b64)):
+            return None
+        kind, username, expires, pw_ver, *scopes = body.decode("utf-8").split(EXT_SEP)
+        if kind != "ext" or int(expires) < time.time() or not ext_scope_ok(scopes, path):
+            return None
+    except (ValueError, UnicodeDecodeError):
+        return None
+    user = find_user(username)
+    if not user or not hmac.compare_digest(user["pw_ver"], pw_ver):
+        return None
+    return user
+
+
+# ---------------------------------------------------------------------------
 # 로그인 실패 제한
 # ---------------------------------------------------------------------------
 def throttled(ip):

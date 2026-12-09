@@ -40,7 +40,7 @@ import platform
 import secrets
 import shutil
 import time
-from urllib.parse import quote, urlencode, urlparse
+from urllib.parse import quote, urlencode, urljoin, urlparse
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from yarl import URL
@@ -223,6 +223,14 @@ async def auth_middleware(request, handler):
     if user:
         request["user"] = auth.public_user(user)
         return await handler(request)
+    # VLC 같은 외부 앱: 주소의 ?xt= 재생 토큰으로 (토큰에 적힌 재생 경로만, 읽기만). 재생목록 안의 주소에도 토큰을 붙여 준다
+    xt = request.query.get("xt")
+    if xt and request.method in ("GET", "HEAD"):
+        ext = auth.user_from_ext_token(xt, request.path)
+        if ext:
+            request["user"] = auth.public_user(ext)
+            request["ext"] = True
+            return _ext_rewrite(request, await handler(request), xt)
     # 재생 현황(/api/activity)은 이 경로만 MP_ACTIVITY_TOKEN으로도 (다른 API는 이 토큰으로 안 열린다)
     if request.path == "/api/activity" and _activity_token_ok(request):
         request["activity_token"] = True
@@ -233,6 +241,38 @@ async def auth_middleware(request, handler):
     if request.path.startswith("/api/"):
         return web.json_response({"success": False, "error": "로그인이 필요합니다.", "login": True}, status=401)
     raise web.HTTPFound("/login")
+
+
+M3U8_TYPES = ("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl")
+_URI_ATTR = re.compile(r'URI="([^"]+)"')
+
+
+def _ext_url(u, request, xt):
+    """재생목록 안의 주소 -> 토큰을 붙인 이 서버 주소 (다른 서버 주소는 그대로)"""
+    if not u or u.startswith(("http://", "https://", "//", "data:", "skd:")):
+        return u
+    path = urljoin(request.path, u)
+    return f"{path}{'&' if '?' in path else '?'}xt={xt}"
+
+
+def _ext_rewrite(request, resp, xt):
+    """외부 앱이 받은 HLS 재생목록: 이 서버의 조각·하위 재생목록 주소에도 같은 재생 토큰을 붙인다 (VLC에는 쿠키가 없으니)"""
+    if not isinstance(resp, web.Response) or resp.content_type not in M3U8_TYPES or resp.body is None:
+        return resp
+    try:
+        text = resp.body.decode("utf-8") if isinstance(resp.body, (bytes, bytearray)) else resp.text
+    except (UnicodeDecodeError, AttributeError, TypeError):
+        return resp
+    out = []
+    for line in text.splitlines():
+        t = line.strip()
+        if t and not t.startswith("#"):
+            line = _ext_url(t, request, xt)
+        elif 'URI="' in line:
+            line = _URI_ATTR.sub(lambda m: f'URI="{_ext_url(m.group(1), request, xt)}"', line)
+        out.append(line)
+    resp.text = "\n".join(out) + "\n"
+    return resp
 
 
 def _activity_token_ok(request):
@@ -796,6 +836,128 @@ async def epg_xmltv(request):
     if not epgmaker.xml_mtime():
         raise web.HTTPNotFound(text="아직 만든 편성표가 없습니다.")
     return web.FileResponse(epgmaker.xml_path(), headers={"Content-Type": "application/xml; charset=utf-8"})
+
+
+# ---------------------------------------------------------------------------
+# VLC 등 외부 앱으로 열기 - 로그인 쿠키 대신 재생 토큰(?xt=)이 붙은 주소 (auth.make_ext_token)
+# ---------------------------------------------------------------------------
+EXT_TTL = 12 * 3600                 # [VLC로 열기] 주소: 12시간
+EXT_M3U_DAYS = (1, 7, 30, 90)       # VLC용 M3U: 고른 날 수 (기본 30일)
+_EXT_DENY = ("/api/admin", "/api/auth", "/api/ext", "/api/config", "/api/users", "/api/mcp")
+
+
+def _ext_base(request):
+    """외부 앱이 부를 이 서버 주소: 화면이 알려 준 주소(location.origin), 없으면 요청 머리"""
+    base = str(request.query.get("base") or "").strip().rstrip("/")
+    if re.match(r"^https?://[^\s/?#]+$", base):
+        return base
+    proto = request.headers.get("X-Forwarded-Proto", request.scheme).split(",")[0].strip()
+    host = request.headers.get("X-Forwarded-Host", request.host).split(",")[0].strip()
+    return f"{proto}://{host}"
+
+
+def _ext_token(request, scopes, ttl):
+    """로그인 없이 돌리는 서버(require_auth=False)면 토큰 없이"""
+    if not request.app[REQUIRE_AUTH]:
+        return ""
+    user = auth.find_user(request["user"]["username"])
+    if not user:
+        raise web.HTTPForbidden(text="사용자를 찾을 수 없습니다.")
+    return auth.make_ext_token(user, scopes, ttl)
+
+
+def _with_xt(url, xt):
+    return f"{url}{'&' if '?' in url else '?'}xt={xt}" if xt else url
+
+
+def ext_scopes_for(path):
+    """재생 주소 하나 -> 토큰 범위: 그 주소 + 같은 폴더(HLS 조각) + 중계(/api/stream). 너무 넓거나 막힌 곳이면 ValueError"""
+    p = urlparse(path).path
+    if not p.startswith("/api/") or p.startswith(_EXT_DENY) or ".." in p:
+        raise ValueError("외부 앱으로 열 수 없는 주소입니다")
+    scopes = [p, "/api/stream"]
+    folder = p.rsplit("/", 1)[0] + "/"
+    if len([x for x in folder.split("/") if x]) >= 3:    # /api/iptv/tv/live/kbs/ 처럼 충분히 좁을 때만 폴더 전체
+        scopes.append(folder)
+    return scopes
+
+
+async def ext_token(request):
+    """POST /api/ext/token {path} -> {url: 토큰을 붙인 절대 주소, hours} - [VLC로 열기]"""
+    if request.get("ext"):
+        raise web.HTTPForbidden(text="로그인이 필요합니다.")
+    body = await request.json()
+    path = str(body.get("path") or "")
+    try:
+        scopes = ext_scopes_for(path)
+    except ValueError as e:
+        return _json_error(400, str(e))
+    xt = _ext_token(request, scopes, EXT_TTL)
+    return web.json_response({"success": True, "url": _with_xt(_ext_base(request) + path, xt), "hours": EXT_TTL // 3600})
+
+
+def vlc_m3u(channels, base, xt, sid, epg_url=""):
+    """IPTV 채널 -> VLC·TiviMate 등에서 여는 M3U (이 서버 주소는 토큰을 붙인 절대 주소, 원본 주소는 그대로 + #EXTVLCOPT)"""
+    def attr(v):
+        return str(v or "").replace('"', "'").replace("\n", " ")
+    lines = [f'#EXTM3U url-tvg="{attr(epg_url)}"' if epg_url else "#EXTM3U"]
+    for c in channels:
+        if c.get("web_only") or c.get("drm"):
+            continue
+        u = str(c.get("url") or "")
+        opts = []
+        if u.startswith("/"):
+            url = _with_xt(base + u, xt)
+        elif u.startswith(("http://", "https://")):
+            if c.get("relay"):
+                url = _with_xt(base + iptv.stream_proxy_url(u, c.get("ua", ""), c.get("referer", "")), xt)
+            else:
+                url = u
+                if c.get("ua"):
+                    opts.append(f"#EXTVLCOPT:http-user-agent={c['ua']}")
+                if c.get("referer"):
+                    opts.append(f"#EXTVLCOPT:http-referrer={c['referer']}")
+        else:
+            continue
+        logo = str(c.get("logo") or "")
+        if logo.startswith("/"):
+            logo = base + logo
+        tags = [f'tvg-id="{attr(c.get("tvg_id"))}"', f'tvg-name="{attr(c.get("name"))}"']
+        if logo:
+            tags.append(f'tvg-logo="{attr(logo)}"')
+        if c.get("chno"):
+            tags.append(f'tvg-chno="{attr(c["chno"])}"')
+        if c.get("group"):
+            tags.append(f'group-title="{attr(c["group"])}"')
+        lines += [f"#EXTINF:-1 {' '.join(tags)},{str(c.get('name') or '').replace(chr(10), ' ')}", *opts, url]
+    return "\n".join(lines) + "\n"
+
+
+async def iptv_vlc_m3u(request):
+    """GET /api/iptv/{sid}/vlc.m3u?base=&days= - 이 소스의 채널을 VLC·IPTV 앱에서 여는 M3U (받는 파일).
+    주소에 붙는 재생 토큰은 이 소스의 재생 주소·중계·내장 EPG만 열고, 비밀번호를 바꾸거나 기간이 지나면 막힌다"""
+    if request.get("ext"):   # (재생 토큰으로 새 토큰을 만들 수 없게)
+        raise web.HTTPForbidden(text="로그인이 필요합니다.")
+    sid = request.match_info["sid"]
+    src = _source_or_404(sid, "iptv", request)
+    try:
+        days = int(request.query.get("days") or 30)
+    except ValueError:
+        days = 30
+    days = days if days in EXT_M3U_DAYS else 30
+    try:
+        data = await _iptv_channels_cached(request.app, src)
+    except RuntimeError as e:
+        return _json_error(502, f"M3U 받기 실패: {e}")
+    has_epg = bool(epgmaker.xml_mtime())
+    scopes = [f"/api/iptv/{sid}/", "/api/stream"] + (["/api/epg/xmltv.xml"] if has_epg else [])
+    xt = _ext_token(request, scopes, days * 86400)
+    base = _ext_base(request)
+    text = vlc_m3u(data.get("channels") or [], base, xt, sid, _with_xt(base + "/api/epg/xmltv.xml", xt) if has_epg else "")
+    name = re.sub(r"[^\w.-]+", "_", src.get("name") or sid) or "iptv"
+    return web.Response(text=text, content_type="audio/x-mpegurl", charset="utf-8", headers={
+        "Content-Disposition": f"attachment; filename=\"ymp-{quote(name)}.m3u\"; filename*=UTF-8''{quote(name)}.m3u",
+        "Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------------------
@@ -5491,6 +5653,8 @@ def create_app(require_auth=True):
     app.router.add_get("/api/iptv/{sid}/chat-url", iptv_chat_url)
     app.router.add_post("/api/iptv/{sid}/chat-url", iptv_chat_url_send)
     app.router.add_get("/api/stream", stream_proxy)
+    app.router.add_post("/api/ext/token", ext_token)
+    app.router.add_get("/api/iptv/{sid}/vlc.m3u", iptv_vlc_m3u)
     app.router.add_get(r"/api/iptv/{sid}/mcast/{key:[0-9a-f]{10}}", iptv_mcast)
     app.router.add_get(r"/api/iptv/{sid}/live/{prov:kbs|mbc|sbs|wavve}/{ch:[\w.\-]{1,40}}", iptv_live)
     app.router.add_get(r"/api/iptv/{sid}/live/{prov:kbs|mbc|sbs|wavve}/{ch:[\w.\-]{1,40}}/v/{v:\d{1,3}}.m3u8", iptv_live)
