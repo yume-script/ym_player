@@ -1655,6 +1655,14 @@ def test_guide_shows_stream_origin(page, server, upstream):
     page.evaluate("window._pl.stop()")
     assert row.locator(".via-tag").inner_text() == "127.0.0.1"
     assert page.evaluate("() => localStorage.getItem('yp_iptv_pick')") == "{}"
+    # 출처 고르기는 글자가 있는 곳까지만 - 그 오른쪽 빈 곳을 누르면 채널 재생 (고르는 창 안 뜸)
+    btn = row.locator(".via-pick").bounding_box()
+    box = row.bounding_box()
+    assert btn["x"] + btn["width"] < box["x"] + box["width"] * 0.6, (btn, box)
+    page.mouse.click(btn["x"] + btn["width"] + 30, btn["y"] + btn["height"] / 2)
+    page.wait_for_function("() => window._pl.pb && window._pl.pb.channel && window._pl.pb.channel.name === '뉴스 채널'")
+    assert page.locator(".modal .src-pick").count() == 0
+    page.evaluate("window._pl.stop()")
 
 
 def test_live_tv_list_and_embedded_player(page, server, upstream):
