@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 271,
+        "version": "1.4.11",
+        "date": "2026-12-09",
+        "title": "IPTV 채널 합치기를 alive 기준으로 - 같은 채널 id의 채널은 한 목록 안에서도 하나로(재생 중 표시가 둘에 켜지던 것), KBS 2TV = KBS2"
+    },
+    {
         "pr": 270,
         "version": "1.4.10",
         "date": "2026-12-09",

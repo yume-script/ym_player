@@ -342,6 +342,35 @@ def test_merge_channels_dedupes_and_keeps_alternates():
     assert merged[1]["alts"] == [] and len({c["id"] for c in merged}) == 3
 
 
+def test_merge_channels_same_id_and_alive_identity():
+    """한 목록 안에서도 채널 id가 같으면 하나로 (재생 중 표시가 둘에 같이 켜지던 것), 'KBS 2TV' = 'KBS2',
+    alive 채널이 합쳐지면 id·이름·tvg-id·로고는 alive 것"""
+    def via(chans, v):
+        for c in chans:
+            c["via"] = v
+        return chans
+    zen = via(iptv.parse_m3u('#EXTINF:-1 tvg-id="ytn.zen",YTN\nhttp://z/ytn\n', "TV", "s"), "zenpark76.m3u")
+    alive = via(iptv.parse_m3u('#EXTINF:-1 tvg-id="YTN" tvg-logo="http://a/ytn.png" tvg-chno="24",YTN\nhttp://a/ytn1\n'
+                               '#EXTINF:-1 tvg-id="KBS2",KBS 2TV\nhttp://a/kbs2\n'
+                               '#EXTINF:-1 tvg-id="YTN",YTN\nhttp://a/ytn2\n'          # 같은 목록 안, 같은 id
+                               '#EXTINF:-1 tvg-id="YTN2",YTN2\nhttp://a/ytn2tv\n', "TV", "s"), "alive")
+    builtin = [{"tvg_id": "", "name": "KBS2", "url": "/api/iptv/s/live/kbs/12", "kind": "hls", "relay": True, "via": "내장 KBS",
+                "id": "s:live:kbs:12", "group": "KBS 온에어", "logo": "", "chno": ""},
+               {"tvg_id": "", "name": "YTN", "url": "/api/iptv/s/live/wavve/ytn", "kind": "hls", "relay": True, "via": "내장 웨이브",
+                "id": "s:live:wavve:ytn", "group": "웨이브 라이브", "logo": "", "chno": ""}]
+    merged = iptv.merge_channels([zen, alive, builtin])
+    assert [c["name"] for c in merged] == ["YTN", "KBS 2TV", "YTN2"]
+    ytn, kbs2 = merged[0], merged[1]
+    assert ytn["id"] == "s:YTN" and ytn["tvg_id"] == "YTN" and ytn["logo"] == "http://a/ytn.png" and ytn["chno"] == "24"
+    assert [a["url"] for a in ytn["alts"]] == ["http://a/ytn1", "http://a/ytn2", "/api/iptv/s/live/wavve/ytn"]
+    assert kbs2["id"] == "s:KBS2" and [a["url"] for a in kbs2["alts"]] == ["/api/iptv/s/live/kbs/12"]
+    assert len({c["id"] for c in merged}) == len(merged) and all("_alive_id" not in c for c in merged)
+    # 출처 순서(기본: 내장 -> 멀티캐스트 -> alive -> 그 밖)로 첫 주소가 바뀌어도 id·이름은 alive 것
+    iptv.apply_priority(merged)
+    assert ytn["url"] == "/api/iptv/s/live/wavve/ytn" and ytn["id"] == "s:YTN" and kbs2["url"] == "/api/iptv/s/live/kbs/12"
+    assert iptv.merge_key("EBS 1TV") == iptv.merge_key("ebs1") and iptv.merge_key("YTN2") == "ytn2"
+
+
 def test_merge_epg_and_url_list():
     one = {"names": {"kbs1": "K"}, "icons": {}, "programmes": {"K": [[1, 2, "a", "", ""]]}}
     two = {"names": {"kbs1": "X", "mbc": "M"}, "icons": {"M": "i"}, "programmes": {"K": [[9, 9, "b", "", ""]], "M": []}}
