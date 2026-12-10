@@ -58,6 +58,7 @@ sudo systemctl enable --now ym_player
 | `MP_HOST` / `MP_PORT` | `127.0.0.1` / `8899` | 집 안 TV·폰에서 보려면 `MP_HOST=0.0.0.0` |
 | `MP_USER` / `MP_PASSWORD` | (없음) | 사용자가 아직 없을 때 이 아이디/비밀번호로 **첫 관리자**를 만듭니다 (없으면 첫 접속 화면에서 만듦) |
 | `MP_DATA_DIR` | `ym_player/data` | 설정 파일(`config.json`) 위치. git에 안 올라감 |
+| `MP_TRUSTED_PROXIES` | `127.0.0.1,::1` | 리버스 프록시 주소(쉼표로 IP·CIDR). 이 주소에서 온 요청만 `X-Forwarded-For`로 **진짜 접속 IP**를 봅니다 (로그인 실패 제한이 사람마다 따로 걸리게). 도커 bridge 뒤의 프록시면 예: `172.16.0.0/12` |
 
 ### 로그인과 사용자
 

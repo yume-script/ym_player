@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 280,
+        "version": "1.4.20",
+        "date": "2026-12-10",
+        "title": "로그인 보안 손질 - 비밀번호 확인이 다른 재생을 멈추지 않게, 리버스 프록시 뒤에서 진짜 접속 IP로 실패 제한(MP_TRUSTED_PROXIES), https 프록시 뒤 쿠키에 Secure, 비밀번호 바꾸기도 실패 제한"
+    },
+    {
         "pr": 279,
         "version": "1.4.19",
         "date": "2026-12-10",

@@ -32,6 +32,7 @@ import collections
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import logging
 import re
@@ -273,6 +274,62 @@ def _ext_rewrite(request, resp, xt):
         out.append(line)
     resp.text = "\n".join(out) + "\n"
     return resp
+
+
+def _trusted_proxies(raw=None):
+    """MP_TRUSTED_PROXIES (쉼표로 IP·CIDR, 기본 127.0.0.1,::1) -> 네트워크 목록. 이 주소에서 온 요청만 X-Forwarded-For를 믿는다"""
+    raw = os.environ.get("MP_TRUSTED_PROXIES", "127.0.0.1,::1") if raw is None else raw
+    nets = []
+    for part in str(raw).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            log.warning("MP_TRUSTED_PROXIES의 '%s'는 IP·CIDR이 아니라 무시합니다.", part)
+    return nets
+
+
+_TRUSTED = {}   # 환경변수 값 -> 네트워크 목록 (요청마다 다시 풀지 않게)
+
+
+def _is_trusted(ip):
+    raw = os.environ.get("MP_TRUSTED_PROXIES", "127.0.0.1,::1")
+    if raw not in _TRUSTED:
+        _TRUSTED.clear()
+        _TRUSTED[raw] = _trusted_proxies(raw)
+    try:
+        addr = ipaddress.ip_address(str(ip or "").strip())
+    except ValueError:
+        return False
+    if addr.version == 6 and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    return any(addr in net for net in _TRUSTED[raw] if net.version == addr.version)
+
+
+def client_ip(request):
+    """요청한 사람의 IP. 믿는 프록시(MP_TRUSTED_PROXIES)에서 온 요청이면 X-Forwarded-For를 오른쪽부터 거슬러
+    믿는 프록시가 아닌 첫 주소 (왼쪽 값은 아무나 써 넣을 수 있어서 쓰지 않는다)"""
+    ip = request.remote or ""
+    if not _is_trusted(ip):
+        return ip or "?"
+    hops = [h.strip() for h in ",".join(request.headers.getall("X-Forwarded-For", [])).split(",") if h.strip()]
+    for hop in reversed(hops):
+        if not _is_trusted(hop):
+            try:
+                return str(ipaddress.ip_address(hop))
+            except ValueError:
+                return ip or "?"   # 모양이 틀린 값 - 믿지 않고 프록시 주소로
+    return (hops[0] if hops else ip) or "?"
+
+
+def request_is_https(request):
+    """https로 들어온 요청인가 (https 리버스 프록시 뒤면 X-Forwarded-Proto). 쿠키의 Secure를 정할 때만 쓰므로
+    누가 머리를 꾸며도 자기 쿠키가 https에서만 가게 될 뿐이다"""
+    if request.secure:
+        return True
+    return request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower() == "https"
 
 
 def _activity_token_ok(request):
@@ -922,7 +979,7 @@ async def ext_token(request):
     """POST /api/ext/token {path} -> {url: 토큰을 붙인 절대 주소, hours} - [VLC로 열기]"""
     if request.get("ext"):
         raise web.HTTPForbidden(text="로그인이 필요합니다.")
-    body = await request.json()
+    body = await _json_body(request)
     path = str(body.get("path") or "")
     try:
         scopes = ext_scopes_for(path)
@@ -4670,7 +4727,7 @@ async def tg_progress(request, tg):
 # ---------------------------------------------------------------------------
 def _set_session(request, resp, user, remember):
     resp.set_cookie(auth.COOKIE, auth.make_token(user, remember), httponly=True, samesite="Lax",
-                    secure=request.secure, path="/", max_age=auth.REMEMBER_SEC if remember else None)
+                    secure=request_is_https(request), path="/", max_age=auth.REMEMBER_SEC if remember else None)
     return resp
 
 
@@ -4684,17 +4741,27 @@ async def auth_state(request):
                               "user": auth.public_user(user) if user else None})
 
 
-async def auth_login(request):
-    ip = request.remote or "?"
-    if auth.throttled(ip):
-        return _json_error(429, "로그인 실패가 너무 많습니다. 10분 뒤에 다시 시도하세요.")
-    body = await _json_body(request)
-    user = auth.verify_password(body.get("username"), str(body.get("password") or ""))
-    if not user:
-        auth.record_failure(ip)
+async def _verify_password(key, name, password):
+    """비밀번호 확인 (실패 제한 포함). PBKDF2 계산은 스레드에서 - 이벤트 루프(다른 사람의 재생)를 막지 않게.
+    확인 전에 실패로 먼저 적어 둔다 (동시에 여러 번 보내 제한을 넘기지 못하게) - 맞으면 지운다. 막혔으면 None 대신 False"""
+    if auth.throttled(key):
+        return False
+    auth.record_failure(key)
+    user = await asyncio.to_thread(auth.verify_password, name, password)
+    if user:
+        auth.clear_failures(key)
+    else:
         await asyncio.sleep(0.5)  # 무작위 대입을 느리게
+    return user
+
+
+async def auth_login(request):
+    body = await _json_body(request)
+    user = await _verify_password(client_ip(request), body.get("username"), str(body.get("password") or ""))
+    if user is False:
+        return _json_error(429, "로그인 실패가 너무 많습니다. 10분 뒤에 다시 시도하세요.")
+    if not user:
         return _json_error(401, "아이디 또는 비밀번호가 틀렸습니다.")
-    auth.clear_failures(ip)
     return _set_session(request, web.json_response({"success": True, "user": auth.public_user(user)}),
                         user, bool(body.get("remember")))
 
@@ -4727,7 +4794,10 @@ async def auth_password(request):
     """내 비밀번호 바꾸기 (지금 비밀번호 확인). 바꾸면 다른 기기의 로그인은 끊기고 이 기기는 새 쿠키."""
     body = await _json_body(request)
     name = username(request)
-    if not auth.verify_password(name, str(body.get("current") or "")):
+    ok = await _verify_password(f"pw:{name.lower()}", name, str(body.get("current") or ""))
+    if ok is False:
+        return _json_error(429, "비밀번호 확인 실패가 너무 많습니다. 10분 뒤에 다시 시도하세요.")
+    if not ok:
         return _json_error(400, "지금 비밀번호가 틀렸습니다.")
     try:
         auth.update_user(name, password=str(body.get("new") or ""))
@@ -5377,7 +5447,7 @@ async def activity_get(request):
 async def activity_report(request):
     """POST /api/activity/report {event: stall|retry, kind: plex|telegram|live} - 재생기가 버벅임을 알린다 (로그인한 사용자)"""
     body = await _json_body(request)
-    ok = request.app[ACTIVITY].report(username(request) or (request.remote or ""), str(body.get("event") or ""), str(body.get("kind") or ""))
+    ok = request.app[ACTIVITY].report(username(request) or client_ip(request), str(body.get("event") or ""), str(body.get("kind") or ""))
     return web.json_response({"success": ok})
 
 

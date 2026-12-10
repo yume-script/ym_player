@@ -7,7 +7,8 @@
 - 처음 실행: 사용자가 하나도 없으면
     * MP_USER/MP_PASSWORD 환경변수가 있으면 그걸로 관리자를 만든다 (예전 기본 인증 설정을 그대로 옮김)
     * 없으면 로그인 화면이 "관리자 계정 만들기"로 바뀐다
-- 로그인 실패가 IP마다 10분에 10번을 넘으면 잠시 막는다.
+- 로그인 실패가 IP마다 10분에 10번을 넘으면 잠시 막는다 (리버스 프록시 뒤면 MP_TRUSTED_PROXIES로 진짜 IP를 본다 - server.client_ip).
+  비밀번호 바꾸기의 "지금 비밀번호" 확인도 사용자마다 같은 제한.
 - 볼 수 있는 범위(access): None이면 전부. {"sources": [소스id...], "libraries": {소스id: [key...]}}
   key는 Plex면 라이브러리 섹션 key, 텔레그램이면 채널 id. libraries에 없는 소스는 그 소스의 전부.
   관리자는 항상 전부.
@@ -28,12 +29,14 @@ COOKIE = "ymp_session"
 SESSION_SEC = 12 * 3600            # "로그인 유지"를 안 켰을 때 (브라우저를 닫아도 서버 쪽 만료는 12시간)
 REMEMBER_SEC = 30 * 24 * 3600      # "로그인 유지"
 ITERATIONS = 200_000
+ITERATIONS_MIN, ITERATIONS_MAX = 10_000, 2_000_000   # 백업에서 온 값의 범위 (너무 크면 로그인마다 서버가 멈춤)
 ROLES = ("admin", "user")
 FAIL_WINDOW_SEC = 600
 FAIL_LIMIT = 10
+FAIL_KEYS_MAX = 10_000   # 실패 기록을 남기는 IP·사용자 수 (넘으면 오래된 것부터 정리 - 메모리가 끝없이 늘지 않게)
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.@가-힣-]{2,32}$")
 
-_lock = threading.Lock()
+_lock = threading.RLock()   # (사용자 파일 읽기-고치기-저장을 한 번에 묶으려고 다시 들어갈 수 있게)
 _fails = {}  # ip -> [실패 시각...]
 
 
@@ -141,40 +144,42 @@ def _new_secret_fields(password):
 
 
 def create_user(username, password, role="user"):
-    username = str(username or "").strip()
-    if not USERNAME_RE.match(username):
-        raise AuthError("아이디는 2~32자의 영문/숫자/한글과 _ . @ - 만 쓸 수 있습니다.")
-    if role not in ROLES:
-        raise AuthError("알 수 없는 권한입니다.")
-    _check_password_rules(password)
-    users = load_users()
-    if any(u["username"].lower() == username.lower() for u in users):
-        raise AuthError("이미 있는 아이디입니다.")
-    user = {"username": username, "role": role, **_new_secret_fields(password), "created": int(time.time())}
-    users.append(user)
-    save_users(users)
-    return public_user(user)
+    with _lock:
+        username = str(username or "").strip()
+        if not USERNAME_RE.match(username):
+            raise AuthError("아이디는 2~32자의 영문/숫자/한글과 _ . @ - 만 쓸 수 있습니다.")
+        if role not in ROLES:
+            raise AuthError("알 수 없는 권한입니다.")
+        _check_password_rules(password)
+        users = load_users()
+        if any(u["username"].lower() == username.lower() for u in users):
+            raise AuthError("이미 있는 아이디입니다.")
+        user = {"username": username, "role": role, **_new_secret_fields(password), "created": int(time.time())}
+        users.append(user)
+        save_users(users)
+        return public_user(user)
 
 
 def update_user(username, password=None, role=None, acting=None, access=False):
     """비밀번호/권한 변경. 마지막 관리자를 일반 사용자로 내리는 건 막는다."""
-    users = load_users()
-    user = next((u for u in users if u["username"].lower() == str(username).lower()), None)
-    if not user:
-        raise AuthError("없는 사용자입니다.")
-    if role is not None:
-        if role not in ROLES:
-            raise AuthError("알 수 없는 권한입니다.")
-        if user["role"] == "admin" and role != "admin" and sum(u["role"] == "admin" for u in users) <= 1:
-            raise AuthError("관리자가 한 명은 있어야 합니다.")
-        user["role"] = role
-    if password is not None:
-        _check_password_rules(password)
-        user.update(_new_secret_fields(password))  # pw_ver가 바뀌어 다른 기기의 기존 로그인은 끊긴다
-    if access is not False:
-        user["access"] = clean_access(access)
-    save_users(users)
-    return public_user(user)
+    with _lock:
+        users = load_users()
+        user = next((u for u in users if u["username"].lower() == str(username).lower()), None)
+        if not user:
+            raise AuthError("없는 사용자입니다.")
+        if role is not None:
+            if role not in ROLES:
+                raise AuthError("알 수 없는 권한입니다.")
+            if user["role"] == "admin" and role != "admin" and sum(u["role"] == "admin" for u in users) <= 1:
+                raise AuthError("관리자가 한 명은 있어야 합니다.")
+            user["role"] = role
+        if password is not None:
+            _check_password_rules(password)
+            user.update(_new_secret_fields(password))  # pw_ver가 바뀌어 다른 기기의 기존 로그인은 끊긴다
+        if access is not False:
+            user["access"] = clean_access(access)
+        save_users(users)
+        return public_user(user)
 
 
 def clean_backup_users(raw):
@@ -196,6 +201,8 @@ def clean_backup_users(raw):
             iterations = int(u.get("iterations") or ITERATIONS)
         except (KeyError, ValueError):
             raise AuthError(f"{name}: 비밀번호 해시가 없습니다.")
+        if not ITERATIONS_MIN <= iterations <= ITERATIONS_MAX:
+            raise AuthError(f"{name}: 비밀번호 해시 반복 횟수가 올바르지 않습니다 ({iterations}).")
         seen.add(name.lower())
         out.append({"username": name, "role": u["role"], "salt": str(u["salt"]), "hash": str(u["hash"]),
                     "iterations": iterations, "pw_ver": str(u.get("pw_ver") or secrets.token_hex(4)),
@@ -206,15 +213,16 @@ def clean_backup_users(raw):
 
 
 def delete_user(username, acting=None):
-    users = load_users()
-    user = next((u for u in users if u["username"].lower() == str(username).lower()), None)
-    if not user:
-        raise AuthError("없는 사용자입니다.")
-    if acting and acting.lower() == user["username"].lower():
-        raise AuthError("자기 자신은 지울 수 없습니다.")
-    if user["role"] == "admin" and sum(u["role"] == "admin" for u in users) <= 1:
-        raise AuthError("관리자가 한 명은 있어야 합니다.")
-    save_users([u for u in users if u is not user])
+    with _lock:
+        users = load_users()
+        user = next((u for u in users if u["username"].lower() == str(username).lower()), None)
+        if not user:
+            raise AuthError("없는 사용자입니다.")
+        if acting and acting.lower() == user["username"].lower():
+            raise AuthError("자기 자신은 지울 수 없습니다.")
+        if user["role"] == "admin" and sum(u["role"] == "admin" for u in users) <= 1:
+            raise AuthError("관리자가 한 명은 있어야 합니다.")
+        save_users([u for u in users if u is not user])
 
 
 def verify_password(username, password):
@@ -327,7 +335,13 @@ def throttled(ip):
 
 
 def record_failure(ip):
-    _fails.setdefault(ip, []).append(time.time())
+    now = time.time()
+    if ip not in _fails and len(_fails) >= FAIL_KEYS_MAX:
+        for k in [k for k, v in _fails.items() if not v or now - v[-1] >= FAIL_WINDOW_SEC]:
+            del _fails[k]
+        while len(_fails) >= FAIL_KEYS_MAX:          # 그래도 많으면 가장 먼저 들어온 것부터
+            del _fails[next(iter(_fails))]
+    _fails.setdefault(ip, []).append(now)
 
 
 def clear_failures(ip):
