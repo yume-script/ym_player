@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 281,
+        "version": "1.4.21",
+        "date": "2026-12-10",
+        "title": "스트림 중계 보안 - 관리자가 아닌 사용자·VLC 재생 토큰은 서버 안쪽·집 안 주소를 중계하지 않음 (소스로 넣은 주소·IPTV 채널은 그대로, MP_STREAM_ALLOW로 더 허락)"
+    },
+    {
         "pr": 280,
         "version": "1.4.20",
         "date": "2026-12-10",

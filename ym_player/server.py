@@ -43,10 +43,10 @@ import shutil
 import time
 from urllib.parse import quote, urlencode, urljoin, urlparse
 
-from aiohttp import ClientError, ClientSession, ClientTimeout, web
+from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, web
 from yarl import URL
 
-from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, dlna, dvr, epgmaker, folder_watch, iptv, kradio, livetv, mcp, media_cache, memtrim, mp4cache, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates, wavve
+from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, dlna, dvr, epgmaker, folder_watch, iptv, kradio, livetv, mcp, media_cache, memtrim, mp4cache, netguard, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates, wavve
 
 log = logging.getLogger("ym_player")
 
@@ -176,6 +176,8 @@ def setup_file_log():
 STARTED = time.time()
 
 HTTP = web.AppKey("http", ClientSession)
+HTTP_GUARDED = web.AppKey("http_guarded", ClientSession)   # 관리자가 아닌 사람의 스트림 중계용 - 안쪽 주소는 열지 않음 (netguard.py)
+STREAM_POLICY = web.AppKey("stream_policy", netguard.Policy)
 CHAT_FINDER = web.AppKey("chat_finder", chatfind.ChatFinder)   # IPTV 채팅 패널 주소 찾기 (공개 주소만 여는 따로 된 연결)
 CHANNEL_CACHE = web.AppKey("channel_cache", dict)
 EPG_CACHE = web.AppKey("epg_cache", dict)
@@ -1708,8 +1710,13 @@ async def stream_probe(request):
     if request.query.get("ck"):
         headers["Cookie"] = request.query["ck"]
     try:
-        async with request.app[HTTP].get(target, headers=headers, allow_redirects=True,
-                                         timeout=ClientTimeout(total=12, sock_connect=8)) as up:
+        up = await _stream_get(request, target, headers, ClientTimeout(total=12, sock_connect=8))
+    except netguard.Blocked as e:
+        return _json_error(403, str(e))
+    except Exception as e:  # noqa: BLE001 - 연결 실패 종류가 많다
+        return web.json_response({"kind": "", "status": 0, "error": f"{type(e).__name__}: {e}"[:300]})
+    try:
+        async with up:
             head = b""
             if up.status < 400:
                 async def grab():
@@ -1730,6 +1737,97 @@ async def stream_probe(request):
         return web.json_response({"kind": "", "status": 0, "error": f"{type(e).__name__}: {e}"[:300]})
 
 
+def _stream_guarded(request):
+    """이 요청의 중계는 안쪽 주소를 막아야 하나: 관리자가 아니거나 외부 앱 재생 토큰(?xt=)으로 온 것"""
+    return bool(request.get("ext")) or not is_admin(request)
+
+
+_REDIRECTS = (301, 302, 303, 307, 308)
+
+
+async def _stream_get(request, target, headers, timeout, max_redirects=10):
+    """중계할 주소 받기. 막아야 하는 요청이면 리다이렉트를 한 단계씩 따라가며 주소마다 검사하고(netguard.check_url),
+    호스트 이름은 안쪽 주소를 거르는 DNS로 연결한다 (HTTP_GUARDED). 관리자는 예전처럼 그대로"""
+    if not _stream_guarded(request):
+        return await request.app[HTTP].get(target, headers=headers, allow_redirects=True, timeout=timeout)
+    policy, session = request.app[STREAM_POLICY], request.app[HTTP_GUARDED]
+    url = target
+    for _ in range(max_redirects + 1):
+        try:
+            policy.check_url(url)
+            resp = await session.get(url, headers=headers, allow_redirects=False, timeout=timeout)
+        except (netguard.Blocked, ClientError):
+            if request.app[STREAM_WARMED]:
+                raise
+            await _warm_channel_lists(request.app)   # 채널 목록을 올린 뒤 한 번 더
+            policy.check_url(url)
+            resp = await session.get(url, headers=headers, allow_redirects=False, timeout=timeout)
+        loc = resp.headers.get("Location")
+        if resp.status not in _REDIRECTS or not loc:
+            return resp
+        resp.release()
+        url = str(resp.url.join(URL(loc)))
+    raise ClientError("리다이렉트가 너무 많습니다.")
+
+
+def _stream_allowed_hosts(app):
+    """집 안 주소여도 일반 사용자 중계를 허락하는 (호스트, 포트): 관리자가 넣은 소스의 http(s) 주소, IPTV 채널 목록의 주소,
+    MP_STREAM_ALLOW. 설정 파일·채널 목록이 바뀔 때만 다시 센다"""
+    cfg_path = config_store.CONFIG_FILE
+    try:
+        stamp = os.stat(cfg_path).st_mtime_ns
+    except OSError:
+        stamp = 0
+    cache = app[CHANNEL_CACHE]
+    key = (cfg_path, stamp, os.environ.get("MP_STREAM_ALLOW", ""), tuple(id(v) for v in cache.values()))
+    memo = _STREAM_ALLOW_MEMO.get(id(app))
+    if memo and memo[0] == key:
+        return memo[1]
+    hosts = set(netguard.env_allowed())
+
+    def walk(v):
+        if isinstance(v, str):
+            for m in _URL_IN_TEXT.finditer(v):   # (붙여 넣은 M3U 글 안의 주소도)
+                hp = netguard.host_port(m.group(0))
+                if hp:
+                    hosts.add(hp)
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+    walk(config_store.load().get("sources") or [])
+    for _at, data in list(cache.values()):
+        for ch in (data or {}).get("channels") or []:
+            for u in [ch, *(ch.get("alts") or [])]:
+                hp = netguard.host_port(u.get("url") or "")
+                if hp:
+                    hosts.add(hp)
+    _STREAM_ALLOW_MEMO.clear()   # (앱은 하나 - 테스트에서 여러 번 만들어도 마지막 것만)
+    _STREAM_ALLOW_MEMO[id(app)] = (key, hosts)
+    return hosts
+
+
+_STREAM_ALLOW_MEMO = {}   # id(app) -> (바뀜 표시, 허락하는 호스트)
+_URL_IN_TEXT = re.compile(r"https?://[^\s\"'<>]+")
+STREAM_WARMED = web.AppKey("stream_warmed", list)
+
+
+async def _warm_channel_lists(app):
+    """서버를 켠 뒤 처음 막힌 중계 한 번: IPTV 채널 목록을 기억에 올려(대개 디스크에 받아 둔 것) 그 안의 집 안 주소도 허락되게.
+    (채널 목록을 아직 아무도 안 연 채로 VLC·녹화가 집 안 채널을 부르는 경우)"""
+    if app[STREAM_WARMED]:
+        return
+    app[STREAM_WARMED].append(True)
+    for src in config_store.load().get("sources") or []:
+        if src.get("type") == "iptv" and src.get("enabled", True):
+            try:
+                await asyncio.wait_for(_iptv_channels_cached(app, src), timeout=20)
+            except Exception as e:  # noqa: BLE001 - 못 받으면 그 목록만 빠짐
+                log.info("중계 허락 목록: %s 채널 목록을 못 받음 (%s)", src.get("name"), e)
+
+
 async def _proxy(request, target, ua="", referer="", cookie=""):
     """target을 받아 그대로 넘긴다 (Range 그대로 - 탐색 가능, m3u8/mpd는 안 주소를 바꿔서)"""
     headers = {"User-Agent": ua or DEFAULT_UA}
@@ -1740,10 +1838,10 @@ async def _proxy(request, target, ua="", referer="", cookie=""):
     if "Range" in request.headers:
         headers["Range"] = request.headers["Range"]
 
-    session = request.app[HTTP]
     try:
-        upstream = await session.get(target, headers=headers, allow_redirects=True,
-                                     timeout=ClientTimeout(total=None, sock_connect=10, sock_read=30))
+        upstream = await _stream_get(request, target, headers, ClientTimeout(total=None, sock_connect=10, sock_read=30))
+    except netguard.Blocked as e:
+        return _json_error(403, str(e))
     except Exception as e:
         return _json_error(502, f"스트림 연결 실패: {type(e).__name__}: {e}")
 
@@ -5892,6 +5990,10 @@ async def _warm_up(app):
 
 async def _on_startup(app):
     app[HTTP] = ClientSession(auto_decompress=True)
+    app[STREAM_POLICY] = netguard.Policy(lambda: _stream_allowed_hosts(app))
+    app[STREAM_WARMED] = []
+    app[HTTP_GUARDED] = ClientSession(auto_decompress=True, connector=TCPConnector(
+        resolver=netguard.GuardResolver(app[STREAM_POLICY]), use_dns_cache=False))
     media_cache.STORE.configure(config_store.load().get("cache"))
     _apply_general(app, config_store.load().get("general"))
     shutil.rmtree(_hls_root(), ignore_errors=True)  # 지난번에 남은 HLS 변환 파일
@@ -5965,6 +6067,8 @@ async def _on_cleanup(app):
     await app[DVR].close()   # (녹화 중인 ffmpeg는 재생목록을 마무리하고 끝냄 - 다시 켜면 이어서)
     app[UDP].close()
     await app[HTTP].close()
+    if HTTP_GUARDED in app:
+        await app[HTTP_GUARDED].close()
     await app[BOOKOASIS].close()
     await app[SHYNI].close()
     for tg in list(app[TELEGRAM].values()):
