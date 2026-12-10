@@ -10,7 +10,7 @@ import { player } from '../player.js';
 import { channelHealth, isFavorite, toggleFavorite, channelSources, pickedSource, setPickedSource } from '../providers/iptv.js';
 import { emptyState, loading } from '../cards.js';
 import { iptvM3uDialog } from '../extapp.js';
-import { canRecord, loadDvr, onDvrChange, programDialog, recMark } from '../dvr.js';
+import { DVR_BACK_KEY, canRecord, dvrCached, loadDvr, onDvrChange, programDialog, recMark } from '../dvr.js';
 
 const PX_PER_MIN = 6;
 const SLOT_MIN = 30;
@@ -47,6 +47,21 @@ function vlcButton(providers, cls) {
         return dlg;
     };
     return h('button', { class: `${cls} ext-m3u`, title: 'VLC·IPTV 앱에서 여는 채널 목록(M3U) 받기', on: { click: pick } }, icon('list'), ' VLC');
+}
+
+/** [녹화] - 녹화 목록(#/dvr)으로. 녹화 중인 게 있으면 개수를 붙인다. 돌아올 곳으로 지금 화면을 기억해 둔다 */
+function dvrButton(cls, ctx) {
+    const badge = h('span', { class: 'dvr-count' });
+    const paint = () => {
+        const n = ((dvrCached() || {}).recs || []).filter((r) => r.status === 'recording').length;
+        badge.textContent = n ? `● ${n}` : '';
+        badge.hidden = !n;
+    };
+    paint();
+    ctx.onLeave(onDvrChange(paint));
+    return h('a', { class: `${cls} dvr-link`, href: '#/dvr', title: '녹화 중 / 예약 / 녹화한 것 / 매회 녹화',
+        on: { click: () => { try { sessionStorage.setItem(DVR_BACK_KEY, location.hash); } catch (e) { /* 없어도 됨 */ } } } },
+    icon('circle-dot'), ' 녹화', badge);
 }
 
 function hostOf(url) {
@@ -149,6 +164,7 @@ export async function renderLive(main, [onlyPid], _query, ctx) {
                 h('label', { class: 'check' }, offChk, ' 안 나온 채널 숨기기'),
                 h('button', { class: 'btn', title: '채널 목록 + 영상으로 보기', on: { click: () => setView('tv') } }, icon('table-columns'), ' 채널 + 영상'),
                 h('button', { class: 'btn', title: '재생목록/편성표 다시 받기', on: { click: reload } }, icon('rotate-right')),
+                dvrButton('btn', ctx),
                 vlcButton(providers, 'btn'),
                 countEl, epgEl)),
         scroller));
@@ -353,6 +369,7 @@ async function renderTv(main, o) {
             h('h1', {}, icon('tower-broadcast'), onlyPid ? ` ${providers[0].name}` : ' 라이브 TV'),
             h('button', { class: 'btn btn-sm', title: '시간표(편성표)로 보기', on: { click: () => setView('guide') } }, icon('calendar-days'), ' 편성표'),
             h('button', { class: 'btn btn-sm', title: '재생목록/편성표 다시 받기', on: { click: reload } }, icon('rotate-right')),
+            dvrButton('btn btn-sm', ctx),
             vlcButton(providers, 'btn btn-sm')),
         h('label', { class: 'ltv-search' }, icon('magnifying-glass'), searchIn),
         groupSel,

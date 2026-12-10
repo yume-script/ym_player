@@ -121,6 +121,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 279,
+        "version": "1.4.19",
+        "date": "2026-12-10",
+        "title": "녹화 메뉴를 사이드바에서 IPTV 편성표 위쪽 [녹화] 단추로 옮김 - 녹화 중이면 개수 표시, 녹화 화면에서 [편성표]로 돌아가기"
+    },
+    {
         "pr": 278,
         "version": "1.4.18",
         "date": "2026-12-09",

@@ -9,6 +9,7 @@ import { loadMyTheme, openThemeDialog } from './theme.js';
 import { initVersionNotice } from './notice.js';
 import { initTicker } from './ticker.js';
 import { initViewMode } from './viewmode.js';
+import { DVR_BACK_KEY } from './dvr.js';
 import { renderHome } from './views/home.js';
 import { renderLibrary } from './views/library.js';
 import { renderDetail } from './views/detail.js';
@@ -95,7 +96,9 @@ function scopeSearch(path, query) {
 }
 
 function highlightNav() {
-    const here = location.hash || '#/home';
+    let here = location.hash || '#/home';
+    // 녹화 화면은 사이드바에 줄이 없다 - [녹화]를 누른 IPTV 소스를 켜 둔다
+    if (here.startsWith('#/dvr')) { try { here = sessionStorage.getItem(DVR_BACK_KEY) || here; } catch (e) { /* 없어도 됨 */ } }
     let activeGroup = null;
     nav.querySelectorAll('a').forEach((a) => {
         const href = a.getAttribute('href');
@@ -211,7 +214,7 @@ async function finishNavEdit(save, reset = false) {
 async function buildNav() {
     clear(nav);
     nav.appendChild(navLink('#/home', 'house', '홈'));
-    if (registry.ofKind('iptv').length) nav.appendChild(navLink('#/dvr', 'circle-dot', '녹화'));   // 라이브 TV 녹화·타임시프트
+    // 녹화(#/dvr)는 사이드바가 아니라 IPTV 편성표 위쪽의 [녹화] 단추로 연다 (views/live.js)
     // (모든 IPTV를 합친 편성표 #/live는 사이드바에서 뺐다 - IPTV 소스마다 줄이 있어서 겹침. 주소로는 그대로 열림)
 
     // 넷플릭스처럼 사이드바에는 소스만 한 줄씩 - 라이브러리(텔레그램 채널 등)는 그 화면 위쪽 칩으로 고른다 (views/library.js).

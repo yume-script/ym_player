@@ -1658,3 +1658,8 @@ body.nav-editing .nav-group.nav-single .nav-items { display: block; }
     .dvr-btns { width: 100%; justify-content: flex-start; }
 }
 .dvr-body .notice.error { color: var(--danger); margin-bottom: 1rem; }
+
+/* IPTV 편성표 위쪽 [녹화] 단추 (#/dvr) - 녹화 중이면 개수 */
+.dvr-link { text-decoration: none; }
+.dvr-link .fa-circle-dot { color: var(--danger); }
+.dvr-count { margin-left: 0.35rem; font-size: 0.7rem; font-weight: 700; padding: 0 0.35rem; border-radius: 4px; background: var(--danger); color: #fff; }

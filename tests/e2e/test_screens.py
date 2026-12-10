@@ -2154,7 +2154,13 @@ def test_dvr_record_and_timeshift(page, server, upstream):
     js_modules(page)
     page.evaluate("window._pl.stop()")
 
-    page.goto(server + "/#/dvr")
+    # 녹화 화면은 사이드바가 아니라 IPTV 화면 위쪽 [녹화] 단추로 연다 (녹화 중이면 개수)
+    assert page.locator("nav a[href='#/dvr']").count() == 0
+    dvr_btn = page.locator(".page.live a.dvr-link").first
+    page.wait_for_function("() => (document.querySelector('.page.live a.dvr-link .dvr-count') || {}).textContent === '● 1'", timeout=10000)
+    dvr_btn.click()
+    page.wait_for_url("**/#/dvr")
+    assert page.locator(".dvr-page a.btn:has-text('편성표')").get_attribute("href") == "#/live/dv1"
     row = page.locator(".dvr-row.recording:has-text('녹화채널')")
     row.wait_for(timeout=10000)
     assert "● 녹화 중" in row.inner_text()

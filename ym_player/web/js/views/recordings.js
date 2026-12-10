@@ -2,7 +2,8 @@
 // 녹화 중인 것도 [처음부터]로 바로 볼 수 있다 (타임시프트 - dvr.js playRec)
 import { h, icon, clear, api, toast, modal, fmtHM, fmtClock } from '../util.js';
 import { emptyState, loading } from '../cards.js';
-import { refreshDvr, playRec, stopRec, deleteRec } from '../dvr.js';
+import { DVR_BACK_KEY, refreshDvr, playRec, stopRec, deleteRec } from '../dvr.js';
+import { registry } from '../providers/index.js';
 
 const DAY = '일월화수목금토';
 
@@ -23,6 +24,15 @@ function logoOf(rec) {
         : icon('tv'));
 }
 
+/** 돌아갈 IPTV 화면 - [녹화]를 누른 곳 (없으면 첫 IPTV 소스) */
+function backHash() {
+    let back = '';
+    try { back = sessionStorage.getItem(DVR_BACK_KEY) || ''; } catch (e) { /* 없어도 됨 */ }
+    if (back.startsWith('#/live')) return back;
+    const p = registry.ofKind('iptv')[0];
+    return p ? `#/live/${p.id}` : '#/live';
+}
+
 export async function renderRecordings(main, _params, _query, ctx) {
     main.appendChild(loading('녹화 목록을 불러오는 중...'));
     let data;
@@ -39,6 +49,7 @@ export async function renderRecordings(main, _params, _query, ctx) {
         h('div', { class: 'page-head' },
             h('h1', {}, icon('circle-dot'), ' 녹화'),
             h('div', { class: 'toolbar' },
+                h('a', { class: 'btn', href: backHash(), title: '편성표로 돌아가기' }, icon('arrow-left'), ' 편성표'),
                 h('button', { class: 'btn', title: '다시 불러오기', on: { click: () => ctx.rerender() } }, icon('rotate-right')),
                 admin ? h('button', { class: 'btn', on: { click: () => settingsDialog(data, ctx) } }, icon('gear'), ' 녹화 설정') : null)),
         body));
