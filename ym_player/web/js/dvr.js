@@ -3,6 +3,9 @@
 import { api, h, icon, toast, modal, fmtHM } from './util.js';
 import { registry } from './providers/index.js';
 
+/** 녹화 화면에서 [편성표]로 돌아갈 곳 (sessionStorage 키) - [녹화]를 누른 IPTV 화면 */
+export const DVR_BACK_KEY = 'ym.dvr.back';
+
 let cache = null;          // 마지막으로 받은 /api/dvr
 let loading = null;
 const listeners = new Set();
