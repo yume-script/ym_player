@@ -58,6 +58,7 @@ sudo systemctl enable --now ym_player
 | `MP_HOST` / `MP_PORT` | `127.0.0.1` / `8899` | 집 안 TV·폰에서 보려면 `MP_HOST=0.0.0.0` |
 | `MP_USER` / `MP_PASSWORD` | (없음) | 사용자가 아직 없을 때 이 아이디/비밀번호로 **첫 관리자**를 만듭니다 (없으면 첫 접속 화면에서 만듦) |
 | `MP_DATA_DIR` | `ym_player/data` | 설정 파일(`config.json`) 위치. git에 안 올라감 |
+| `MP_STREAM_ALLOW` | (없음) | 일반 사용자의 스트림 중계(`/api/stream`)에 더 허락할 집 안 주소 (쉼표로 `호스트` 또는 `호스트:포트`). 소스로 넣은 주소·IPTV 채널 목록의 주소는 따로 적지 않아도 됩니다 |
 | `MP_TRUSTED_PROXIES` | `127.0.0.1,::1` | 리버스 프록시 주소(쉼표로 IP·CIDR). 이 주소에서 온 요청만 `X-Forwarded-For`로 **진짜 접속 IP**를 봅니다 (로그인 실패 제한이 사람마다 따로 걸리게). 도커 bridge 뒤의 프록시면 예: `172.16.0.0/12` |
 
 ### 로그인과 사용자
@@ -290,7 +291,7 @@ ym_player/                       저장소 루트
 | `GET/PUT /api/config` | 소스 목록. Plex 토큰은 내려주지 않고 `has_token`만. 토큰 칸이 비면 기존 토큰 유지 |
 | `GET /api/iptv/{id}/channels` | M3U를 받아 채널 JSON으로 (10분 캐시, `?refresh=1`) |
 | `GET /api/iptv/{id}/epg` | XMLTV를 받아 **지금 −3시간 ~ +24시간**만 JSON으로 (30분 캐시) |
-| `GET /api/stream?url=&ua=&ref=` | CORS·혼합콘텐츠로 막힌 스트림 중계. `.m3u8`이면 안의 주소(세그먼트·키·하위 목록)도 전부 중계 주소로 바꿈 |
+| `GET /api/stream?url=&ua=&ref=` | CORS·혼합콘텐츠로 막힌 스트림 중계. `.m3u8`이면 안의 주소(세그먼트·키·하위 목록)도 전부 중계 주소로 바꿈. 관리자가 아닌 사용자와 외부 앱 재생 토큰은 공인 주소만 (서버 안쪽·집 안 주소는 소스로 넣은 호스트:포트와 `MP_STREAM_ALLOW`만, 리다이렉트도 단계마다 검사) |
 | `GET /api/dvr` · `POST /api/dvr/recs` · `POST /api/dvr/rules` | 녹화 목록·예약(`now: true`면 지금 녹화)·매회 녹화 규칙 (걸기·지우기·설정은 관리자) |
 | `GET /api/dvr/recs/{id}/index.m3u8` · `download` | 녹화 재생(녹화 중이면 받은 데까지, 타임시프트) · 이어 붙인 `.ts` 받기 |
 | `/login`, `/api/auth/state · login · setup · logout · me · password` | 로그인 화면, 로그인/로그아웃, 첫 관리자 만들기, 내 비밀번호 변경 |

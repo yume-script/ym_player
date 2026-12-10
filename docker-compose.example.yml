@@ -11,6 +11,7 @@ services:
       MP_PASSWORD: change-me
       # MP_UPDATE_CHECK: "0"          # GitHub 새 버전 확인 끄기
       # MP_ACTIVITY_TOKEN: 긴임의값     # 재생 현황 API(부하 조절 봇)용
+      # MP_STREAM_ALLOW: 192.168.0.20:9981   # 일반 사용자 중계에 더 허락할 집 안 주소 (소스·채널 목록의 주소는 적지 않아도 됨)
       # MP_TRUSTED_PROXIES: 172.16.0.0/12   # 리버스 프록시 뒤: 그 프록시가 들어오는 주소 (진짜 접속 IP로 로그인 실패 제한)
       # MP_RCLONE_CONFIG: /config/rclone/rclone.conf   # 자동 올리기에서 rclone 원격을 쓸 때
     volumes:
