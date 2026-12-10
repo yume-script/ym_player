@@ -85,6 +85,11 @@ export const CREDITS = {
             "note": "TMDB에서 못 찾은 애니의 작품 정보(포스터·줄거리·장르·평점) - 키 없이 GraphQL"
         },
         {
+            "name": "bookoasis_aniviewer (북오아시스 AniViewer 플러그인)",
+            "url": "https://gitea.derekkoo.win/javara999/bookoasis_aniviewer",
+            "note": "제목의 시즌·파트 표시 읽기(3기·Season 3 Part 2·第2期)와 한글 이름을 한국어 위키백과의 영어판 이름으로 바꿔 AniList에서 찾는 방식을 참고했습니다. 작품 정보 찾기에만 쓰고 영상 재생 부분은 가져오지 않았습니다 (코드는 새로 작성)."
+        },
+        {
             "name": "Telethon",
             "url": "https://github.com/LonamiWebs/Telethon",
             "note": "텔레그램 접속"
@@ -120,6 +125,12 @@ export const CREDITS = {
 export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
+    {
+        "pr": 282,
+        "version": "1.4.22",
+        "date": "2026-12-10",
+        "title": "애니 작품 정보 - 제목의 시즌·파트(3기·Season 3 Part 2)로 AniList의 맞는 시즌을 고르고, 한글 이름은 위키백과 영어 이름으로도 찾음"
+    },
     {
         "pr": 281,
         "version": "1.4.21",

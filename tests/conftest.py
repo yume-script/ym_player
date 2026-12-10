@@ -20,3 +20,4 @@ def _no_real_anilist(monkeypatch):
         return []
     monkeypatch.setattr(anilist, "search", nothing)
     monkeypatch.setattr(wiki, "search", nothing)
+    monkeypatch.setattr(wiki, "en_titles", nothing)
