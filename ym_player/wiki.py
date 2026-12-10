@@ -92,3 +92,33 @@ async def find(http, titles, kind="tv"):
             if looks_tv(s):
                 return to_meta(s, kind)
     return None
+
+
+_EN_TAIL = re.compile(r"\s*\((?:[^()]*(?:TV series|anime|manga|film|novel|series)[^()]*)\)\s*$", re.I)
+
+
+async def en_titles(http, query, limit=3):
+    """한국어 위키백과 문서의 영어판 이름 -> [(영어 이름, 한국어 문서 이름)] - AniList가 한글 이름을 거의 못 찾아서
+    ('진격의 거인' -> 'Attack on Titan'). 문서 이름(괄호 꼬리는 떼고)이 찾는 이름을 품는 것만, 똑같은 것을 먼저
+    (북오아시스 AniViewer 플러그인의 한글 검색 방식을 참고)"""
+    data = await _get(http, f"{API}/w/api.php", {
+        "action": "query", "generator": "search", "gsrsearch": query, "gsrlimit": "10", "gsrnamespace": "0",
+        "prop": "langlinks", "lllang": "en", "lllimit": "50", "format": "json", "utf8": "1"}) or {}
+    want = _norm(query)
+    if len(want) < 2:
+        return []
+    found = []
+    for page in ((data.get("query") or {}).get("pages") or {}).values():
+        ko = bare(page.get("title"))
+        have = _norm(ko)
+        if want not in have:
+            continue
+        for link in page.get("langlinks") or []:
+            en = _EN_TAIL.sub("", str(link.get("*") or link.get("title") or "")).strip()
+            if en and not en.startswith(("List of ", "Lists of ")):
+                found.append((have != want, int(page.get("index") or 99), en, ko))
+    out = []
+    for _exact, _i, en, ko in sorted(found):
+        if en not in [e for e, _ in out]:
+            out.append((en, ko))
+    return out[:limit]
