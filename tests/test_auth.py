@@ -179,6 +179,164 @@ def test_login_throttle(data):
         auth.FAIL_LIMIT = old
 
 
+def test_login_throttle_behind_proxy(data, monkeypatch):
+    """믿는 프록시(기본 127.0.0.1) 뒤: X-Forwarded-For의 진짜 IP마다 따로 센다 - 한 사람이 틀려도 다른 사람은 로그인된다"""
+    async def flow(c, app):
+        auth.create_user("admin", "adminpw", "admin")
+        bad = {"X-Forwarded-For": "203.0.113.9"}
+        for _ in range(auth.FAIL_LIMIT):
+            await c.post("/api/auth/login", json={"username": "admin", "password": "x"}, headers=bad)
+        assert (await c.post("/api/auth/login", json={"username": "admin", "password": "adminpw"}, headers=bad)).status == 429
+        # 왼쪽 값을 꾸며도 프록시가 붙인 오른쪽 값(진짜 IP)으로 센다
+        spoof = {"X-Forwarded-For": "1.2.3.4, 203.0.113.9"}
+        assert (await c.post("/api/auth/login", json={"username": "admin", "password": "adminpw"}, headers=spoof)).status == 429
+        good = {"X-Forwarded-For": "198.51.100.7"}
+        assert (await c.post("/api/auth/login", json={"username": "admin", "password": "adminpw"}, headers=good)).status == 200
+
+    monkeypatch.delenv("MP_TRUSTED_PROXIES", raising=False)
+    auth.FAIL_LIMIT, old = 3, auth.FAIL_LIMIT
+    try:
+        run(flow)
+    finally:
+        auth.FAIL_LIMIT = old
+
+
+def test_forwarded_for_ignored_from_untrusted(data, monkeypatch):
+    """믿는 프록시가 아닌 곳에서 온 X-Forwarded-For는 무시 (IP를 바꿔 가며 제한을 피하지 못하게)"""
+    async def flow(c, app):
+        auth.create_user("admin", "adminpw", "admin")
+        for i in range(auth.FAIL_LIMIT):
+            await c.post("/api/auth/login", json={"username": "admin", "password": "x"},
+                         headers={"X-Forwarded-For": f"203.0.113.{i}"})
+        r = await c.post("/api/auth/login", json={"username": "admin", "password": "adminpw"},
+                         headers={"X-Forwarded-For": "198.51.100.7"})
+        assert r.status == 429
+
+    monkeypatch.setenv("MP_TRUSTED_PROXIES", "10.9.9.9")
+    auth.FAIL_LIMIT, old = 3, auth.FAIL_LIMIT
+    try:
+        run(flow)
+    finally:
+        auth.FAIL_LIMIT = old
+
+
+def test_client_ip_and_https():
+    from types import SimpleNamespace
+
+    from multidict import CIMultiDict
+
+    from ym_player import server
+
+    def req(remote, xff=None, proto=None, secure=False):
+        h = CIMultiDict()
+        if xff:
+            h["X-Forwarded-For"] = xff
+        if proto:
+            h["X-Forwarded-Proto"] = proto
+        return SimpleNamespace(remote=remote, headers=h, secure=secure)
+
+    assert server.client_ip(req("127.0.0.1", "203.0.113.5")) == "203.0.113.5"
+    assert server.client_ip(req("127.0.0.1", "evil, 203.0.113.5, 127.0.0.1")) == "203.0.113.5"
+    assert server.client_ip(req("127.0.0.1", "not-an-ip")) == "127.0.0.1"
+    assert server.client_ip(req("127.0.0.1")) == "127.0.0.1"
+    assert server.client_ip(req("192.0.2.1", "203.0.113.5")) == "192.0.2.1"   # 기본 목록에 없는 곳
+    assert server.client_ip(req("::ffff:127.0.0.1", "203.0.113.5")) == "203.0.113.5"
+    nets = server._trusted_proxies("172.16.0.0/12, bad, ::1")
+    assert [str(n) for n in nets] == ["172.16.0.0/12", "::1/128"]
+    assert server.request_is_https(req("127.0.0.1", proto="https"))
+    assert server.request_is_https(req("127.0.0.1", secure=True))
+    assert not server.request_is_https(req("127.0.0.1", proto="http"))
+
+
+def test_session_cookie_secure_behind_https_proxy(data):
+    async def flow(c, app):
+        auth.create_user("admin", "adminpw", "admin")
+        r = await c.post("/api/auth/login", json={"username": "admin", "password": "adminpw"},
+                         headers={"X-Forwarded-Proto": "https"})
+        assert r.status == 200 and "Secure" in r.headers["Set-Cookie"]
+        r = await c.post("/api/auth/login", json={"username": "admin", "password": "adminpw"})
+        assert r.status == 200 and "Secure" not in r.headers["Set-Cookie"]
+
+    run(flow)
+
+
+def test_password_change_throttle(data):
+    """비밀번호 바꾸기의 "지금 비밀번호"도 계속 틀리면 잠시 막힌다 (쿠키를 훔친 사람이 비밀번호를 알아내지 못하게)"""
+    async def flow(c, app):
+        auth.create_user("admin", "adminpw", "admin")
+        await c.post("/api/auth/login", json={"username": "admin", "password": "adminpw"})
+        for _ in range(auth.FAIL_LIMIT):
+            r = await c.post("/api/auth/password", json={"current": "x", "new": "newpass1"})
+            assert r.status == 400
+        r = await c.post("/api/auth/password", json={"current": "adminpw", "new": "newpass1"})
+        assert r.status == 429
+        assert auth.verify_password("admin", "adminpw")
+
+    auth.FAIL_LIMIT, old = 3, auth.FAIL_LIMIT
+    try:
+        run(flow)
+    finally:
+        auth.FAIL_LIMIT = old
+
+
+def test_login_does_not_block_event_loop(data, monkeypatch):
+    """비밀번호 해시 계산은 스레드에서 - 그동안 다른 요청이 답을 받는다"""
+    import threading
+    import time as _time
+
+    real = auth.verify_password
+    seen = {}
+
+    def slow(name, pw):
+        seen["thread"] = threading.current_thread() is not threading.main_thread()
+        _time.sleep(0.4)
+        return real(name, pw)
+
+    async def flow(c, app):
+        auth.create_user("admin", "adminpw", "admin")
+        login = asyncio.ensure_future(c.post("/api/auth/login", json={"username": "admin", "password": "adminpw"}))
+        await asyncio.sleep(0.1)
+        t0 = _time.monotonic()
+        r = await c.get("/api/auth/state")
+        assert r.status == 200 and _time.monotonic() - t0 < 0.3
+        assert (await login).status == 200
+
+    monkeypatch.setattr(auth, "verify_password", slow)
+    run(flow)
+    assert seen["thread"]
+
+
+def test_fail_records_bounded(monkeypatch):
+    auth._fails.clear()
+    monkeypatch.setattr(auth, "FAIL_KEYS_MAX", 5)
+    for i in range(20):
+        auth.record_failure(f"10.0.0.{i}")
+    assert len(auth._fails) <= 5 and "10.0.0.19" in auth._fails
+    auth._fails.clear()
+
+
+def test_backup_users_iterations_range(data):
+    auth.create_user("admin", "adminpw", "admin")
+    users = auth.load_users()
+    assert auth.clean_backup_users(users)[0]["iterations"] == auth.ITERATIONS
+    for bad in (10 ** 12, 1):
+        with pytest.raises(auth.AuthError):
+            auth.clean_backup_users([{**users[0], "iterations": bad}])
+
+
+def test_concurrent_user_updates_keep_all(data):
+    """동시에 여러 사용자를 만들어도 하나도 사라지지 않는다 (읽기-고치기-저장을 한 번에)"""
+    import threading
+
+    auth.create_user("admin", "adminpw", "admin")
+    threads = [threading.Thread(target=auth.create_user, args=(f"user{i}", "secret1")) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(auth.load_users()) == 9
+
+
 def test_access_clean_and_checks():
     assert auth.clean_access(None) is None and auth.clean_access({"sources": "x"}) is None
     acc = auth.clean_access({"sources": ["px", "tv", ""], "libraries": {"px": [2, "1", "1"], "gone": ["9"]}})

@@ -107,6 +107,8 @@ def test_ext_play_flow(data):
             assert r.status == 200 and body["hours"] == 12 and body["url"].startswith("http://ymp.lan:8899/api/stream?url=")
             xt = re.search(r"[?&]xt=([^&]+)", body["url"]).group(1)
             assert (await c.post("/api/ext/token", json={"path": "/api/admin/users"})).status == 400
+            assert (await c.post("/api/ext/token", data=b"not json")).status == 400   # 본문이 틀려도 500이 아니라 400
+            assert (await c.post("/api/ext/token", json=["x"])).status == 400
             # 쿠키 없는 앱(anon)
             assert (await anon.get(path)).status == 401
             r = await anon.get(path + f"&xt={xt}")
