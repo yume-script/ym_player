@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 295,
+        "version": "1.4.35",
+        "date": "2026-12-11",
+        "title": "배포용 .pyc 빌드(tools/build_pyc.py) - 파이썬 원본을 숨겨 배포 (설치·실행은 그대로)"
+    },
+    {
         "pr": 294,
         "version": "1.4.34",
         "date": "2026-12-11",

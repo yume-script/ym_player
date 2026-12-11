@@ -11,6 +11,7 @@ Plex 서버, IPTV(M3U + XMLTV 편성표), **텔레그램 채널 동영상**을 *
 | 📦 [가상환경(venv) 설치](docs/install-venv.md) | **권장.** 패키지 설치 → 실행 → systemd 서비스 → 업데이트·백업·문제 해결 |
 | 🐳 [도커 설치](docs/install-docker.md) | Docker Compose로 설치 → 볼륨·포트 → 업데이트·백업·문제 해결 |
 | ⚙️ [설정 가이드](docs/setup-guide.md) | 화면 그림과 함께: 소스(Plex·텔레그램·IPTV·라디오…) 넣기, 사용자, 상태·로그, 자동 올리기, 디스코드, MCP |
+| 🔒 [.pyc로 배포](docs/build-pyc.md) | 파이썬 원본(.py)을 .pyc로 바꿔 배포 — 받는 사람이 코드를 쉽게 못 고치게 (한계도 함께 설명) |
 
 ## 실행
 
