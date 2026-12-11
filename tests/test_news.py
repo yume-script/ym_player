@@ -93,6 +93,27 @@ def test_clean_settings():
     assert news.clean_settings("rss", {"feeds": []}) == {"feeds": []}   # RSS는 비워 두고 저장해도 된다
 
 
+def test_custom_feed_groups():
+    s = news.clean_settings("news", {"outlets": ["ohmynews"], "feeds": "\n".join([
+        "http://www.ddanzi.com/rss/s/news | 인텃넷시사 | 딴지일보",      # 오타 한 글자·가운뎃점 없음 -> 인터넷·시사
+        "https://a.example/rss | 경제 지 | 에이경제",                     # 띄어쓰기 -> 경제지
+        "https://b.example/rss | 블로그 | 비",                            # 없던 분류 -> 새로
+        "https://c.example/rss | 블로그 | 씨",
+        "https://d.example/rss | 디"])})                                   # 분류 없음 -> 기타
+    assert s["feeds"][0] == {"id": news.feed_id("http://www.ddanzi.com/rss/s/news"), "url": "http://www.ddanzi.com/rss/s/news",
+                             "title": "딴지일보", "group": "인텃넷시사"}
+    assert "group" not in s["feeds"][4] and s["feeds"][4]["title"] == "디"
+    assert news.resolve_group("인터넷 · 시사") == ("online", "인터넷·시사") and news.resolve_group("broadcast") == ("broadcast", "방송사")
+    assert news.resolve_group("")[1] == "기타" and news.resolve_group("블로그")[0].startswith("c-")
+    libs = {x["title"]: x for x in news.group_libs(s)}
+    assert list(libs) == ["경제지", "인터넷·시사", "블로그", "기타"]          # 정해진 분류 순서 다음에 새 분류
+    online = libs["인터넷·시사"]
+    assert [c[1] for c in online["cats"]] == ["전체", "오마이뉴스", "딴지일보"] and len(online["mix"]) == 2
+    assert libs["경제지"]["cats"] == [] and libs["경제지"]["mix"] == [f"f-{news.feed_id('https://a.example/rss')}"]   # 하나뿐이면 단추 없음
+    assert [c[1] for c in libs["블로그"]["cats"]] == ["전체", "비", "씨"]
+    assert libs["블로그"]["id"] == news.resolve_group("블로그")[0]
+
+
 def test_group_libs():
     libs = news.group_libs({"outlets": ["sbs", "yna", "jtbc"], "cats": ["all", "sports"]})
     assert [x["id"] for x in libs] == ["g-wire", "g-broadcast"]           # 분류 순서대로, 고른 언론사가 있는 분류만
@@ -143,7 +164,7 @@ def test_news_api(data, monkeypatch):
         cfg = config_store.load()
         cfg["sources"] = [
             config_store._clean_source({"id": "np", "type": "news", "outlets": ["yna", "donga", "hani"], "cats": ["sports"],
-                                        "feeds": [{"url": f"{base}/atom.xml", "title": "블로그"}]}, None),
+                                        "feeds": f"{base}/atom.xml | 블로그 | 내 블로그"}, None),
             config_store._clean_source({"id": "rs", "type": "rss", "feeds": [f"{base}/atom.xml", f"{base}/broken.xml"]}, None),
         ]
         config_store.save(cfg)
@@ -152,19 +173,22 @@ def test_news_api(data, monkeypatch):
         try:
             await c.post("/api/auth/login", json={"username": "boss", "password": "secret1"})
             libs = (await (await c.get("/api/news/np/libs")).json())["libs"]
-            assert [x["id"] for x in libs] == ["@latest", "g-wire", "g-daily"] and "targets" not in libs[1]
+            assert [x["id"] for x in libs][:3] == ["@latest", "g-wire", "g-daily"] and "targets" not in libs[1]
+            assert len(libs) == 4 and libs[3]["id"].startswith("c-") and libs[3]["title"] == "블로그"   # 없던 분류는 새로
             assert libs[2]["cats"] == [["@all", "전체"], ["donga", "동아일보"], ["donga:sports", "동아일보 · 스포츠"], ["hani", "한겨레"]]
             d = await (await c.get("/api/news/np/items?lib=@latest")).json()
-            assert d["total"] == 9 and {x["origin"] for x in d["items"]} == {"연합뉴스", "동아일보", "한겨레"}   # 언론사를 섞어 최신순
+            assert d["total"] == 10 and {x["origin"] for x in d["items"]} == {"연합뉴스", "동아일보", "한겨레", "내 블로그"}   # 언론사·직접 넣은 RSS를 섞어 최신순
             d = await (await c.get("/api/news/np/items?lib=g-daily")).json()
             assert d["total"] == 6 and {x["origin"] for x in d["items"]} == {"동아일보", "한겨레"}   # 분류의 [전체]
             d = await (await c.get("/api/news/np/items?lib=g-daily&cat=hani")).json()
             assert {x["origin"] for x in d["items"]} == {"한겨레"}
             d = await (await c.get("/api/news/np/items?lib=g-daily&cat=donga:sports&size=1")).json()
             assert d["total"] == 3 and len(d["items"]) == 1 and hits.get("dsports") == 1
-            # 직접 넣는 RSS: 같은 신문 소스를 scope=rss로 (사이드바의 RSS 항목)
-            libs = (await (await c.get("/api/news/np/libs?scope=rss")).json())["libs"]
-            assert [x["title"] for x in libs] == ["최신 글", "블로그"]
+            # 직접 넣는 RSS: 적은 분류의 라이브러리에서 (scope=rss로 따로 보는 것은 없어졌다)
+            d = await (await c.get(f"/api/news/np/items?lib={libs[3]['id']}")).json()
+            assert d["total"] == 1 and d["items"][0]["origin"] == "내 블로그"
+            libs2 = (await (await c.get("/api/news/np/libs?scope=rss")).json())["libs"]
+            assert [x["id"] for x in libs2] == [x["id"] for x in libs]
             # 기사 하나: 본문 전체 + 앞뒤
             items = (await (await c.get("/api/news/np/items?lib=g-wire")).json())["items"]
             it = await (await c.get(f"/api/news/np/item?lib=g-wire&id={items[1]['id']}")).json()

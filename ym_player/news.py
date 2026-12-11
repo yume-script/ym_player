@@ -4,7 +4,7 @@
     신문: {"type": "news", "outlets": [언론사 id...], "cats": [분야...], "feeds": [{"id", "url", "title"}]}
         분류(통신사·종합일간지·경제지·방송사·인터넷·시사)마다 라이브러리 하나 - 위쪽 단추로 [전체]·언론사·"언론사 · 분야".
         [최신 뉴스]는 고른 언론사의 기본 피드를 모두 섞어 최신순. 분야(cats)는 분야 피드가 있는 언론사(연합뉴스·SBS 등)만.
-        feeds(직접 넣는 RSS)는 사이드바의 RSS 메뉴에 나온다 (RSS 소스가 있으면 그 안에, 없으면 따로 "RSS" 항목).
+        feeds(직접 넣는 RSS, "주소 | 분류 | 이름")는 적은 분류에 들어간다 - 정해진 분류가 아니면 그 이름의 분류를 새로 만든다.
     RSS:  {"type": "rss", "feeds": [{"id", "url", "title"}]}
         피드마다 라이브러리 하나 + [최신 글] (모든 피드를 섞어 최신순).
 피드는 서버가 받아 메모리에 FEED_TTL 동안 둔다 (받기 실패하면 예전 것을 그대로). 기사 본문은 피드에 든 요약·본문 글자만
@@ -96,10 +96,18 @@ def feed_id(url):
     return hashlib.sha1(url.strip().encode("utf-8")).hexdigest()[:10]
 
 
+def _split_line(line):
+    """"주소 | 분류 | 이름" (분류·이름은 선택). 칸이 둘이면 "주소 | 이름" (분류 없음 -> 기타)"""
+    parts = [x.strip() for x in line.split("|")]
+    if len(parts) >= 3:
+        return {"url": parts[0], "group": parts[1], "title": " | ".join(parts[2:])}
+    return {"url": parts[0], "title": parts[1] if len(parts) > 1 else ""}
+
+
 def clean_feeds(value):
-    """직접 넣는 RSS 목록. [{"url", "title"}] 또는 "주소 | 이름" 줄들. http(s)만, 같은 주소는 하나만"""
+    """직접 넣는 RSS 목록. [{"url", "group", "title"}] 또는 "주소 | 분류 | 이름" 줄들. http(s)만, 같은 주소는 하나만"""
     if isinstance(value, str):
-        value = [dict(zip(("url", "title"), [x.strip() for x in line.split("|", 1)])) for line in value.splitlines() if line.strip()]
+        value = [_split_line(line) for line in value.splitlines() if line.strip()]
     out, seen = [], set()
     for f in value if isinstance(value, list) else []:
         if isinstance(f, str):
@@ -113,8 +121,32 @@ def clean_feeds(value):
         if fid in seen:
             continue
         seen.add(fid)
-        out.append({"id": fid, "url": url, "title": " ".join(str(f.get("title") or "").split())[:100]})
+        item = {"id": fid, "url": url, "title": " ".join(str(f.get("title") or "").split())[:100]}
+        group = " ".join(str(f.get("group") or "").split())[:40]
+        if group:
+            item["group"] = group
+        out.append(item)
     return out[:MAX_FEEDS]
+
+
+def _norm(name):
+    return re.sub(r"[\s·・.,/_-]+", "", str(name or "")).lower()
+
+
+def resolve_group(name):
+    """직접 넣은 RSS의 분류 이름 -> (분류 id, 이름). 정해진 분류와 같으면(띄어쓰기·가운뎃점·오타 한 글자 정도는 봐줌) 그 분류,
+    아니면 그 이름으로 새 분류 ("c-..." id). 비어 있으면 "기타" """
+    import difflib
+    name = " ".join(str(name or "").split()) or "기타"
+    key = _norm(name)
+    for gid, gname in GROUPS:
+        if key in (_norm(gname), gid):
+            return gid, gname
+    names = {_norm(gname): (gid, gname) for gid, gname in GROUPS}
+    close = difflib.get_close_matches(key, list(names), n=1, cutoff=0.8)
+    if close:
+        return names[close[0]]
+    return "c-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:8], name
 
 
 def clean_settings(stype, raw):
@@ -132,26 +164,39 @@ def clean_settings(stype, raw):
 
 
 def group_libs(src):
-    """신문 소스의 분류 라이브러리: [{"id": "g-분류", "title", "cats": [[단추 값, 이름]...], "feeds": {단추 값: (이름, 주소)}}]
-    단추: "@all"(그 분류의 고른 언론사를 섞어), 언론사 id, "언론사 id:분야"(설정에서 고른 분야 피드만)"""
+    """신문 소스의 분류 라이브러리: [{"id": "g-분류"|"c-새 분류", "title", "cats": [[단추 값, 이름]...], "feeds": {단추 값: (이름, 주소)}, "mix"}]
+    단추: "@all"(그 분류를 섞어), 언론사 id, "언론사 id:분야"(설정에서 고른 분야 피드만), "f-피드 id"(직접 넣은 RSS).
+    직접 넣은 RSS는 적은 분류에 들어가고, 정해진 분류가 아니면 그 이름의 분류를 뒤에 새로 만든다."""
     chosen = [o for o in src.get("outlets") or [] if o in OUTLETS]
     cats = set(src.get("cats") or [c for c, _ in CATEGORIES])
+    groups = {gid: {"title": gname, "buttons": [], "feeds": {}, "mix": []} for gid, gname in GROUPS}
+    order = [gid for gid, _ in GROUPS]
+    for oid in chosen:
+        o, g = OUTLETS[oid], groups[OUTLETS[oid]["group"]]
+        g["buttons"].append([oid, o["name"]])
+        g["feeds"][oid] = (o["name"], o["feeds"]["all"])
+        g["mix"].append(oid)
+        for c, cname in CATEGORIES[1:]:
+            if c in o["feeds"] and c in cats:
+                g["buttons"].append([f"{oid}:{c}", f"{o['name']} · {cname}"])
+                g["feeds"][f"{oid}:{c}"] = (o["name"], o["feeds"][c])
+    for f in src.get("feeds") or []:
+        gid, gname = resolve_group(f.get("group"))
+        if gid not in groups:
+            groups[gid] = {"title": gname, "buttons": [], "feeds": {}, "mix": []}
+            order.append(gid)
+        g, key, name = groups[gid], f"f-{f['id']}", f.get("title") or re.sub(r"^https?://(www\.)?", "", f["url"]).split("/")[0]
+        g["buttons"].append([key, name])
+        g["feeds"][key] = (name, f["url"])
+        g["mix"].append(key)
     out = []
-    for gid, gname in GROUPS:
-        mine = [o for o in chosen if OUTLETS[o]["group"] == gid]
-        if not mine:
+    for gid in order:
+        g = groups[gid]
+        if not g["mix"]:
             continue
-        buttons, feeds = [["@all", "전체"]], {}
-        for oid in mine:
-            o = OUTLETS[oid]
-            buttons.append([oid, o["name"]])
-            feeds[oid] = (o["name"], o["feeds"]["all"])
-            for c, cname in CATEGORIES[1:]:
-                if c in o["feeds"] and c in cats:
-                    buttons.append([f"{oid}:{c}", f"{o['name']} · {cname}"])
-                    feeds[f"{oid}:{c}"] = (o["name"], o["feeds"][c])
-        out.append({"id": f"g-{gid}", "title": gname, "cats": buttons if len(buttons) > 2 else [], "feeds": feeds,
-                    "mix": [oid for oid in mine]})
+        buttons = [["@all", "전체"]] + g["buttons"]
+        out.append({"id": gid if gid.startswith("c-") else f"g-{gid}", "title": g["title"],
+                    "cats": buttons if len(buttons) > 2 else [], "feeds": g["feeds"], "mix": g["mix"]})
     return out
 
 

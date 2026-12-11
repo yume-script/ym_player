@@ -2794,7 +2794,7 @@ def _news_scope(request):
     src = config_store.get_source(config_store.load(), sid)
     if not src or src.get("type") not in ("news", "rss"):
         raise web.HTTPNotFound(text="소스를 찾을 수 없습니다.")
-    scope = "rss" if src["type"] == "rss" or request.query.get("scope") == "rss" else "news"
+    scope = "rss" if src["type"] == "rss" else "news"   # (신문의 직접 넣는 RSS는 분류 안에 - 따로 보는 범위 없음)
     return src, scope
 
 
@@ -2886,7 +2886,7 @@ async def news_outlets(request):
 
 
 async def _check_news(request, src):
-    scopes = ["rss"] if src["type"] == "rss" else ["news"] + (["rss"] if src.get("feeds") else [])
+    scopes = ["rss"] if src["type"] == "rss" else ["news"]
     targets = {url: name for scope in scopes for name, url in _news_libs(src, scope)[0]["targets"]["@all"]}
     if not targets:
         return False, "언론사·RSS 주소가 없습니다"

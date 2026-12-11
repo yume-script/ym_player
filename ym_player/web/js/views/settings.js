@@ -80,10 +80,8 @@ export async function renderSettings(main, _params, query, ctx) {
         '만개의레시피(10000recipe.com)의 인기 랭킹·분류·검색. 레시피를 누르면 재료와 만드는 순서를 한 페이지로 봅니다.'],
         ['news', 'newspaper', '신문·RSS', () => [
             h('button', { class: 'btn', on: { click: () => add({ type: 'news', name: '신문', feeds: [], enabled: true }) } },
-                icon('newspaper'), ' 신문 추가'),
-            h('button', { class: 'btn', on: { click: () => add({ type: 'rss', name: 'RSS', feeds: [], enabled: true }) } },
-                icon('rss'), ' RSS 추가')],
-        '신문은 고른 언론사의 RSS를 언론사마다 하나씩 보여 주고 [최신 뉴스]로 섞어 봅니다. RSS는 아무 블로그·사이트의 RSS·Atom 주소를 넣어 봅니다. '
+                icon('newspaper'), ' 신문 추가')],
+        '고른 언론사의 RSS를 분류(통신사·종합일간지·경제지·방송사·인터넷·시사)별로 보고 [최신 뉴스]로 섞어 봅니다. 다른 언론사·블로그는 아래 "직접 넣는 RSS"에 분류와 함께 적습니다. '
             + '피드는 서버가 10분마다 새로 받고, 기사를 누르면 피드에 든 본문을 읽은 뒤 [원문]으로 기사 페이지를 엽니다.'],
         ['bookoasis', 'book', 'BookOasis', () => [
             h('button', { class: 'btn', on: { click: () => add({ type: 'bookoasis', name: 'BookOasis', url: '', username: '', password: '',
@@ -888,14 +886,17 @@ export async function renderSettings(main, _params, query, ctx) {
     /** 신문: 언론사·분야 고르기 + 직접 넣는 RSS / RSS: 피드 주소 ("주소 | 이름" 한 줄에 하나) */
     function newsFields(src) {
         src.feeds = src.feeds || [];
-        const toText = (list) => (list || []).map((f) => (f.title ? `${f.url} | ${f.title}` : f.url)).join('\n');
+        const toText = (list) => (list || []).map((f) => (src.type === 'rss' ? [f.url, f.title] : [f.url, f.group || '', f.title])
+            .join(' | ').replace(/( \| )+$/, '')).join('\n');
         const area = h('textarea', {
             class: 'input url-list', rows: Math.min(12, Math.max(3, src.feeds.length + 1)), spellcheck: false, text: toText(src.feeds),
-            placeholder: 'https://example.com/rss | 이름 (한 줄에 하나, 이름은 선택)',
+            placeholder: src.type === 'rss' ? 'https://example.com/rss | 이름 (한 줄에 하나, 이름은 선택)'
+                : 'http://www.ddanzi.com/rss/s/news | 인터넷·시사 | 딴지일보\nhttps://blog.example.com/rss | 블로그 | 내 블로그',
         });
         area.addEventListener('input', () => {
             src.feeds = area.value.split('\n').map((line) => line.split('|').map((x) => x.trim()))
-                .filter(([url]) => /^https?:\/\/\S+$/.test(url || '')).map(([url, title]) => ({ url, title: title || '' }));
+                .filter(([url]) => /^https?:\/\/\S+$/.test(url || ''))
+                .map((p) => (src.type !== 'rss' && p.length >= 3 ? { url: p[0], group: p[1], title: p.slice(2).join(' | ') } : { url: p[0], title: p[1] || '' }));
             touch();
         });
         if (src.type === 'rss') {
@@ -935,7 +936,8 @@ export async function renderSettings(main, _params, query, ctx) {
             h('div', { class: 'field' }, h('span', { class: 'field-label', text: '분야 피드' }), catsBox,
                 h('span', { class: 'field-hint', text: '분야 피드가 있는 언론사(연합뉴스 경제·산업·국제, SBS 정치·경제·사회·국제·스포츠·연예·주요, 매일경제 주요)는 '
                     + '고른 분야를 "언론사 · 분야" 단추로 따로 보여 줍니다.' })),
-            field('직접 넣는 RSS (선택)', area, '다른 언론사·블로그의 RSS·Atom 주소. 사이드바에 "RSS" 항목으로 따로 나옵니다 (이 서버가 받아 보여 줌).'),
+            field('직접 넣는 RSS (선택)', area, '한 줄에 하나 "주소 | 분류 | 이름". 분류가 위의 분류(통신사·종합일간지·경제지·방송사·인터넷·시사)면 그 안에 언론사처럼 들어가고, '
+                + '없던 이름이면 그 이름의 분류가 새로 생깁니다. 분류를 비우거나 "주소 | 이름"만 적으면 "기타" 분류로 갑니다.'),
         ];
     }
 

@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 285,
+        "version": "1.4.25",
+        "date": "2026-12-11",
+        "title": "신문 - 직접 넣는 RSS를 \"주소 | 분류 | 이름\"으로 적어 그 분류 안에 (없던 분류면 새로), 사이드바의 따로 된 RSS 항목은 없앰"
+    },
+    {
         "pr": 284,
         "version": "1.4.24",
         "date": "2026-12-11",

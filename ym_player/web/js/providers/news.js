@@ -2,7 +2,7 @@
 //   신문 소스: [최신 뉴스] + 분류(통신사·종합일간지·경제지·방송사·인터넷·시사)마다 라이브러리
 //              (분류 화면 위쪽 단추: [전체] · 언론사 · "언론사 · 분야")
 //   RSS 소스:  [최신 글] + 피드마다 라이브러리
-//   신문 소스의 "직접 넣는 RSS"는 같은 신문 소스를 scope=rss로 읽는 사이드바의 RSS 항목 (index.js가 만든다)
+//   신문 소스의 "직접 넣는 RSS"("주소 | 분류 | 이름")는 적은 분류 안에 언론사처럼 (없던 분류면 새 분류 라이브러리)
 // 카드를 누르면 글 읽기 화면(article.js)에서 피드에 든 본문을 읽고, [원문]으로 기사 페이지를 연다.
 import { api, h } from '../util.js';
 // 글 읽기 화면은 열 때 받는다
@@ -26,26 +26,23 @@ function when(sec) {
 }
 
 export class NewsProvider {
-    /** rssOf: 신문 소스의 직접 넣는 RSS를 따로 보여 주는 RSS 항목이면 그 신문 소스 */
-    constructor(src, _clientId, rssOf = null) {
-        this.id = rssOf ? `${rssOf.id}-rss` : src.id;
-        this.name = rssOf ? 'RSS' : src.name;
-        this.kind = rssOf || src.type === 'rss' ? 'rss' : 'news';
-        const sid = rssOf ? rssOf.id : src.id;
-        this.base = `/api/news/${encodeURIComponent(sid)}`;
-        this.scope = rssOf ? 'rss' : '';
+    constructor(src) {
+        this.id = src.id;
+        this.name = src.name;
+        this.kind = src.type === 'rss' ? 'rss' : 'news';
+        this.base = `/api/news/${encodeURIComponent(src.id)}`;
         this._libs = null;
     }
 
     _qs(o) {
-        return new URLSearchParams({ ...(this.scope ? { scope: this.scope } : {}), ...o }).toString();
+        return new URLSearchParams(o).toString();
     }
 
     async getLibraries() {
         if (!this._libs) {
             const d = await api(`${this.base}/libs?${this._qs({})}`);
             this._libs = d.libs.map((l) => ({ ...l, type: 'news',
-                icon: l.kind === 'latest' ? 'bolt' : this.kind === 'rss' ? 'rss' : GROUP_ICON[l.id] || 'newspaper' }));
+                icon: l.kind === 'latest' ? 'bolt' : this.kind === 'rss' ? 'rss' : GROUP_ICON[l.id] || (l.id.startsWith('c-') ? 'rss' : 'newspaper') }));
         }
         return this._libs;
     }
