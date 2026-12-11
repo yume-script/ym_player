@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 296,
+        "version": "1.4.35",
+        "date": "2026-12-11",
+        "title": "작품 상세 화면: 배경 그림(art)이 없으면 포스터를 흐리게 깔아 항상 배경이 보이게"
+    },
+    {
         "pr": 294,
         "version": "1.4.34",
         "date": "2026-12-11",

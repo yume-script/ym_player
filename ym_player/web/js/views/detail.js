@@ -137,8 +137,10 @@ export async function renderDetail(main, [pid, id], _query, ctx) {
             facts.length ? h('dl', { class: 'detail-facts' }, facts.map(([k, v, href]) => [h('dt', { text: k }),
                 href ? h('dd', {}, h('a', { href, target: '_blank', rel: 'noopener', text: v })) : h('dd', { text: v })])) : null));
 
+    // 배경: 배경 그림(art)이 있으면 그대로, 없으면 포스터를 흐리게 깔아 항상 배경이 보이게
+    const bgSrc = d.art || d.poster || '';
     const page = h('div', { class: 'page detail' },
-        h('div', { class: 'detail-bg', style: d.art ? { backgroundImage: `url("${d.art}")` } : {} }),
+        h('div', { class: `detail-bg${d.art ? '' : ' from-poster'}`, style: bgSrc ? { backgroundImage: `url("${bgSrc}")` } : {} }),
         hero);
 
     if (d.children.length) {
