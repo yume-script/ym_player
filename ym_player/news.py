@@ -13,6 +13,7 @@
 import hashlib
 import html
 import re
+import time
 from datetime import datetime, timedelta, timezone
 
 from .podcast import NS, _parse_xml, parse_date
@@ -237,8 +238,15 @@ def _item_image(el, body):
     return _abs_http(m.group(1)) if m else ""
 
 
-def parse_feed(data):
-    """피드 bytes -> {"title", "link", "items": [{"id", "title", "link", "date", "author", "image", "summary"}]} (최신 것부터)"""
+FUTURE_SLACK = 10 * 60     # 받은 시각보다 이만큼 넘게 미래인 날짜는 잘못된 것으로 본다
+
+
+def parse_feed(data, now=None, known=None):
+    """피드 bytes -> {"title", "link", "items": [{"id", "title", "link", "date", "author", "image", "summary", "guessed"}]} (최신 것부터)
+    날짜가 없거나 읽을 수 없거나 받은 시각(now)보다 미래면 받은 시각으로 (guessed). known: 예전에 받은 피드의 {기사 id: 날짜} -
+    이미 본 기사는 그때 정한 시각을 그대로 (다시 받을 때마다 맨 위로 올라오지 않게)"""
+    now = int(now or time.time())
+    known = known or {}
     root = _parse_xml(data)
     kind = _local(root.tag)
     if kind == "feed":                       # Atom
@@ -272,13 +280,16 @@ def parse_feed(data):
         encoded = it.find("content:encoded", NS)
         body = (encoded.text if encoded is not None else "") or _ctext(it, "content") or _ctext(it, "description") or _ctext(it, "summary")
         date = _date(_ctext(it, "pubDate") or _ctext(it, "published") or _ctext(it, "updated") or _ctext(it, "date"))
+        guessed = not date or date > now + FUTURE_SLACK
+        if guessed:
+            date = known.get(iid) or now
         author = _ctext(it, "creator") or _ctext(it, "author")
         if kind == "feed":
             a = _child(it, "author")
             author = _ctext(a, "name") if a is not None else author
         feed["items"].append({
             "id": iid, "title": title or "제목 없음", "link": link, "date": date,
-            "author": to_text(author, 100), "image": _item_image(it, body), "summary": to_text(body),
+            "author": to_text(author, 100), "image": _item_image(it, body), "summary": to_text(body), "guessed": guessed,
         })
     feed["items"].sort(key=lambda x: x["date"], reverse=True)
     feed["items"] = feed["items"][:MAX_ITEMS]

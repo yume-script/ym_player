@@ -2758,7 +2758,9 @@ async def _news_fetch(app, url):
             return hit
         try:
             data = await _podcast_get(app[HTTP], url)
-            hit = {"at": time.time(), "feed": await asyncio.to_thread(news.parse_feed, data), "error": ""}
+            old = (cache.get(url) or {}).get("feed") or {}
+            seen = {it["id"]: it["date"] for it in old.get("items") or [] if it.get("guessed")}   # 시각을 짐작한 기사는 그때 시각 그대로
+            hit = {"at": time.time(), "feed": await asyncio.to_thread(news.parse_feed, data, None, seen), "error": ""}
         except Exception as e:  # 네트워크·형식 오류 종류가 많아서 넓게
             msg = str(e) if isinstance(e, (ValueError, podcast.FeedHTTPError)) else _fetch_error(e)
             if isinstance(e, web.HTTPRequestEntityTooLarge):
