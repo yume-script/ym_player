@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 291,
+        "version": "1.4.31",
+        "date": "2026-12-11",
+        "title": "신문 - 태그를 한 번 더 감싸 보내는 피드(국민일보 등)의 미리보기·본문에 HTML이 글자로 나오던 것 고침"
+    },
+    {
         "pr": 290,
         "version": "1.4.30",
         "date": "2026-12-11",

@@ -257,6 +257,9 @@ def _ctext(el, name):
 def to_text(value, limit=SUMMARY_MAX):
     """HTML -> 문단 글자 (문단 사이 빈 줄)"""
     value = str(value or "")
+    for _ in range(2):   # 태그를 &lt;img ..&gt; 처럼 한 번 더 감싸 보내는 피드 (국민일보 등) -> 먼저 풀고 태그로 지운다
+        if re.search(r"&(amp;)?lt;\s*/?[a-zA-Z]", value):
+            value = html.unescape(value)
     value = re.sub(r"(?is)<(script|style|figcaption)\b.*?</\1>", " ", value)
     value = re.sub(r"(?i)<br\s*/?>", "\n", value)
     value = re.sub(r"(?i)</p>|</div>|</li>|</h\d>|</blockquote>", "\n\n", value)

@@ -265,3 +265,13 @@ def test_missing_or_future_date_uses_fetch_time():
     seen = {it["id"]: it["date"] for it in f["items"] if it["guessed"]}
     f2 = news.parse_feed(body, now + 600, seen)
     assert {it["title"]: it["date"] for it in f2["items"]}["미래"] == now
+
+
+def test_escaped_html_summary():
+    body = "&lt;center&gt; &lt;img src=&quot;https://ex.com/p.jpg&quot;&gt; &lt;/center&gt;&lt;br&gt;본문 첫 줄 &amp;lt;인용&amp;gt;"
+    feed = (f'<rss version="2.0"><channel><title>k</title><item><title>t</title><link>https://ex.com/1</link>'
+            f'<description>{body}</description></item></channel></rss>').encode()
+    it = news.parse_feed(feed)["items"][0]
+    assert it["summary"] == "본문 첫 줄 <인용>"
+    assert it["image"] == "https://ex.com/p.jpg"
+    assert news.to_text("a &lt; b") == "a < b"
