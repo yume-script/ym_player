@@ -10,6 +10,11 @@
 보던 위치는 BookOasis에 그 계정으로 저장한다 (POST /api/bo/{소스}/progress - 책/오디오북/영상).
   → YMPlayer 사용자가 여럿이어도 BookOasis에는 한 계정의 기록으로 남는다.
 볼 수 있는 세션(일반·오디오북·영상·성인)은 소스 설정에서 고른다. 고르지 않은 세션은 주소로 직접 불러도 막는다.
+플러그인 뷰어: BookOasis 사이드바의 플러그인 화면(카테고리 플러그인) 가운데 관리자가 소스 설정에서 고른 것만 YMPlayer에서 연다.
+  목록   /api/media/category-plugins?type=… (관리자가 고를 때만)
+  화면   /api/media/plugins/{id}/ui ({css, html, js} - BookOasis 화면과 같은 방식으로 붙인다, plugin_frame_html)
+  자료   /api/media/dashboard/widgets/{id}/data · POST /api/media/context-menu/book/plugins/action {plugin_id: 고른 것}
+  고르지 않은 플러그인의 주소는 막는다.
 """
 import asyncio
 import re
@@ -37,6 +42,63 @@ ALLOW_GET = [re.compile(p) for p in (
 )]
 
 
+PLUGIN_ID = re.compile(r"^[A-Za-z0-9_.\-]{1,80}$")
+MAX_PLUGINS = 40
+
+
+def clean_plugins(raw):
+    """관리자가 고른 플러그인 뷰어 [{id, title, icon, sessions}]"""
+    out, seen = [], set()
+    for p in raw if isinstance(raw, list) else []:
+        if isinstance(p, str):
+            p = {"id": p}
+        if not isinstance(p, dict):
+            continue
+        pid = str(p.get("id") or "").strip()
+        if not PLUGIN_ID.match(pid) or pid in seen:
+            continue
+        seen.add(pid)
+        icon = str(p.get("icon") or "").strip()[:60]
+        out.append({"id": pid, "title": str(p.get("title") or pid).strip()[:80] or pid,
+                    "icon": icon if re.match(r"^[\w\s-]*$", icon) else "",
+                    "sessions": [x for x in SESSIONS if x in (p.get("sessions") or [])]})
+        if len(out) >= MAX_PLUGINS:
+            break
+    return out
+
+
+def parse_category_plugins(data):
+    """/api/media/category-plugins 응답 -> [{id, title, icon}] (모양이 조금 달라도 받아 준다)"""
+    if isinstance(data, dict):
+        for k in ("plugins", "tabs", "items", "categories", "data"):
+            if isinstance(data.get(k), list):
+                data = data[k]
+                break
+        else:
+            data = []
+    out = []
+    for p in data if isinstance(data, list) else []:
+        if not isinstance(p, dict):
+            continue
+        tab = p.get("category_tab") if isinstance(p.get("category_tab"), dict) else p.get("tab") if isinstance(p.get("tab"), dict) else {}
+        pid = str(p.get("id") or p.get("plugin_id") or "").strip()
+        if not PLUGIN_ID.match(pid):
+            continue
+        out.append({"id": pid, "title": str(tab.get("title") or p.get("title") or p.get("name") or pid)[:80],
+                    "icon": str(tab.get("icon") or p.get("icon") or "")[:60]})
+    return out
+
+
+def plugin_of(tail):
+    """플러그인 뷰어가 쓰는 GET 주소면 그 플러그인 id (아니면 "")"""
+    m = re.match(r"^api/media/(?:plugins/([^/]+)/ui|dashboard/widgets/([^/]+)/data)$", tail)
+    return (m.group(1) or m.group(2)) if m else ""
+
+
+def plugin_ids(src):
+    return {p["id"] for p in src.get("plugins") or []}
+
+
 def clean_settings(raw, old):
     """소스 설정: 주소·계정(비밀번호는 비워 두면 기존 값), 보여 줄 세션"""
     url = str(raw.get("url") or "").strip().rstrip("/")
@@ -48,7 +110,7 @@ def clean_settings(raw, old):
     password = str(raw.get("password") or "")[:200] or (old or {}).get("password", "")
     sessions = [s for s in SESSIONS if s in (raw.get("sessions") or ["general", "audiobook", "video"])]
     return {"url": url, "username": username, "password": password, "sessions": sessions or ["general"],
-            "verify_ssl": bool(raw.get("verify_ssl", True))}
+            "verify_ssl": bool(raw.get("verify_ssl", True)), "plugins": clean_plugins(raw.get("plugins"))}
 
 
 def cover_tail(value):
@@ -208,3 +270,112 @@ def progress_request(body):
         pass
     raise ValueError("보던 위치 형식이 맞지 않습니다.")
 
+
+
+def _js(v):
+    import json
+    return json.dumps(v, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+def plugin_frame_html(sid, pid, title, sess):
+    """플러그인 뷰어를 띄우는 페이지 (YMPlayer 화면 안 iframe). BookOasis 화면이 플러그인을 붙이는 방식 그대로
+    (css+html을 넣고 new Function('pluginId', 'container', js)), 다만 /api/…·/covers/… 요청은 이 서버의 중계 주소로 돌린다."""
+    import html as _html
+    base = f"/api/bo/{quote(sid, safe='')}"
+    return f"""<!DOCTYPE html>
+<html lang="ko" data-library-type="{_html.escape(sess)}" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{_html.escape(title)}</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<style>
+:root {{ color-scheme: dark; --bg-color: #111318; --text-color: #e8e8ea; --card-bg: #1b1e25; --border-color: #2c313b; --primary-color: #e5a00d; }}
+html, body {{ margin: 0; background: var(--bg-color); color: var(--text-color); font-family: 'Noto Sans KR', system-ui, sans-serif; }}
+#bo-plugin-root {{ padding: 12px; min-height: 100vh; box-sizing: border-box; }}
+#bo-plugin-status {{ padding: 24px; color: #aaa; }}
+#bo-plugin-status.error {{ color: #ff8a80; }}
+</style>
+<script>
+(function () {{
+  var BASE = {_js(base)};
+  function fix(u) {{
+    if (typeof u !== 'string') return u;
+    if (u.indexOf(BASE + '/') === 0) return u;
+    try {{
+      var x = new URL(u, location.href);
+      if (x.origin !== location.origin) return u;
+      if (/^\\/(api\\/media\\/|covers\\/)/.test(x.pathname)) return BASE + x.pathname + x.search + x.hash;
+    }} catch (e) {{ /* 그대로 */ }}
+    return u;
+  }}
+  window.__boFix = fix;
+  var of = window.fetch.bind(window);
+  window.fetch = function (input, init) {{
+    if (typeof input === 'string' || input instanceof URL) input = fix(String(input));
+    else if (input && input.url && fix(input.url) !== input.url) input = new Request(fix(input.url), input);
+    return of(input, init);
+  }};
+  var xo = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (m, u) {{ arguments[1] = fix(String(u)); return xo.apply(this, arguments); }};
+  // 그림·영상 주소 (<img src="/covers/…"> 등)
+  var sa = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (n, v) {{
+    if (/^(src|href|poster)$/i.test(n)) v = fix(String(v));
+    return sa.call(this, n, v);
+  }};
+  [[HTMLImageElement, 'src'], [HTMLMediaElement, 'src'], [HTMLSourceElement, 'src'], [HTMLAnchorElement, 'href']].forEach(function (pair) {{
+    var d = Object.getOwnPropertyDescriptor(pair[0].prototype, pair[1]);
+    if (!d || !d.set) return;
+    Object.defineProperty(pair[0].prototype, pair[1], {{ configurable: true, enumerable: d.enumerable, get: d.get,
+      set: function (v) {{ d.set.call(this, fix(String(v))); }} }});
+  }});
+  function sweep(el) {{
+    if (!el || el.nodeType !== 1) return;
+    ['src', 'href', 'poster'].forEach(function (n) {{
+      var v = el.getAttribute(n);
+      if (v && fix(v) !== v) sa.call(el, n, fix(v));
+    }});
+    if (el.querySelectorAll) el.querySelectorAll('[src],[href],[poster]').forEach(function (c) {{ sweep1(c); }});
+  }}
+  function sweep1(el) {{
+    ['src', 'href', 'poster'].forEach(function (n) {{
+      var v = el.getAttribute(n);
+      if (v && fix(v) !== v) sa.call(el, n, fix(v));
+    }});
+  }}
+  new MutationObserver(function (list) {{
+    list.forEach(function (m) {{
+      if (m.type === 'attributes') sweep1(m.target);
+      else m.addedNodes.forEach(sweep);
+    }});
+  }}).observe(document.documentElement, {{ subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'href', 'poster'] }});
+  // BookOasis 화면이 플러그인에 주던 것 가운데 흔히 쓰는 것
+  window.__bookOasisViewerCleanups = window.__bookOasisViewerCleanups || new Map();
+  window.i18n = window.i18n || {{ currentLang: 'ko', t: function (k) {{ return k; }} }};
+  window.showToast = window.showToast || function (msg) {{ try {{ parent.postMessage({{ boToast: String(msg) }}, location.origin); }} catch (e) {{ console.log(msg); }} }};
+}})();
+</script>
+</head>
+<body>
+<div id="bo-plugin-status">불러오는 중...</div>
+<div id="bo-plugin-root"></div>
+<script>
+(function () {{
+  var PID = {_js(pid)}, BASE = {_js(base)};
+  var status = document.getElementById('bo-plugin-status'), root = document.getElementById('bo-plugin-root');
+  fetch(BASE + '/api/media/plugins/' + encodeURIComponent(PID) + '/ui', {{ credentials: 'same-origin' }})
+    .then(function (r) {{ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }})
+    .then(function (d) {{
+      if (!d || !d.success || !d.bundle) throw new Error((d && d.error) || '화면이 없는 플러그인입니다.');
+      var b = d.bundle;
+      root.innerHTML = (b.css ? '<style>' + b.css + '</style>' : '') + (b.html || '');
+      status.remove();
+      if (b.js) new Function('pluginId', 'container', b.js)(PID, root);
+    }})
+    .catch(function (e) {{ status.className = 'error'; status.textContent = '플러그인 화면을 열지 못했습니다: ' + (e.message || e); }});
+}})();
+</script>
+</body>
+</html>
+"""

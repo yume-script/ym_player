@@ -1670,3 +1670,7 @@ body.nav-editing .nav-group.nav-single .nav-items { display: block; }
 .news-groups { display: flex; flex-direction: column; gap: 0.5rem; }
 .news-group { border-left: 2px solid var(--border, rgba(127,127,127,.3)); padding-left: 0.6rem; }
 .news-group-name b { color: var(--text); }
+
+/* BookOasis 플러그인 뷰어 (iframe) */
+.bo-plugin-frame { display: block; width: 100%; min-height: 420px; border: 0; border-radius: 10px; background: #111318; }
+.bo-plugin-sess { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 10px; }

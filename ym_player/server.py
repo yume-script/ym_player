@@ -420,7 +420,7 @@ async def _pipe_response(request, upstream):
 # ---------------------------------------------------------------------------
 # 관리자가 아닌 사용자에게는 서버 주소/M3U 주소(키가 들어 있기도 함)/API ID 등을 안 보여준다
 _USER_VISIBLE = ("id", "type", "name", "enabled", "channels", "hidden_libraries", "stations", "feeds",
-                 "chat_url", "chat_prefix")   # (채팅 패널: 관리자가 넣은 공개 채팅 페이지 주소 - 브라우저가 열어야 해서)
+                 "chat_url", "chat_prefix", "plugins")   # (채팅 패널: 관리자가 넣은 공개 채팅 페이지 주소 - 브라우저가 열어야 해서)
 
 
 async def get_config(request):
@@ -2233,7 +2233,7 @@ async def bookoasis_proxy(request):
     """GET /api/bo/{sid}/{tail} -> BookOasis의 목록·표지·쪽 그림·본문·오디오·영상 (Range 그대로)"""
     src = _source_or_404(request.match_info["sid"], "bookoasis", request)
     tail = request.match_info["tail"]
-    if ".." in tail or not bookoasis.allowed(tail):
+    if ".." in tail or not (bookoasis.allowed(tail) or bookoasis.plugin_of(tail) in bookoasis.plugin_ids(src)):
         raise web.HTTPNotFound(text="이어 줄 수 없는 주소입니다.")
     _bo_check_session(src, tail, request.query_string)
     headers = {k: request.headers[k] for k in ("Range", "If-None-Match", "If-Modified-Since", "Accept") if k in request.headers}
@@ -2494,6 +2494,80 @@ async def bookoasis_progress(request):
         return web.json_response({"success": upstream.status < 400}, status=200 if upstream.status < 400 else 502)
     finally:
         upstream.release()
+
+
+async def bookoasis_plugin_frame(request):
+    """GET /api/bo/{sid}/plugin/{pid}?type= -> 관리자가 고른 BookOasis 플러그인 뷰어를 띄우는 페이지 (YMPlayer 화면의 iframe)"""
+    src = _source_or_404(request.match_info["sid"], "bookoasis", request)
+    pid = request.match_info["pid"]
+    plug = next((p for p in src.get("plugins") or [] if p["id"] == pid), None)
+    if plug is None:
+        raise web.HTTPNotFound(text="이 소스에서 고르지 않은 플러그인입니다.")
+    sess = request.query.get("type") or next((x for x in plug.get("sessions") or [] if x in src.get("sessions", [])), "") \
+        or (src.get("sessions") or ["general"])[0]
+    if sess not in (src.get("sessions") or []):
+        raise web.HTTPForbidden(text="이 소스에서 볼 수 없는 서재입니다.")
+    return web.Response(text=bookoasis.plugin_frame_html(src["id"], pid, plug["title"], sess), content_type="text/html",
+                        headers={"Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN"})
+
+
+async def bookoasis_plugin_action(request):
+    """POST /api/bo/{sid}/api/media/context-menu/book/plugins/action {type, plugin_id, action_id, context}
+    -> 플러그인 뷰어의 RPC (관리자가 고른 플러그인만)"""
+    src = _source_or_404(request.match_info["sid"], "bookoasis", request)
+    try:
+        body = await request.json()
+        assert isinstance(body, dict)
+    except Exception:  # noqa: BLE001
+        return _json_error(400, "요청 형식이 맞지 않습니다.")
+    if str(body.get("plugin_id") or "") not in bookoasis.plugin_ids(src):
+        return _json_error(403, "이 소스에서 고르지 않은 플러그인입니다.")
+    sess = str(body.get("type") or body.get("db_type") or "general")
+    if sess not in (src.get("sessions") or []):
+        return _json_error(403, "이 소스에서 볼 수 없는 서재입니다.")
+    try:
+        upstream = await request.app[BOOKOASIS].of(src).request("POST", "api/media/context-menu/book/plugins/action", json=body)
+    except bookoasis.LoginError as e:
+        return _json_error(502, f"BookOasis 로그인 실패: {e}")
+    except Exception as e:  # noqa: BLE001
+        return _json_error(502, f"BookOasis 연결 실패: {type(e).__name__}: {e}")
+    try:
+        data = await upstream.read()
+        return web.Response(body=data, status=upstream.status,
+                            content_type=(upstream.headers.get("Content-Type") or "application/json").split(";")[0].strip(),
+                            headers={"Cache-Control": "no-store"})
+    finally:
+        upstream.release()
+
+
+@admin_only
+async def admin_bookoasis_plugins(request):
+    """POST /api/admin/bookoasis/plugins {url, username, password, sessions, id?} -> BookOasis에 있는 플러그인 뷰어 목록
+    [{id, title, icon, sessions}] (그 계정이 볼 수 있는 것, 세션마다 물어 합친다)"""
+    body = await request.json()
+    old = config_store.get_source(config_store.load(), str(body.get("id") or "")) or {}
+    try:
+        src = bookoasis.clean_settings(body, old if old.get("type") == "bookoasis" else {})
+    except ValueError as e:
+        return _json_error(400, str(e))
+    client = bookoasis.Client(src)
+    found = {}
+    try:
+        for sess in src["sessions"]:
+            r = await client.request("GET", "api/media/category-plugins", f"type={sess}")
+            try:
+                data = await r.json(content_type=None) if r.status == 200 else None
+            finally:
+                r.release()
+            for p in bookoasis.parse_category_plugins(data):
+                found.setdefault(p["id"], {**p, "sessions": []})["sessions"].append(sess)
+        return web.json_response({"success": True, "plugins": list(found.values())})
+    except bookoasis.LoginError as e:
+        return _json_error(400, f"로그인 실패: {e}")
+    except Exception as e:  # noqa: BLE001
+        return _json_error(502, f"연결 실패: {type(e).__name__}: {e}")
+    finally:
+        await client.close()
 
 
 @admin_only
@@ -6418,7 +6492,10 @@ def create_app(require_auth=True):
     app.router.add_get(r"/api/kradio/{sid}/live/{station:[\w.\-]+}", kradio_live)
     app.router.add_post("/api/bo/{sid}/progress", bookoasis_progress)
     app.router.add_get("/api/bo/{sid}/series-cover", bookoasis_series_cover)
+    app.router.add_get("/api/bo/{sid}/plugin/{pid}", bookoasis_plugin_frame)
+    app.router.add_post("/api/bo/{sid}/api/media/context-menu/book/plugins/action", bookoasis_plugin_action)
     app.router.add_get("/api/bo/{sid}/{tail:.+}", bookoasis_proxy)
+    app.router.add_post("/api/admin/bookoasis/plugins", admin_bookoasis_plugins)
     app.router.add_post("/api/admin/bookoasis/test", admin_bookoasis_test)
     app.router.add_post("/api/shyni/{sid}/play", shyni_play)
     app.router.add_post("/api/shyni/{sid}/progress", shyni_progress)

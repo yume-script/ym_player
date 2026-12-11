@@ -252,7 +252,7 @@ ym_player/                       저장소 루트
     ├── perf.py                  응답 압축(gzip), 화면 파일 압축본, 느린 요청 측정
     ├── brunch.py                브런치 연재 소스 (요일별 연재 목록, 글 본문 정리)
     ├── kradio.py                공중파 라디오 소스 (공개 저장소에서 채널·주소 표 읽기, 방송사에 물어 주소 받기)
-    ├── bookoasis.py             BookOasis 소스 (계정 로그인·세션 유지, 이어 줄 주소 규칙, 보던 위치 전달)
+    ├── bookoasis.py             BookOasis 소스 (계정 로그인·세션 유지, 이어 줄 주소 규칙, 보던 위치 전달, 플러그인 뷰어 페이지)
     ├── recipe.py                만개의레시피 소스 (추천·분류·검색, 레시피 재료·순서)
     ├── news.py                  신문·RSS 소스 (언론사 RSS 분류, RSS·Atom 읽기)
     ├── folder_watch.py          rclone 도우미 (rclone mount 목록·설정 파일 - 클라우드 직접 재생)
@@ -320,6 +320,8 @@ ym_player/                       저장소 루트
 | `GET /api/kradio/{id}/stations[?refresh=1]` · `live/{채널}[?direct=1&retry=1]` | 공중파 라디오: 지역·채널 목록(공개 저장소에서 하루에 한 번) / 그 채널의 지금 방송 주소로 넘김(기본은 서버 중계) |
 | `GET /api/bo/{id}/api/media/…` · `covers/…` · `POST /api/bo/{id}/progress` | BookOasis 소스: 목록·표지·쪽 그림·PDF·오디오·영상 중계(정해진 읽기 주소만, Range) / 보던 위치를 BookOasis에 저장 |
 | `POST /api/admin/bookoasis/test` | BookOasis 주소·계정으로 로그인해 보고 서재 수 확인 (관리자) |
+| `POST /api/admin/bookoasis/plugins` | BookOasis의 플러그인 화면 목록 (관리자 - 소스 설정에서 고를 때) |
+| `GET /api/bo/{id}/plugin/{플러그인}` · `POST /api/bo/{id}/api/media/context-menu/book/plugins/action` | 고른 플러그인 뷰어를 띄우는 페이지(iframe) / 그 플러그인의 RPC 중계 |
 | `GET /api/cctv/{id}/cams` · `GET /api/cctv/{id}/live/{cctv}` | 도로 CCTV 목록(영상 주소·인증키는 빼고, 5분 캐시) / 지금 쓸 영상 주소의 서버 중계로 넘기기(302) |
 | `GET /api/admin/podcast/search?q=` · `POST /api/admin/podcast/probe` | 팟캐스트 찾기(iTunes 검색) / RSS 주소를 받아 보고 이름 확인 (관리자) |
 | `POST /api/tg/{id}/hls/{c}/{m}?start=초&mode=` · `GET /api/tg-hls/{변환id}/{파일}` | Safari용 서버 변환 (HLS 재생목록·조각, 시작한 사람만) |
@@ -400,6 +402,12 @@ Jazz24)가 들어갑니다. 방송국은 한 줄에 하나 `이름 | 스트림 �
 - 넣은 뒤 **[저장]**. 사이드바에 서재별 화면, 홈에 **새로 들어온 책·오디오북·영상** 줄이 생기고 전체 검색에도 나옵니다.
 - **책**: 만화·웹툰(압축·폴더)은 웹툰 보기로, PDF·EPUB은 책 보기로 엽니다 (EPUB은 원본을 받아 열어서 BookOasis 계정에 내려받기 권한이 필요, TXT는 BookOasis에서). **오디오북·영상**은 재생기로 (자막, 속도, 다음 트랙·화 이어 재생).
 - **보던 위치는 BookOasis의 그 계정에 저장**됩니다 (BookOasis에서 이어 볼 수 있음). YMPlayer 사용자가 여럿이어도 BookOasis에는 한 계정의 기록이므로, YMPlayer 전용 BookOasis 계정을 따로 만들어 쓰기를 권합니다. EPUB 위치만 이 브라우저에 기억합니다.
+- **플러그인 뷰어**: BookOasis 사이드바의 플러그인 화면(카테고리 플러그인 - 3D 서재, 플러그인 보드 등) 가운데 **관리자가 고른 것만** 이 소스의 라이브러리로 엽니다.
+  소스 설정의 **[플러그인 목록 불러오기]** 로 그 계정이 볼 수 있는 플러그인 화면을 받아 체크합니다. 화면은 BookOasis가 플러그인을 붙이는 방식 그대로
+  (`/api/media/plugins/{id}/ui`의 css·html·js) YMPlayer 안의 iframe에 붙이고, 플러그인의 `/api/media/…`·`/covers/…` 요청은 이 서버가 이어 줍니다.
+  플러그인 쪽 주소는 고른 플러그인의 화면(`plugins/{id}/ui`)·자료(`dashboard/widgets/{id}/data`)·RPC(`context-menu/book/plugins/action`, `plugin_id`가 고른 것)만 열려 있습니다.
+  플러그인 화면은 이 소스를 허락받은 YMPlayer 사용자 모두에게 보이고 YMPlayer 주소 안에서 돌아가므로 믿을 수 있는 플러그인만 고르세요.
+  BookOasis 화면 자체에 기대는 기능(책 열기·BookOasis 설정 저장 등)은 안 될 수 있습니다.
 - Safari에서 변환이 필요한 영상은 BookOasis의 HLS로 받습니다. 그 밖의 브라우저에서 변환 영상은 BookOasis 방식대로 탐색이 제한될 수 있습니다.
 
 ## 팟캐스트

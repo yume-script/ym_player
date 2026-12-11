@@ -1,6 +1,7 @@
 // BookOasis 소스 - 서재(BookOasis)의 책·오디오북·영상. 서버가 BookOasis 계정으로 로그인해 이어 준다 (/api/bo/{id}/…, bookoasis.py).
 //   책(만화·웹툰 압축/폴더)은 웹툰 보기(reader.js), PDF·EPUB은 책 보기(docreader.js), 오디오북·영상은 재생기로.
 //   보던 위치는 BookOasis에 그 계정으로 저장한다 (YMPlayer 사용자가 여럿이어도 BookOasis에는 한 계정의 기록).
+//   관리자가 소스 설정에서 고른 BookOasis 플러그인 뷰어는 라이브러리 "plugin:{id}" - 화면은 서버가 주는 페이지(/api/bo/{id}/plugin/{플러그인})를 iframe으로.
 // 항목 id: 작품 "s:{세션}:{서재}:{대표id}:{작품 키}", 책 "b:{세션}:{책id}", 오디오 트랙 "a:{오디오북id}:{트랙id}", 영상 한 화 "v:{영상id}:{화id}"
 import { api, fmtDuration, toast, storeGet, storeSet, IS_SAFARI } from '../util.js';
 
@@ -24,6 +25,69 @@ export class BookOasisProvider {
         this.sessions = (src.sessions || ['general']).filter((s) => SESS[s]);
         this.base = `/api/bo/${encodeURIComponent(src.id)}`;
         this._seen = new Map();   // 항목 id -> 받아 둔 정보 (책·트랙·화)
+        this.plugins = Array.isArray(src.plugins) ? src.plugins : [];
+        this.allSessions = src.sessions || null;   // (일반 사용자에게는 오지 않는다 - 그때는 서버가 고른다)
+    }
+
+    /** BookOasis의 Font Awesome 클래스("fa-solid fa-building-columns") -> 이름 ("building-columns") */
+    static faName(cls) {
+        const m = String(cls || '').split(/\s+/).map((c) => c.replace(/^fa-/, '')).filter((c) => c && !/^(solid|regular|brands|light|thin|duotone|fw|fa)$/.test(c));
+        return m[0] || 'puzzle-piece';
+    }
+
+    _pluginOf(libId) {
+        const m = /^plugin:(.+)$/.exec(String(libId));
+        return m ? this.plugins.find((x) => x.id === m[1]) || null : null;
+    }
+
+    /** 플러그인 뷰어 라이브러리: 목록 대신 iframe 하나 (서재가 여럿이면 위쪽에서 고른다) */
+    async renderLibraryBody(libId, body, ctx) {
+        const plug = this._pluginOf(libId);
+        if (!plug) return false;
+        const sessions = (plug.sessions || []).filter((s) => !this.allSessions || this.allSessions.includes(s));
+        const key = `yp_bo_plugin_${this.id}_${plug.id}`;
+        let sess = storeGet(key, '') || sessions[0] || '';
+        if (sessions.length && !sessions.includes(sess)) sess = sessions[0];
+        const frame = document.createElement('iframe');
+        frame.className = 'bo-plugin-frame';
+        frame.title = plug.title;
+        frame.setAttribute('allow', 'fullscreen; autoplay; clipboard-write');
+        frame.setAttribute('allowfullscreen', '');
+        const load = () => { frame.src = `${this.base}/plugin/${encodeURIComponent(plug.id)}${sess ? `?type=${encodeURIComponent(sess)}` : ''}`; };
+        const bar = sessions.length > 1 ? document.createElement('div') : null;
+        if (bar) {
+            bar.className = 'bo-plugin-sess';
+            for (const s of sessions) {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = `lib-chip${s === sess ? ' active' : ''}`;
+                b.textContent = (SESS[s] || { title: s }).title;
+                b.addEventListener('click', () => {
+                    sess = s;
+                    storeSet(key, s);
+                    bar.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+                    load();
+                });
+                bar.appendChild(b);
+            }
+            body.appendChild(bar);
+        }
+        body.appendChild(frame);
+        const fit = () => {
+            if (!frame.isConnected) { window.removeEventListener('resize', fit); window.removeEventListener('message', onMsg); return; }
+            const top = frame.getBoundingClientRect().top;
+            frame.style.height = `${Math.max(420, window.innerHeight - Math.max(0, top) - 16)}px`;
+        };
+        // 플러그인이 띄운 알림(showToast)은 YMPlayer 알림으로
+        const onMsg = (e) => {
+            if (e.origin === location.origin && e.source === frame.contentWindow && e.data && typeof e.data.boToast === 'string') toast(e.data.boToast);
+        };
+        window.addEventListener('resize', fit);
+        window.addEventListener('message', onMsg);
+        load();
+        requestAnimationFrame(fit);
+        setTimeout(fit, 300);
+        return true;
     }
 
     _get(path, params = {}) {
@@ -75,6 +139,8 @@ export class BookOasisProvider {
         for (const sess of this.sessions) {
             out.push({ id: `${sess}:all`, title: SESS[sess].title, type: `bookoasis-${sess}`, icon: SESS[sess].icon });
         }
+        // 관리자가 고른 플러그인 뷰어 (맨 뒤에 붙인다)
+        const plugLibs = this.plugins.map((x) => ({ id: `plugin:${x.id}`, title: x.title || x.id, type: 'bookoasis-plugin', icon: BookOasisProvider.faName(x.icon) }));
         // 서재가 여럿인 세션은 서재별로도 (못 받으면 '전체'만)
         await Promise.all(this.sessions.map(async (sess) => {
             try {
@@ -84,7 +150,7 @@ export class BookOasisProvider {
                 out.splice(at + 1, 0, ...d.libraries.map((l) => ({ id: `${sess}:${l.id}`, title: `${SESS[sess].title} · ${l.name}`, type: `bookoasis-${sess}`, icon: SESS[sess].icon })));
             } catch (e) { /* 전체만 */ }
         }));
-        return out;
+        return out.concat(plugLibs);
     }
 
     librarySorts() { return [['date_desc', '최근 추가순'], ['asc', '이름'], ['desc', '이름 (거꾸로)'], ['count_desc', '권수 많은 순']]; }
@@ -99,6 +165,7 @@ export class BookOasisProvider {
     librarySearchHint() { return '이 라이브러리에서 찾기 (제목)'; }
 
     async getLibraryItems(libId, opts = {}) {
+        if (String(libId).startsWith('plugin:')) return { items: [], total: 0, shown: 0 };   // (플러그인 뷰어는 목록이 없다)
         const [sess, lib] = String(libId).split(':');
         const { items, more } = await this._list(sess, lib || 'all', { ...opts, search: opts.q || opts.search || '' });
         const shown = (opts.start || 0) + items.length;

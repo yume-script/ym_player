@@ -47,6 +47,27 @@ def test_settings_and_rules():
             bookoasis.progress_request(bad)
 
 
+def test_plugin_rules():
+    s = bookoasis.clean_settings({"url": "http://bo.example", "username": "ymp", "password": "pw", "plugins": [
+        {"id": "bookoasis_3d_plugin", "title": "3D 서재", "icon": "fa-solid fa-building-columns", "sessions": ["general", "x"]},
+        "plugin_board", {"id": "../x"}, {"id": "plugin_board"}, {"id": "evil", "icon": "fa\"><script>"}]}, None)
+    assert [p["id"] for p in s["plugins"]] == ["bookoasis_3d_plugin", "plugin_board", "evil"]
+    assert s["plugins"][0] == {"id": "bookoasis_3d_plugin", "title": "3D 서재", "icon": "fa-solid fa-building-columns", "sessions": ["general"]}
+    assert s["plugins"][1]["title"] == "plugin_board" and s["plugins"][2]["icon"] == ""
+    assert bookoasis.clean_settings({"url": "http://bo.example", "username": "ymp", "password": "pw"}, None)["plugins"] == []
+    assert bookoasis.plugin_of("api/media/plugins/plugin_board/ui") == "plugin_board"
+    assert bookoasis.plugin_of("api/media/dashboard/widgets/plugin_board/data") == "plugin_board"
+    assert bookoasis.plugin_of("api/media/plugins/plugin_board/settings") == "" and bookoasis.plugin_of("api/media/list") == ""
+    # 플러그인 목록 응답 (모양이 조금 달라도)
+    assert bookoasis.parse_category_plugins({"success": True, "plugins": [
+        {"id": "a", "category_tab": {"title": "에이", "icon": "fa-solid fa-a"}}, {"plugin_id": "b", "title": "비"}, {"id": "../c"}, "x"]}) == [
+        {"id": "a", "title": "에이", "icon": "fa-solid fa-a"}, {"id": "b", "title": "비", "icon": ""}]
+    assert bookoasis.parse_category_plugins([{"id": "a", "name": "에이"}])[0]["title"] == "에이"
+    assert bookoasis.parse_category_plugins(None) == [] and bookoasis.parse_category_plugins({"error": "x"}) == []
+    page = bookoasis.plugin_frame_html("bo", "p</script>", "<제목>", "general")
+    assert "</script>\"" not in page and "&lt;제목&gt;" in page and 'data-library-type="general"' in page and '"/api/bo/bo"' in page
+
+
 def test_config_hides_password(monkeypatch, tmp_path):
     monkeypatch.setattr(config_store, "CONFIG_FILE", str(tmp_path / "config.json"))
     monkeypatch.setattr(config_store, "DATA_DIR", str(tmp_path))
@@ -69,6 +90,7 @@ def data(monkeypatch, tmp_path):
     monkeypatch.setenv("MP_UPDATE_CHECK", "0")
     auth._fails.clear()
     auth.create_user("boss", "secret1", "admin")
+    auth.create_user("kid", "secret2", "user")
     return tmp_path
 
 
@@ -78,7 +100,7 @@ def test_bookoasis_proxy(data):
 
     from ym_player import server
     video = bytes(range(256)) * 8
-    state = {"logins": 0, "valid": set(), "progress": [], "ua": []}
+    state = {"logins": 0, "valid": set(), "progress": [], "ua": [], "actions": []}
 
     def authed(request):
         return request.cookies.get("session") in state["valid"]
@@ -131,6 +153,24 @@ def test_bookoasis_proxy(data):
             return web.Response(body=b"lib-series", content_type="image/jpeg")
         return web.Response(status=404, text="없음")
 
+    async def category_plugins(request):
+        t = request.query.get("type")
+        plugs = [{"id": "viewer_a", "category_tab": {"title": "뷰어 A", "icon": "fa-solid fa-star"}}]
+        if t == "video":
+            plugs.append({"id": "viewer_v", "title": "영상 뷰어"})
+        return web.json_response({"success": True, "plugins": plugs})
+
+    async def plugin_ui(request):
+        return web.json_response({"success": True, "bundle": {"css": "", "html": "<div id=x></div>", "js": "1"}})
+
+    async def widget_data(request):
+        return web.json_response({"success": True, "plugin": request.match_info["pid"], "type": request.query.get("type")})
+
+    async def plugin_action(request):
+        body = await request.json()
+        state["actions"].append(body)
+        return web.json_response({"success": True, "echo": body.get("action_id")})
+
     async def progress(request):
         state["progress"].append((request.path, await request.json()))
         return web.json_response({"success": True})
@@ -144,6 +184,10 @@ def test_bookoasis_proxy(data):
         up.router.add_get("/covers/{name}", cover)
         up.router.add_get("/covers/{lib}/{name}", lib_cover)
         up.router.add_post("/api/media/progress", need(progress))
+        up.router.add_get("/api/media/category-plugins", need(category_plugins))
+        up.router.add_get("/api/media/plugins/{pid}/ui", need(plugin_ui))
+        up.router.add_get("/api/media/dashboard/widgets/{pid}/data", need(widget_data))
+        up.router.add_post("/api/media/context-menu/book/plugins/action", need(plugin_action))
         up.router.add_post("/api/media/videos/1/progress", need(progress))
         upstream = TestServer(up)
         await upstream.start_server()
@@ -199,6 +243,40 @@ def test_bookoasis_proxy(data):
             assert t["success"] and t["libraries"] == {"general": 1}
             r = await c.post("/api/admin/bookoasis/test", json={"url": base, "username": "ymp", "password": "wrong"})
             assert r.status == 400 and "로그인 실패" in (await r.json())["error"]
+
+            # 플러그인 뷰어: 관리자가 목록을 불러와 고른 것만 열린다
+            pl = await (await c.post("/api/admin/bookoasis/plugins", json={"id": "bo", "url": base, "username": "ymp", "password": "",
+                                                                         "sessions": ["general", "video"]})).json()
+            assert pl["plugins"] == [{"id": "viewer_a", "title": "뷰어 A", "icon": "fa-solid fa-star", "sessions": ["general", "video"]},
+                                     {"id": "viewer_v", "title": "영상 뷰어", "icon": "", "sessions": ["video"]}]
+            assert (await c.get("/api/bo/bo/plugin/viewer_a")).status == 404                          # 아직 안 고름
+            assert (await c.get("/api/bo/bo/api/media/plugins/viewer_a/ui")).status == 404
+            cfg = config_store.load()
+            cfg["sources"][0] = config_store._clean_source({**cfg["sources"][0], "plugins": [pl["plugins"][0]]}, cfg["sources"][0])
+            config_store.save(cfg)
+            r = await c.get("/api/bo/bo/plugin/viewer_a")
+            page = await r.text()
+            assert r.status == 200 and "text/html" in r.headers["Content-Type"] and 'data-library-type="general"' in page and "뷰어 A" in page
+            assert 'data-library-type="video"' in await (await c.get("/api/bo/bo/plugin/viewer_a?type=video")).text()
+            assert (await c.get("/api/bo/bo/plugin/viewer_a?type=adult")).status == 403
+            assert (await c.get("/api/bo/bo/plugin/viewer_v")).status == 404
+            d = await (await c.get("/api/bo/bo/api/media/plugins/viewer_a/ui")).json()
+            assert d["bundle"]["html"] == "<div id=x></div>"
+            d = await (await c.get("/api/bo/bo/api/media/dashboard/widgets/viewer_a/data?type=video")).json()
+            assert d == {"success": True, "plugin": "viewer_a", "type": "video"}
+            assert (await c.get("/api/bo/bo/api/media/dashboard/widgets/viewer_a/data?type=adult")).status == 403
+            assert (await c.get("/api/bo/bo/api/media/dashboard/widgets/viewer_v/data")).status == 404
+            act = "/api/bo/bo/api/media/context-menu/book/plugins/action"
+            d = await (await c.post(act, json={"type": "general", "plugin_id": "viewer_a", "action_id": "page", "context": {}})).json()
+            assert d == {"success": True, "echo": "page"} and state["actions"][-1]["plugin_id"] == "viewer_a"
+            assert (await c.post(act, json={"type": "general", "plugin_id": "viewer_v", "action_id": "page"})).status == 403
+            assert (await c.post(act, json={"type": "adult", "plugin_id": "viewer_a", "action_id": "page"})).status == 403
+            assert len(state["actions"]) == 1
+            # 일반 사용자에게도 고른 플러그인 목록은 간다 (계정·주소는 안 감)
+            await c.post("/api/auth/logout")
+            await c.post("/api/auth/login", json={"username": "kid", "password": "secret2"})
+            pub = (await (await c.get("/api/config")).json())["sources"]
+            assert pub[0]["plugins"][0]["id"] == "viewer_a" and "url" not in pub[0] and "username" not in pub[0]
         finally:
             await c.close()
             await upstream.close()
