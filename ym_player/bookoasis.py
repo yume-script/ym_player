@@ -11,7 +11,7 @@
   → YMPlayer 사용자가 여럿이어도 BookOasis에는 한 계정의 기록으로 남는다.
 볼 수 있는 세션(일반·오디오북·영상·성인)은 소스 설정에서 고른다. 고르지 않은 세션은 주소로 직접 불러도 막는다.
 플러그인 뷰어: BookOasis 사이드바의 플러그인 화면(카테고리 플러그인) 가운데 관리자가 소스 설정에서 고른 것만 YMPlayer에서 연다.
-  목록   /api/media/category-plugins?type=… (관리자가 고를 때만)
+  목록   /api/media/category-plugins?type=… + /api/media/metadata/plugins/manage (관리자가 고를 때만 - 허브에 합친 플러그인은 앞쪽에 없음)
   화면   /api/media/plugins/{id}/ui ({css, html, js} - BookOasis 화면과 같은 방식으로 붙인다, plugin_frame_html)
   자료   /api/media/dashboard/widgets/{id}/data · POST /api/media/context-menu/book/plugins/action {plugin_id: 고른 것}
   고르지 않은 플러그인의 주소는 막는다.
@@ -86,6 +86,35 @@ def parse_category_plugins(data):
             continue
         out.append({"id": pid, "title": str(tab.get("title") or p.get("title") or p.get("name") or pid)[:80],
                     "icon": str(tab.get("icon") or p.get("icon") or "")[:60]})
+    return out
+
+
+def _plugin_sessions(tab):
+    """category_tab의 sessions (BookOasis utils/plugin_session_helper.resolve_plugin_sessions와 같은 규칙)"""
+    raw = tab.get("sessions")
+    if raw is None:
+        return ["general"]
+    if isinstance(raw, str):
+        if raw.strip().lower() == "all":
+            return list(SESSIONS)
+        raw = [raw]
+    got = {str(x).strip().lower() for x in raw} if isinstance(raw, (list, tuple, set)) else set()
+    return [x for x in SESSIONS if x in got] or ["general"]
+
+
+def parse_manage_plugins(data):
+    """/api/media/metadata/plugins/manage (관리자 계정만) -> 화면(category_tab)이 있는 켜진 플러그인 [{id, title, icon, sessions}].
+    플러그인 허브에 합친 플러그인은 사이드바 목록(category-plugins)에서 빠지므로 여기서 찾는다."""
+    out = []
+    for p in (data or {}).get("plugins") or [] if isinstance(data, dict) else []:
+        if not isinstance(p, dict) or not p.get("enabled"):
+            continue
+        tab = p.get("category_tab")
+        pid = str(p.get("id") or "").strip()
+        if not isinstance(tab, dict) or not PLUGIN_ID.match(pid):
+            continue
+        out.append({"id": pid, "title": str(tab.get("title") or p.get("name") or pid)[:80],
+                    "icon": str(tab.get("icon") or "fa-solid fa-puzzle-piece")[:60], "sessions": _plugin_sessions(tab)})
     return out
 
 

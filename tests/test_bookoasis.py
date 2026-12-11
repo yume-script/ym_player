@@ -68,6 +68,17 @@ def test_plugin_rules():
         {"id": "bookoasis_3d_plugin", "name": "3D", "category_id": "plugin_bookoasis_3d_plugin", "title": "3D 서재",
          "icon": "fa-solid fa-building-columns", "order": 60, "group_id": None}]}) == [
         {"id": "bookoasis_3d_plugin", "title": "3D 서재", "icon": "fa-solid fa-building-columns"}]
+    # 플러그인 관리 목록 (허브에 합친 플러그인 찾기)
+    assert bookoasis.parse_manage_plugins({"success": True, "plugins": [
+        {"id": "hubbed", "name": "허브", "enabled": True, "category_tab": {"title": "합친 것", "icon": "fa-solid fa-x", "sessions": "all"}},
+        {"id": "adult_only", "name": "성", "enabled": True, "category_tab": {"title": "성인", "sessions": ["adult"]}},
+        {"id": "nosess", "name": "기본", "enabled": True, "category_tab": {"title": "기본"}},
+        {"id": "off", "enabled": False, "category_tab": {"title": "꺼짐"}},
+        {"id": "meta_only", "enabled": True, "category_tab": None}]}) == [
+        {"id": "hubbed", "title": "합친 것", "icon": "fa-solid fa-x", "sessions": ["general", "audiobook", "video", "adult"]},
+        {"id": "adult_only", "title": "성인", "icon": "fa-solid fa-puzzle-piece", "sessions": ["adult"]},
+        {"id": "nosess", "title": "기본", "icon": "fa-solid fa-puzzle-piece", "sessions": ["general"]}]
+    assert bookoasis.parse_manage_plugins(None) == [] and bookoasis.parse_manage_plugins({"success": False}) == []
     assert bookoasis.parse_category_plugins(None) == [] and bookoasis.parse_category_plugins({"error": "x"}) == []
     page = bookoasis.plugin_frame_html("bo", "p</script>", "<제목>", "general")
     assert "</script>\"" not in page and "&lt;제목&gt;" in page and 'data-library-type="general"' in page and '"/api/bo/bo"' in page
@@ -165,6 +176,12 @@ def test_bookoasis_proxy(data):
             plugs.append({"id": "viewer_v", "title": "영상 뷰어"})
         return web.json_response({"success": True, "category_plugins": plugs})
 
+    async def manage(request):   # viewer_h는 허브에 합쳐져 사이드바 목록에 없다
+        return web.json_response({"success": True, "plugins": [
+            {"id": "viewer_a", "enabled": True, "category_tab": {"title": "뷰어 A", "sessions": "all"}},
+            {"id": "viewer_h", "name": "H", "enabled": True, "category_tab": {"title": "허브 안 뷰어", "icon": "fa-solid fa-h", "sessions": ["general", "adult"]}},
+            {"id": "viewer_x", "enabled": True, "category_tab": {"title": "성인만", "sessions": ["adult"]}}]})
+
     async def plugin_ui(request):
         return web.json_response({"success": True, "bundle": {"css": "", "html": "<div id=x></div>", "js": "1"}})
 
@@ -190,6 +207,7 @@ def test_bookoasis_proxy(data):
         up.router.add_get("/covers/{lib}/{name}", lib_cover)
         up.router.add_post("/api/media/progress", need(progress))
         up.router.add_get("/api/media/category-plugins", need(category_plugins))
+        up.router.add_get("/api/media/metadata/plugins/manage", need(manage))
         up.router.add_get("/api/media/plugins/{pid}/ui", need(plugin_ui))
         up.router.add_get("/api/media/dashboard/widgets/{pid}/data", need(widget_data))
         up.router.add_post("/api/media/context-menu/book/plugins/action", need(plugin_action))
@@ -253,7 +271,8 @@ def test_bookoasis_proxy(data):
             pl = await (await c.post("/api/admin/bookoasis/plugins", json={"id": "bo", "url": base, "username": "ymp", "password": "",
                                                                          "sessions": ["general", "video"]})).json()
             assert pl["plugins"] == [{"id": "viewer_a", "title": "뷰어 A", "icon": "fa-solid fa-star", "sessions": ["general", "video"]},
-                                     {"id": "viewer_v", "title": "영상 뷰어", "icon": "", "sessions": ["video"]}]
+                                     {"id": "viewer_v", "title": "영상 뷰어", "icon": "", "sessions": ["video"]},
+                                     {"id": "viewer_h", "title": "허브 안 뷰어", "icon": "fa-solid fa-h", "sessions": ["general"], "hidden": True}]
             assert (await c.get("/api/bo/bo/plugin/viewer_a")).status == 404                          # 아직 안 고름
             assert (await c.get("/api/bo/bo/api/media/plugins/viewer_a/ui")).status == 404
             cfg = config_store.load()

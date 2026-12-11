@@ -1022,7 +1022,8 @@ export async function renderSettings(main, _params, query, ctx) {
                     const rest = src.plugins.filter((y) => y.id !== x.id);
                     src.plugins = e.target.checked ? [...rest, { id: x.id, title: x.title, icon: x.icon || '', sessions: x.sessions || [] }] : rest;
                     touch();
-                } } }), ` ${x.title || x.id}`, x.gone ? h('span', { class: 'muted', text: ' (지금 목록에 없음)' }) : null)));
+                } } }), ` ${x.title || x.id}`, x.gone ? h('span', { class: 'muted', text: ' (지금 목록에 없음)' }) : null,
+                x.hidden ? h('span', { class: 'muted', text: ' (사이드바에 없음 - 플러그인 허브 등)' }) : null)));
         };
         paintPlugs([]);
         const plugBtn = h('button', { class: 'btn', type: 'button', on: { click: async () => {
