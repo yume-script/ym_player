@@ -76,7 +76,12 @@ export class BookOasisProvider {
         const fit = () => {
             if (!frame.isConnected) { window.removeEventListener('resize', fit); window.removeEventListener('message', onMsg); return; }
             const top = frame.getBoundingClientRect().top;
-            frame.style.height = `${Math.max(420, window.innerHeight - Math.max(0, top) - 16)}px`;
+            const want = Math.max(420, window.innerHeight - Math.max(0, top) - 16);
+            frame.style.height = `${want}px`;
+            // 바깥 화면(main)에는 스크롤이 생기지 않게 - 아래 여백만큼 넘치면 그만큼 줄인다 (스크롤은 플러그인 화면 안에서만)
+            const sc = frame.closest('.main') || document.scrollingElement;
+            const over = sc ? sc.scrollHeight - sc.clientHeight : 0;
+            if (over > 0) frame.style.height = `${Math.max(420, want - over)}px`;
         };
         // 플러그인이 띄운 알림(showToast)은 YMPlayer 알림으로
         const onMsg = (e) => {

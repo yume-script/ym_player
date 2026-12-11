@@ -323,6 +323,9 @@ def plugin_frame_html(sid, pid, title, sess):
 html, body {{ margin: 0; background: var(--bg-color); color: var(--text-color); font-family: 'Noto Sans KR', system-ui, sans-serif; }}
 #bo-plugin-root {{ padding: 12px; min-height: 100vh; box-sizing: border-box; }}
 #bo-plugin-status {{ padding: 24px; color: #aaa; }}
+/* 스크롤바는 감춘다 (휠·터치·키보드로는 그대로 스크롤) - YMPlayer 화면 안에서 회색 막대가 튀어 보이지 않게 */
+html, body, * {{ scrollbar-width: none; }}
+::-webkit-scrollbar {{ display: none; width: 0; height: 0; }}
 #bo-plugin-status.error {{ color: #ff8a80; }}
 </style>
 <script>

@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 289,
+        "version": "1.4.29",
+        "date": "2026-12-11",
+        "title": "BookOasis 플러그인 뷰어 - 오른쪽 스크롤바 감춤 (플러그인 화면 안·바깥 화면 모두, 스크롤은 그대로)"
+    },
+    {
         "pr": 288,
         "version": "1.4.28",
         "date": "2026-12-11",
