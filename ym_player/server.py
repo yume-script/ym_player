@@ -2794,7 +2794,7 @@ def _news_scope(request):
     src = config_store.get_source(config_store.load(), sid)
     if not src or src.get("type") not in ("news", "rss"):
         raise web.HTTPNotFound(text="소스를 찾을 수 없습니다.")
-    scope = "rss" if src["type"] == "rss" or request.query.get("scope") == "rss" else "news"
+    scope = "rss" if src["type"] == "rss" else "news"   # (신문의 직접 넣는 RSS는 분류 안에 - 따로 보는 범위 없음)
     return src, scope
 
 
@@ -2852,7 +2852,7 @@ async def news_libs(request):
 
 
 async def news_items(request):
-    """GET /api/news/{sid}/items?lib=&cat=&start=&size=[&scope=rss] -> 기사 목록 (요약만)"""
+    """GET /api/news/{sid}/items?lib=&cat=&start=&size=[&hours=] -> 기사 목록 (요약만, hours: 최근 N시간 안의 것만)"""
     src, scope = _news_scope(request)
     q = request.query
     try:
@@ -2860,6 +2860,13 @@ async def news_items(request):
     except ValueError:
         return _json_error(400, "start·size는 숫자입니다.")
     rows, errors = await _news_list(request, src, scope, q.get("lib", "@latest"), q.get("cat", "@all"))
+    try:   # 작성 시간대: 최근 N시간 안의 기사만 (0이면 전체)
+        hours = max(0.0, min(24 * 30.0, float(q.get("hours") or 0)))
+    except ValueError:
+        return _json_error(400, "hours는 숫자입니다.")
+    if hours:
+        since = time.time() - hours * 3600
+        rows = [r for r in rows if r[0]["date"] >= since]
     return web.json_response({"success": True, "total": len(rows), "errors": errors,
                               "items": [news.public_item(it, name) for it, name in rows[start:start + size]]})
 
@@ -2886,7 +2893,7 @@ async def news_outlets(request):
 
 
 async def _check_news(request, src):
-    scopes = ["rss"] if src["type"] == "rss" else ["news"] + (["rss"] if src.get("feeds") else [])
+    scopes = ["rss"] if src["type"] == "rss" else ["news"]
     targets = {url: name for scope in scopes for name, url in _news_libs(src, scope)[0]["targets"]["@all"]}
     if not targets:
         return False, "언론사·RSS 주소가 없습니다"

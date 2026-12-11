@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 285,
+        "version": "1.4.25",
+        "date": "2026-12-11",
+        "title": "신문 - 언론사 목록을 종합·경제·방송·통신·인터넷·IT·과학·해외·영문으로 새로, 작성 시간대(최근 1·3·6·24시간) 고르기, 직접 넣는 RSS는 \"주소 | 분류 | 이름\"으로 그 분류 안에 (사이드바의 따로 된 RSS 항목은 없앰)"
+    },
+    {
         "pr": 284,
         "version": "1.4.24",
         "date": "2026-12-11",

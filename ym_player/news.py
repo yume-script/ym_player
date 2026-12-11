@@ -2,9 +2,9 @@
 
 소스 설정
     신문: {"type": "news", "outlets": [언론사 id...], "cats": [분야...], "feeds": [{"id", "url", "title"}]}
-        분류(통신사·종합일간지·경제지·방송사·인터넷·시사)마다 라이브러리 하나 - 위쪽 단추로 [전체]·언론사·"언론사 · 분야".
-        [최신 뉴스]는 고른 언론사의 기본 피드를 모두 섞어 최신순. 분야(cats)는 분야 피드가 있는 언론사(연합뉴스·SBS 등)만.
-        feeds(직접 넣는 RSS)는 사이드바의 RSS 메뉴에 나온다 (RSS 소스가 있으면 그 안에, 없으면 따로 "RSS" 항목).
+        분류(종합·경제·방송·통신·인터넷·IT·과학·해외·영문)마다 라이브러리 하나 - 위쪽 단추로 [전체]·언론사·"언론사 · 분야".
+        [최신 뉴스]는 고른 언론사의 기본 피드를 모두 섞어 최신순. 분야(cats)는 분야 피드가 있는 언론사(조선·동아·한겨레 등)만.
+        feeds(직접 넣는 RSS, "주소 | 분류 | 이름")는 적은 분류에 들어간다 - 정해진 분류가 아니면 그 이름의 분류를 새로 만든다.
     RSS:  {"type": "rss", "feeds": [{"id", "url", "title"}]}
         피드마다 라이브러리 하나 + [최신 글] (모든 피드를 섞어 최신순).
 피드는 서버가 받아 메모리에 FEED_TTL 동안 둔다 (받기 실패하면 예전 것을 그대로). 기사 본문은 피드에 든 요약·본문 글자만
@@ -25,81 +25,117 @@ SUMMARY_MAX = 6000
 LIST_SUMMARY = 220         # 목록에 보일 요약 글자 수
 
 # 분야 피드 (분류 화면 단추에서 "언론사 · 분야"로 따로). 설정에서 고른 분야만 보인다 - "all"은 언론사의 기본 피드
-CATEGORIES = [("all", "전체"), ("headline", "주요"), ("politics", "정치"), ("economy", "경제"), ("industry", "산업"),
-              ("society", "사회"), ("world", "국제"), ("sports", "스포츠"), ("entertainment", "연예")]
+CATEGORIES = [("all", "전체"), ("politics", "정치"), ("economy", "경제"), ("society", "사회"), ("world", "국제"),
+              ("culture", "문화"), ("sports", "스포츠"), ("opinion", "오피니언")]
 CAT_NAMES = dict(CATEGORIES)
 
 # 언론사 분류 (라이브러리 하나씩, 이 순서로)
-GROUPS = [("wire", "통신사"), ("daily", "종합일간지"), ("econ", "경제지"), ("broadcast", "방송사"), ("online", "인터넷·시사")]
+GROUPS = [("general", "종합"), ("econ", "경제"), ("broadcast", "방송"), ("online", "통신·인터넷"), ("it", "IT·과학"), ("intl", "해외·영문")]
 GROUP_NAMES = dict(GROUPS)
+# 예전 분류 이름 (직접 넣는 RSS에 적어 둔 것도 새 분류로)
+GROUP_ALIASES = {"통신사": "online", "종합일간지": "general", "경제지": "econ", "방송사": "broadcast", "인터넷시사": "online",
+                 "인터넷": "online", "통신": "online", "it": "it", "과학": "it", "해외": "intl", "영문": "intl"}
 
 
-def _sbs(section):
-    return f"https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId={section}&plink=RSSREADER"
+def _o(group, name, site, all_url, **cats):
+    return {"group": group, "name": name, "site": site, "feeds": {"all": all_url, **cats}}
 
+
+_CHOSUN = "https://www.chosun.com/arc/outboundfeeds/rss/category/{}/?outputType=xml"
+_HANI = "https://www.hani.co.kr/rss/{}/"
+_KHAN = "https://www.khan.co.kr/rss/rssdata/{}.xml"
+_KMIB = "https://www.kmib.co.kr/rss/data/{}.xml"
+_SEGYE = "https://www.segye.com/Articles/RSSList/{}.xml"
+_DONGA = "https://rss.donga.com/{}.xml"
 
 # 언론사가 공개한 RSS 주소. feeds["all"]이 기본 피드 (그 밖의 분야는 있는 곳만)
 OUTLETS = {
-    # 통신사
-    "yna": {"group": "wire", "name": "연합뉴스", "feeds": {
-        "all": "https://www.yna.co.kr/rss/news.xml",
-        "economy": "https://www.yna.co.kr/rss/economy.xml",
-        "industry": "https://www.yna.co.kr/rss/industry.xml",
-        "world": "https://www.yna.co.kr/rss/international.xml"}},
-    "yna_en": {"group": "wire", "name": "연합뉴스 영문", "feeds": {"all": "https://en.yna.co.kr/RSS/news.xml"}},
-    "newsis": {"group": "wire", "name": "뉴시스", "feeds": {"all": "https://www.newsis.com/RSS/sokbo.xml"}},
-    # 종합일간지
-    "chosun": {"group": "daily", "name": "조선일보", "feeds": {"all": "https://www.chosun.com/arc/outboundfeeds/rss/?outputType=xml"}},
-    "donga": {"group": "daily", "name": "동아일보", "feeds": {"all": "https://rss.donga.com/total.xml"}},
-    "hani": {"group": "daily", "name": "한겨레", "feeds": {"all": "https://www.hani.co.kr/rss/"}},
-    "khan": {"group": "daily", "name": "경향신문", "feeds": {"all": "https://www.khan.co.kr/rss/rssdata/total_news.xml"}},
-    "kmib": {"group": "daily", "name": "국민일보", "feeds": {"all": "https://www.kmib.co.kr/rss/data/kmibRssAll.xml"}},
-    "seoul": {"group": "daily", "name": "서울신문", "feeds": {"all": "https://www.seoul.co.kr/xml/rss/google_plan.xml"}},
-    "segye": {"group": "daily", "name": "세계일보", "feeds": {"all": "http://www.segye.com/Articles/RSSList/segye_recent.xml"}},
-    # 경제지
-    "hankyung": {"group": "econ", "name": "한국경제", "feeds": {"all": "https://www.hankyung.com/feed/all-news"}},
-    "mk": {"group": "econ", "name": "매일경제", "feeds": {
-        "all": "https://www.mk.co.kr/rss/40300001/",
-        "headline": "https://www.mk.co.kr/rss/30000001/"}},
-    "mt": {"group": "econ", "name": "머니투데이", "feeds": {"all": "http://rss.mt.co.kr/mt_news.xml"}},
-    "sedaily": {"group": "econ", "name": "서울경제", "feeds": {"all": "https://www.sedaily.com/rss/newsall"}},
-    "edaily": {"group": "econ", "name": "이데일리", "feeds": {"all": "http://rss.edaily.co.kr/edaily_news.xml"}},
-    "fnnews": {"group": "econ", "name": "파이낸셜뉴스", "feeds": {"all": "https://www.fnnews.com/rss/r20/fn_realnews_all.xml"}},
-    "asiae": {"group": "econ", "name": "아시아경제", "feeds": {"all": "https://view.asiae.co.kr/rss/all.htm"}},
-    "herald": {"group": "econ", "name": "헤럴드경제", "feeds": {"all": "https://biz.heraldcorp.com/rss/google/newsAll"}},
-    "chosunbiz": {"group": "econ", "name": "조선비즈", "feeds": {"all": "https://biz.chosun.com/arc/outboundfeeds/rss/?outputType=xml"}},
-    "etoday": {"group": "econ", "name": "이투데이", "feeds": {"all": "https://rss.etoday.co.kr/eto/etoday_news_all.xml"}},
-    "ajunews": {"group": "econ", "name": "아주경제", "feeds": {"all": "https://www.ajunews.com/rss/sokbo.xml"}},
-    # 방송사
-    "sbs": {"group": "broadcast", "name": "SBS", "feeds": {
-        "all": "https://news.sbs.co.kr/news/newsflashRssFeed.do?plink=RSSREADER",
-        "headline": "https://news.sbs.co.kr/news/headlineRssFeed.do?plink=RSSREADER",
-        "politics": _sbs("01"), "economy": _sbs("02"), "society": _sbs("03"), "world": _sbs("07"),
-        "sports": _sbs("09"), "entertainment": _sbs("14")}},
-    "jtbc": {"group": "broadcast", "name": "JTBC", "feeds": {"all": "https://fs.jtbc.co.kr/RSS/newsflash.xml"}},
-    "tvchosun": {"group": "broadcast", "name": "TV조선", "feeds": {"all": "https://news.tvchosun.com/site/data/rss/rss.xml"}},
-    "yonhaptv": {"group": "broadcast", "name": "연합뉴스TV", "feeds": {"all": "https://www.yonhapnewstv.co.kr/browse/feed/"}},
-    "mbn": {"group": "broadcast", "name": "MBN 정치", "feeds": {"all": "https://www.mbn.co.kr/rss/politics/"}},
-    # 인터넷·시사
-    "ohmynews": {"group": "online", "name": "오마이뉴스", "feeds": {"all": "http://rss.ohmynews.com/rss/ohmynews.xml"}},
-    "nocut": {"group": "online", "name": "노컷뉴스", "feeds": {"all": "https://rss.nocutnews.co.kr/news/news.xml"}},
-    "pressian": {"group": "online", "name": "프레시안", "feeds": {"all": "https://www.pressian.com/api/v3/site/rss/news"}},
-    "sisain": {"group": "online", "name": "시사IN", "feeds": {"all": "https://www.sisain.co.kr/rss/allArticle.xml"}},
-    "sisajournal": {"group": "online", "name": "시사저널", "feeds": {"all": "https://www.sisajournal.com/rss/allArticle.xml"}},
-    "mediatoday": {"group": "online", "name": "미디어오늘", "feeds": {"all": "http://www.mediatoday.co.kr/rss/allArticle.xml"}},
+    # 종합
+    "yna": _o("general", "연합뉴스", "https://www.yna.co.kr/", "https://www.yna.co.kr/rss/news.xml"),
+    "chosun": _o("general", "조선일보", "https://www.chosun.com/", "https://www.chosun.com/arc/outboundfeeds/rss/?outputType=xml",
+                 politics=_CHOSUN.format("politics"), economy=_CHOSUN.format("economy"), society=_CHOSUN.format("national"),
+                 world=_CHOSUN.format("international"), culture=_CHOSUN.format("culture-life"), sports=_CHOSUN.format("sports"),
+                 opinion=_CHOSUN.format("opinion")),
+    "donga": _o("general", "동아일보", "https://www.donga.com/", _DONGA.format("total"),
+                politics=_DONGA.format("politics"), economy=_DONGA.format("economy"), society=_DONGA.format("national"),
+                world=_DONGA.format("international"), culture=_DONGA.format("culture"), sports=_DONGA.format("sports"),
+                opinion=_DONGA.format("editorials")),
+    "hani": _o("general", "한겨레", "https://www.hani.co.kr/", "https://www.hani.co.kr/rss/",
+               politics=_HANI.format("politics"), economy=_HANI.format("economy"), society=_HANI.format("society"),
+               world=_HANI.format("international"), culture=_HANI.format("culture"), sports=_HANI.format("sports"),
+               opinion=_HANI.format("opinion")),
+    "khan": _o("general", "경향신문", "https://www.khan.co.kr/", _KHAN.format("total_news"),
+               politics=_KHAN.format("politic_news"), economy=_KHAN.format("economy_news"), society=_KHAN.format("society_news"),
+               world=_KHAN.format("kh_world"), culture=_KHAN.format("culture_news"), sports=_KHAN.format("kh_sports"),
+               opinion=_KHAN.format("opinion_news")),
+    "kmib": _o("general", "국민일보", "https://www.kmib.co.kr/", _KMIB.format("kmibRssAll"),
+               politics=_KMIB.format("kmibPolRss"), economy=_KMIB.format("kmibEcoRss"), society=_KMIB.format("kmibSocRss"),
+               world=_KMIB.format("kmibIntRss"), sports=_KMIB.format("kmibSpoRss")),
+    "segye": _o("general", "세계일보", "https://www.segye.com/", _SEGYE.format("segye_recent"),
+                politics=_SEGYE.format("segye_politic"), economy=_SEGYE.format("segye_economy"), society=_SEGYE.format("segye_society"),
+                world=_SEGYE.format("segye_international"), culture=_SEGYE.format("segye_culture"), sports=_SEGYE.format("segye_sports")),
+    # 경제
+    "mk": _o("econ", "매일경제", "https://www.mk.co.kr/", "https://www.mk.co.kr/rss/40300001/"),
+    "sedaily": _o("econ", "서울경제", "https://www.sedaily.com/", "https://www.sedaily.com/rss/newsall"),
+    "mt": _o("econ", "머니투데이", "https://www.mt.co.kr/", "http://rss.mt.co.kr/mt_news.xml"),
+    "edaily": _o("econ", "이데일리", "https://www.edaily.co.kr/", "http://rss.edaily.co.kr/edaily_news.xml"),
+    "fnnews": _o("econ", "파이낸셜뉴스", "https://www.fnnews.com/", "https://www.fnnews.com/rss/r20/fn_realnews_all.xml"),
+    "asiae": _o("econ", "아시아경제", "https://www.asiae.co.kr/", "https://view.asiae.co.kr/rss/all.htm"),
+    "herald": _o("econ", "헤럴드경제", "https://biz.heraldcorp.com/", "https://biz.heraldcorp.com/rss/google/newsAll"),
+    "chosunbiz": _o("econ", "조선비즈", "https://biz.chosun.com/", "https://biz.chosun.com/arc/outboundfeeds/rss/?outputType=xml"),
+    # 방송
+    "sbs": _o("broadcast", "SBS 뉴스 (속보)", "https://news.sbs.co.kr/", "https://news.sbs.co.kr/news/newsflashRssFeed.do?plink=RSSREADER"),
+    "jtbc": _o("broadcast", "JTBC 뉴스 (속보)", "https://news.jtbc.co.kr/", "https://fs.jtbc.co.kr/RSS/newsflash.xml"),
+    "tvchosun": _o("broadcast", "TV조선", "https://news.tvchosun.com/", "https://news.tvchosun.com/site/data/rss/rss.xml"),
+    "yonhaptv": _o("broadcast", "연합뉴스TV", "https://www.yonhapnewstv.co.kr/", "https://www.yonhapnewstv.co.kr/browse/feed/"),
+    # 통신·인터넷
+    "newsis": _o("online", "뉴시스 (속보)", "https://www.newsis.com/", "https://www.newsis.com/RSS/sokbo.xml"),
+    "nocut": _o("online", "노컷뉴스", "https://www.nocutnews.co.kr/", "https://rss.nocutnews.co.kr/news/news.xml"),
+    "ohmynews": _o("online", "오마이뉴스", "https://www.ohmynews.com/", "http://rss.ohmynews.com/rss/ohmynews.xml"),
+    "pressian": _o("online", "프레시안", "https://www.pressian.com/", "https://www.pressian.com/api/v3/site/rss/news"),
+    "sisain": _o("online", "시사IN", "https://www.sisain.co.kr/", "https://www.sisain.co.kr/rss/allArticle.xml"),
+    "sisajournal": _o("online", "시사저널", "https://www.sisajournal.com/", "https://www.sisajournal.com/rss/allArticle.xml"),
+    "mediatoday": _o("online", "미디어오늘", "https://www.mediatoday.co.kr/", "http://www.mediatoday.co.kr/rss/allArticle.xml"),
+    # IT·과학
+    "etnews": _o("it", "전자신문 (주요 기사)", "https://www.etnews.com/", "https://rss.etnews.com/Section901.xml"),
+    "zdnet": _o("it", "지디넷코리아", "https://zdnet.co.kr/", "https://feeds.feedburner.com/zdkorea"),
+    "bloter": _o("it", "블로터", "https://www.bloter.net/", "https://cdn.bloter.net/rss/gns_allArticle.xml"),
+    "inews24": _o("it", "아이뉴스24", "https://www.inews24.com/", "https://www.inews24.com/rss/news_all.xml"),
+    "itdonga": _o("it", "IT동아", "https://it.donga.com/", "https://it.donga.com/feeds/rss/"),
+    "byline": _o("it", "바이라인네트워크", "https://byline.network/", "https://byline.network/feed/"),
+    "boannews": _o("it", "보안뉴스", "https://www.boannews.com/", "https://www.boannews.com/media/news_rss.xml"),
+    "techm": _o("it", "테크M", "https://www.techm.kr/", "https://www.techm.kr/rss/allArticle.xml"),
+    # 해외·영문
+    "bbc_ko": _o("intl", "BBC 코리아", "https://www.bbc.com/korean", "https://feeds.bbci.co.uk/korean/rss.xml"),
+    "bbc_world": _o("intl", "BBC News World", "https://www.bbc.com/news/world", "https://feeds.bbci.co.uk/news/world/rss.xml"),
+    "nyt_world": _o("intl", "New York Times World", "https://www.nytimes.com/section/world", "https://rss.nytimes.com/services/xml/rss/nyt/World.xml"),
+    "guardian": _o("intl", "The Guardian World", "https://www.theguardian.com/world", "https://www.theguardian.com/world/rss"),
+    "aljazeera": _o("intl", "Al Jazeera", "https://www.aljazeera.com/", "https://www.aljazeera.com/xml/rss/all.xml"),
+    "npr": _o("intl", "NPR News", "https://www.npr.org/", "https://feeds.npr.org/1001/rss.xml"),
+    "koreaherald": _o("intl", "The Korea Herald", "https://www.koreaherald.com/", "https://www.koreaherald.com/rss/newsAll"),
+    "koreatimes": _o("intl", "The Korea Times", "https://www.koreatimes.co.kr/", "https://feed.koreatimes.co.kr/k/allnews.xml"),
+    "yna_en": _o("intl", "Yonhap News (English)", "https://en.yna.co.kr/", "https://en.yna.co.kr/RSS/news.xml"),
 }
-# 처음 넣을 때 고른 언론사 (나머지는 설정에서 켠다 - 한꺼번에 30곳을 받지 않게)
-DEFAULT_OUTLETS = ["yna", "chosun", "donga", "hani", "khan", "hankyung", "mk", "sbs", "jtbc", "ohmynews"]
+# 처음 넣을 때 고른 언론사 (나머지는 설정에서 켠다 - 한꺼번에 40곳을 받지 않게)
+DEFAULT_OUTLETS = ["yna", "chosun", "donga", "hani", "khan", "kmib", "segye", "mk", "sbs"]
 
 
 def feed_id(url):
     return hashlib.sha1(url.strip().encode("utf-8")).hexdigest()[:10]
 
 
+def _split_line(line):
+    """"주소 | 분류 | 이름" (분류·이름은 선택). 칸이 둘이면 "주소 | 이름" (분류 없음 -> 기타)"""
+    parts = [x.strip() for x in line.split("|")]
+    if len(parts) >= 3:
+        return {"url": parts[0], "group": parts[1], "title": " | ".join(parts[2:])}
+    return {"url": parts[0], "title": parts[1] if len(parts) > 1 else ""}
+
+
 def clean_feeds(value):
-    """직접 넣는 RSS 목록. [{"url", "title"}] 또는 "주소 | 이름" 줄들. http(s)만, 같은 주소는 하나만"""
+    """직접 넣는 RSS 목록. [{"url", "group", "title"}] 또는 "주소 | 분류 | 이름" 줄들. http(s)만, 같은 주소는 하나만"""
     if isinstance(value, str):
-        value = [dict(zip(("url", "title"), [x.strip() for x in line.split("|", 1)])) for line in value.splitlines() if line.strip()]
+        value = [_split_line(line) for line in value.splitlines() if line.strip()]
     out, seen = [], set()
     for f in value if isinstance(value, list) else []:
         if isinstance(f, str):
@@ -113,8 +149,35 @@ def clean_feeds(value):
         if fid in seen:
             continue
         seen.add(fid)
-        out.append({"id": fid, "url": url, "title": " ".join(str(f.get("title") or "").split())[:100]})
+        item = {"id": fid, "url": url, "title": " ".join(str(f.get("title") or "").split())[:100]}
+        group = " ".join(str(f.get("group") or "").split())[:40]
+        if group:
+            item["group"] = group
+        out.append(item)
     return out[:MAX_FEEDS]
+
+
+def _norm(name):
+    return re.sub(r"[\s·・.,/_-]+", "", str(name or "")).lower()
+
+
+def resolve_group(name):
+    """직접 넣은 RSS의 분류 이름 -> (분류 id, 이름). 정해진 분류와 같으면(띄어쓰기·가운뎃점·오타 한 글자 정도는 봐줌) 그 분류,
+    아니면 그 이름으로 새 분류 ("c-..." id). 비어 있으면 "기타" """
+    import difflib
+    name = " ".join(str(name or "").split()) or "기타"
+    key = _norm(name)
+    for gid, gname in GROUPS:
+        if key in (_norm(gname), gid):
+            return gid, gname
+    if key in GROUP_ALIASES:
+        return GROUP_ALIASES[key], GROUP_NAMES[GROUP_ALIASES[key]]
+    names = {_norm(gname): (gid, gname) for gid, gname in GROUPS}
+    names.update({k: (v, GROUP_NAMES[v]) for k, v in GROUP_ALIASES.items() if len(k) >= 3})
+    close = difflib.get_close_matches(key, list(names), n=1, cutoff=0.8)
+    if close:
+        return names[close[0]]
+    return "c-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:8], name
 
 
 def clean_settings(stype, raw):
@@ -132,26 +195,39 @@ def clean_settings(stype, raw):
 
 
 def group_libs(src):
-    """신문 소스의 분류 라이브러리: [{"id": "g-분류", "title", "cats": [[단추 값, 이름]...], "feeds": {단추 값: (이름, 주소)}}]
-    단추: "@all"(그 분류의 고른 언론사를 섞어), 언론사 id, "언론사 id:분야"(설정에서 고른 분야 피드만)"""
+    """신문 소스의 분류 라이브러리: [{"id": "g-분류"|"c-새 분류", "title", "cats": [[단추 값, 이름]...], "feeds": {단추 값: (이름, 주소)}, "mix"}]
+    단추: "@all"(그 분류를 섞어), 언론사 id, "언론사 id:분야"(설정에서 고른 분야 피드만), "f-피드 id"(직접 넣은 RSS).
+    직접 넣은 RSS는 적은 분류에 들어가고, 정해진 분류가 아니면 그 이름의 분류를 뒤에 새로 만든다."""
     chosen = [o for o in src.get("outlets") or [] if o in OUTLETS]
     cats = set(src.get("cats") or [c for c, _ in CATEGORIES])
+    groups = {gid: {"title": gname, "buttons": [], "feeds": {}, "mix": []} for gid, gname in GROUPS}
+    order = [gid for gid, _ in GROUPS]
+    for oid in chosen:
+        o, g = OUTLETS[oid], groups[OUTLETS[oid]["group"]]
+        g["buttons"].append([oid, o["name"]])
+        g["feeds"][oid] = (o["name"], o["feeds"]["all"])
+        g["mix"].append(oid)
+        for c, cname in CATEGORIES[1:]:
+            if c in o["feeds"] and c in cats:
+                g["buttons"].append([f"{oid}:{c}", f"{o['name']} · {cname}"])
+                g["feeds"][f"{oid}:{c}"] = (o["name"], o["feeds"][c])
+    for f in src.get("feeds") or []:
+        gid, gname = resolve_group(f.get("group"))
+        if gid not in groups:
+            groups[gid] = {"title": gname, "buttons": [], "feeds": {}, "mix": []}
+            order.append(gid)
+        g, key, name = groups[gid], f"f-{f['id']}", f.get("title") or re.sub(r"^https?://(www\.)?", "", f["url"]).split("/")[0]
+        g["buttons"].append([key, name])
+        g["feeds"][key] = (name, f["url"])
+        g["mix"].append(key)
     out = []
-    for gid, gname in GROUPS:
-        mine = [o for o in chosen if OUTLETS[o]["group"] == gid]
-        if not mine:
+    for gid in order:
+        g = groups[gid]
+        if not g["mix"]:
             continue
-        buttons, feeds = [["@all", "전체"]], {}
-        for oid in mine:
-            o = OUTLETS[oid]
-            buttons.append([oid, o["name"]])
-            feeds[oid] = (o["name"], o["feeds"]["all"])
-            for c, cname in CATEGORIES[1:]:
-                if c in o["feeds"] and c in cats:
-                    buttons.append([f"{oid}:{c}", f"{o['name']} · {cname}"])
-                    feeds[f"{oid}:{c}"] = (o["name"], o["feeds"][c])
-        out.append({"id": f"g-{gid}", "title": gname, "cats": buttons if len(buttons) > 2 else [], "feeds": feeds,
-                    "mix": [oid for oid in mine]})
+        buttons = [["@all", "전체"]] + g["buttons"]
+        out.append({"id": gid if gid.startswith("c-") else f"g-{gid}", "title": g["title"],
+                    "cats": buttons if len(buttons) > 2 else [], "feeds": g["feeds"], "mix": g["mix"]})
     return out
 
 
