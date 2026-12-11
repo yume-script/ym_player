@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 292,
+        "version": "1.4.32",
+        "date": "2026-12-11",
+        "title": "신문 - 그림 없는 기사의 카드에 언론사·사이트 로고, 설정에서 로고 자리 그림을 \"이름 | 그림 주소\"로 바꾸기"
+    },
+    {
         "pr": 291,
         "version": "1.4.31",
         "date": "2026-12-11",

@@ -899,9 +899,22 @@ export async function renderSettings(main, _params, query, ctx) {
                 .map((p) => (src.type !== 'rss' && p.length >= 3 ? { url: p[0], group: p[1], title: p.slice(2).join(' | ') } : { url: p[0], title: p[1] || '' }));
             touch();
         });
+        // 로고: 그림 없는 기사의 카드에는 언론사·사이트 홈페이지의 로고 - 다른 그림을 쓰려면 "이름 | 그림 주소"
+        const logoArea = h('textarea', {
+            class: 'input url-list', rows: Math.min(10, Math.max(2, (src.logos || []).length + 1)), spellcheck: false,
+            text: (src.logos || []).map((l) => `${l.name} | ${l.url}`).join('\n'),
+            placeholder: src.type === 'rss' ? '내 블로그 | https://example.com/cover.jpg' : '연합뉴스 | https://example.com/yna.png\n내 블로그 | https://example.com/cover.jpg',
+        });
+        logoArea.addEventListener('input', () => {
+            src.logos = logoArea.value.split('\n').map((line) => { const i = line.lastIndexOf('|'); return i < 0 ? [] : [line.slice(0, i).trim(), line.slice(i + 1).trim()]; })
+                .filter(([name, url]) => name && /^https?:\/\/\S+$/.test(url || '')).map(([name, url]) => ({ name, url }));
+            touch();
+        });
+        const logoField = field('로고 · 대표 그림 (선택)', logoArea, '그림이 없는 기사의 카드에는 언론사·사이트 홈페이지의 로고를 그립니다 (서버가 찾아 받아 둠). '
+            + '다른 그림을 쓰려면 한 줄에 하나 "이름 | 그림 주소" - 이름은 언론사 이름(예: 연합뉴스) 또는 RSS에 적은 이름. 넣은 그림은 카드의 그림 자리를 채웁니다.');
         if (src.type === 'rss') {
             return [field('RSS·Atom 주소', area, '블로그·사이트·언론사의 RSS 또는 Atom 주소. 이름을 비우면 주소로 보입니다. '
-                + '사이드바의 이 항목에서 [최신 글]은 모든 피드를 섞어 최신순으로, 피드마다 따로도 봅니다.')];
+                + '사이드바의 이 항목에서 [최신 글]은 모든 피드를 섞어 최신순으로, 피드마다 따로도 봅니다.'), logoField];
         }
         const outletsBox = h('div', { class: 'news-groups' }, h('span', { class: 'muted', text: '불러오는 중...' }));
         const catsBox = h('div', { class: 'row-inline news-checks' });
@@ -938,6 +951,7 @@ export async function renderSettings(main, _params, query, ctx) {
                     + '고른 분야를 "언론사 · 분야" 단추로 따로 보여 줍니다.' })),
             field('직접 넣는 RSS (선택)', area, '한 줄에 하나 "주소 | 분류 | 이름". 분류가 위의 분류(종합·경제·방송·통신·인터넷·IT·과학·해외·영문)면 그 안에 언론사처럼 들어가고, '
                 + '없던 이름이면 그 이름의 분류가 새로 생깁니다. 분류를 비우거나 "주소 | 이름"만 적으면 "기타" 분류로 갑니다.'),
+            logoField,
         ];
     }
 

@@ -183,15 +183,152 @@ def resolve_group(name):
 def clean_settings(stype, raw):
     """설정 저장 때: 신문은 언론사·분야·직접 넣는 RSS, RSS는 피드 목록"""
     feeds = clean_feeds(raw.get("feeds"))
+    logos = clean_logos(raw.get("logos"))
     if stype == "rss":
-        return {"feeds": feeds}
+        return {"feeds": feeds, "logos": logos}
     outlets = raw.get("outlets")
     outlets = list(DEFAULT_OUTLETS) if outlets is None else [o for o in OUTLETS if o in {str(x) for x in outlets if isinstance(x, str)}]
     cats = raw.get("cats")
     cats = [c for c, _ in CATEGORIES] if cats is None else ["all"] + [c for c, _ in CATEGORIES[1:] if c in {str(x) for x in cats if isinstance(x, str)}]
     if not outlets and not feeds:
         raise ValueError("언론사를 하나 이상 고르거나 RSS 주소를 넣어 주세요.")
-    return {"outlets": outlets, "cats": cats, "feeds": feeds}
+    return {"outlets": outlets, "cats": cats, "feeds": feeds, "logos": logos}
+
+
+# ---------------------------------------------------------------------------
+# 로고: 그림 없는 기사의 카드에 언론사(사이트) 로고
+# ---------------------------------------------------------------------------
+MAX_LOGOS = 200
+LOGO_KEY = re.compile(r"^(?:[a-z0-9_]{1,40}|f-[0-9a-f]{10})$")
+
+
+def clean_logos(value):
+    """설정의 로고: [{"name": 언론사·RSS 이름(또는 id), "url": 그림 주소}] 또는 "이름 | 주소" 줄들. http(s)만"""
+    if isinstance(value, str):
+        value = [dict(zip(("name", "url"), [x.strip() for x in line.rsplit("|", 1)])) for line in value.splitlines() if "|" in line]
+    out, seen = [], set()
+    for x in value if isinstance(value, list) else []:
+        if not isinstance(x, dict):
+            continue
+        name = " ".join(str(x.get("name") or "").split())[:100]
+        url = str(x.get("url") or "").strip()
+        if not name or not re.match(r"^https?://\S+$", url) or len(url) > 1000 or _norm(name) in seen:
+            continue
+        seen.add(_norm(name))
+        out.append({"name": name, "url": url})
+    return out[:MAX_LOGOS]
+
+
+def _host_root(url):
+    m = re.match(r"^(https?://[^/?#]+)", url or "")
+    return m.group(1) + "/" if m else ""
+
+
+def logo_sources(src, links=None):
+    """로고를 둘 수 있는 곳 {key: {"name", "site", "urls": [피드 주소...]}} - 신문은 고른 언론사 + 직접 넣은 RSS, RSS는 피드.
+    links: {피드 주소: 피드의 사이트 주소} (받아 둔 피드의 <link> - 직접 넣은 RSS의 홈페이지)"""
+    links = links or {}
+    out = {}
+    if src.get("type") != "rss":
+        for oid in src.get("outlets") or []:
+            o = OUTLETS.get(oid)
+            if o:
+                out[oid] = {"name": o["name"], "site": o.get("site") or _host_root(o["feeds"]["all"]), "urls": list(o["feeds"].values())}
+    for f in src.get("feeds") or []:
+        name = f.get("title") or re.sub(r"^https?://(www\.)?", "", f["url"]).split("/")[0]
+        out[f"f-{f['id']}"] = {"name": name, "site": links.get(f["url"]) or _host_root(f["url"]), "urls": [f["url"]]}
+    return out
+
+
+def url_keys(src):
+    """{피드 주소: 로고 key}"""
+    return {u: k for k, v in logo_sources(src).items() for u in v["urls"]}
+
+
+def custom_logo(src, key):
+    """설정에서 넣은 그림 주소 ("" 없음) - 이름은 언론사 id·언론사 이름·RSS 이름·"f-피드 id"로 맞춘다"""
+    logos = src.get("logos") or []
+    if not logos:
+        return ""
+    info = logo_sources(src).get(key)
+    names = {_norm(key)} | ({_norm(info["name"])} if info else set())
+    for x in logos:
+        if _norm(x["name"]) in names:
+            return x["url"]
+    return ""
+
+
+def sniff_image(data):
+    """그림 bytes -> MIME (모르는 형식이면 \"\")"""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:4] in (b"\x00\x00\x01\x00", b"\x00\x00\x02\x00"):
+        return "image/x-icon"
+    head = data[:600].lstrip().lower()
+    if head.startswith(b"<svg") or (head.startswith(b"<?xml") and b"<svg" in head):
+        return "image/svg+xml"
+    return ""
+
+
+_LINK_RE = re.compile(r"<link\b[^>]*>", re.I)
+_META_RE = re.compile(r"<meta\b[^>]*>", re.I)
+
+
+def _attr(tag, name):
+    m = re.search(r"\b" + name + r"""\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", tag, re.I)
+    return html.unescape(next(g for g in m.groups() if g is not None)).strip() if m else ""
+
+
+def icon_candidates(page, base):
+    """홈페이지 HTML -> 로고로 쓸 그림 주소들 (좋은 것부터): apple-touch-icon · 큰 icon · /favicon.ico · og:image"""
+    from urllib.parse import urljoin
+    found = []
+    for tag in _LINK_RE.findall(page):
+        rel = _attr(tag, "rel").lower().split()
+        href = _attr(tag, "href")
+        if not href or "mask-icon" in rel or not ({"icon", "apple-touch-icon", "apple-touch-icon-precomposed"} & set(rel)):
+            continue
+        sizes = [int(x) for x in re.findall(r"(\d+)x\d+", _attr(tag, "sizes"))]
+        size = max(sizes) if sizes else (180 if any(r.startswith("apple-touch-icon") for r in rel) else 16)
+        if href.lower().endswith(".svg") or _attr(tag, "type").lower() == "image/svg+xml":
+            size = max(size, 150)
+        found.append((min(size, 512), urljoin(base, href)))
+    found.sort(key=lambda x: -x[0])
+    out = [u for _, u in found] + [urljoin(base, "/favicon.ico")]
+    for tag in _META_RE.findall(page):
+        if (_attr(tag, "property").lower() in ("og:image", "og:logo") or _attr(tag, "itemprop").lower() == "logo") and _attr(tag, "content"):
+            out.append(urljoin(base, _attr(tag, "content")))
+    seen, res = set(), []
+    for u in out:
+        if re.match(r"^https?://", u) and u not in seen:
+            seen.add(u)
+            res.append(u)
+    return res[:6]
+
+
+def logo_svg(name, key, image=""):
+    """카드의 그림 자리 (3:2): 이름마다 다른 어두운 바탕 + 가운데 흰 타일에 로고(image: data 주소) + 아래 이름. 로고가 없으면 이름만 크게"""
+    hue = int(hashlib.sha1(key.encode("utf-8")).hexdigest()[:4], 16) % 360
+    name = html.escape(name or "뉴스", quote=True)
+    size = 34 if len(name) <= 8 else 28 if len(name) <= 14 else 22
+    if image:
+        body = (f'<rect x="250" y="100" width="100" height="100" rx="22" fill="#fff"/>'
+                f'<image href="{html.escape(image, quote=True)}" x="262" y="112" width="76" height="76" preserveAspectRatio="xMidYMid meet"/>'
+                f'<text x="300" y="268" font-size="{size}" text-anchor="middle" fill="#fff" fill-opacity="0.92" font-weight="600" '
+                f'font-family="Pretendard, \'Noto Sans KR\', \'Apple SD Gothic Neo\', \'Malgun Gothic\', sans-serif">{name}</text>')
+    else:
+        body = (f'<text x="300" y="{200 + size // 3}" font-size="{size + 12}" text-anchor="middle" fill="#fff" fill-opacity="0.92" font-weight="700" '
+                f'font-family="Pretendard, \'Noto Sans KR\', \'Apple SD Gothic Neo\', \'Malgun Gothic\', sans-serif">{name}</text>')
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" width="600" height="400">'
+            f'<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl({hue},32%,30%)"/>'
+            f'<stop offset="1" stop-color="hsl({(hue + 40) % 360},28%,18%)"/></linearGradient></defs>'
+            f'<rect width="600" height="400" fill="url(#g)"/>{body}</svg>')
 
 
 def group_libs(src):

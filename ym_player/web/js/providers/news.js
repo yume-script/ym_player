@@ -68,7 +68,7 @@ export class NewsProvider {
         const sub = [it.origin, ago(it.date)].filter(Boolean).join(' · ');
         return {
             pid: this.id, id: it.id, type: 'article', title: it.title, subtitle: sub,
-            thumb: it.image, wideThumb: it.image, shape: 'wide', progress: 0,
+            thumb: it.image || it.logo || '', wideThumb: it.image || it.logo || '', shape: 'wide', progress: 0, logoArt: !it.image && !!it.logo,
             facts: { year: '', date: when(it.date), length: '', rating: '', extra: it.origin || '', summary: it.summary || '' },
             onOpen: () => this.read(it, libId, cat),
             raw: it,
