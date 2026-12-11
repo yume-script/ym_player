@@ -1494,6 +1494,9 @@ body.docpip { margin: 0; background: #000; overflow: hidden; }
 .src-look input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: none; cursor: pointer; }
 .src-look .src-look-prev { width: 30px; height: 30px; display: inline-grid; place-items: center; border-radius: 6px; background: var(--bg-elev2); }
 body.nav-editing .nav-group.nav-single .nav-items { display: block; }
+/* 소스 줄 바로 아래에 따로 둔 줄 (BookOasis 플러그인 뷰어) - 소스에 딸린 것이라 조금 들여서 */
+.nav-sub-links { display: flex; flex-direction: column; }
+.nav-sub-link { padding-left: 1.7rem; font-size: 0.92rem; }
 /* 라이브러리 화면 위쪽 칩 (같은 소스의 다른 라이브러리 - 텔레그램 채널 등) */
 .lib-chips { display: flex; gap: 0.5rem; overflow-x: auto; scrollbar-width: none; margin: -0.25rem -2rem 1.1rem; padding: 0.2rem 2rem; }
 .lib-chips::-webkit-scrollbar { display: none; }

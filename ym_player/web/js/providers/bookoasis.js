@@ -160,8 +160,9 @@ export class BookOasisProvider {
         for (const sess of this.sessions) {
             out.push({ id: `${sess}:all`, title: SESS[sess].title, type: `bookoasis-${sess}`, icon: SESS[sess].icon });
         }
-        // 관리자가 고른 플러그인 뷰어 (맨 뒤에 붙인다)
-        const plugLibs = this.plugins.map((x) => ({ id: `plugin:${x.id}`, title: x.title || x.id, type: 'bookoasis-plugin', icon: BookOasisProvider.faName(x.icon) }));
+        // 관리자가 고른 플러그인 뷰어 (맨 뒤에 붙인다) - navSeparate: 서재 칩에 섞지 않고 사이드바의 BookOasis 아래에 한 줄씩 (app.js)
+        const plugLibs = this.plugins.map((x) => ({ id: `plugin:${x.id}`, title: x.title || x.id, type: 'bookoasis-plugin', icon: BookOasisProvider.faName(x.icon),
+            navSeparate: true }));
         // 서재가 여럿인 세션은 서재별로도 (못 받으면 '전체'만)
         await Promise.all(this.sessions.map(async (sess) => {
             try {
