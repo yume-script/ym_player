@@ -55,6 +55,8 @@ export async function renderLibrary(main, [pid, libId], query, ctx) {
         chipBar,
         body);
     main.appendChild(page);
+    // 목록이 아닌 화면을 직접 그리는 라이브러리 (BookOasis 플러그인 뷰어 등)
+    if (p.renderLibraryBody && await p.renderLibraryBody(libId, body, ctx)) return;
 
     if (tab === 'recommended') {
         body.appendChild(loading());

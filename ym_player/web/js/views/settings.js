@@ -1009,6 +1009,36 @@ export async function renderSettings(main, _params, query, ctx) {
                 testBtn.disabled = false;
             }
         } } }, icon('plug'), ' 연결 확인');
+        // 플러그인 뷰어: BookOasis 사이드바의 플러그인 화면 가운데 YMPlayer에서 열 것 (관리자가 고른 것만)
+        if (!Array.isArray(src.plugins)) src.plugins = [];
+        const plugBox = h('div', { class: 'row-inline' });
+        const plugHint = h('span', { class: 'field-hint' });
+        const paintPlugs = (found) => {
+            const byId = new Map(found.map((x) => [x.id, x]));
+            const rows = [...found, ...src.plugins.filter((x) => !byId.has(x.id)).map((x) => ({ ...x, gone: found.length > 0 }))];
+            if (!rows.length) { plugBox.replaceChildren(h('span', { class: 'muted', text: '[플러그인 목록 불러오기]를 누르면 BookOasis의 플러그인 화면이 나옵니다.' })); return; }
+            plugBox.replaceChildren(...rows.map((x) => h('label', { class: 'check', title: x.id },
+                h('input', { type: 'checkbox', checked: src.plugins.some((y) => y.id === x.id), on: { change: (e) => {
+                    const rest = src.plugins.filter((y) => y.id !== x.id);
+                    src.plugins = e.target.checked ? [...rest, { id: x.id, title: x.title, icon: x.icon || '', sessions: x.sessions || [] }] : rest;
+                    touch();
+                } } }), ` ${x.title || x.id}`, x.gone ? h('span', { class: 'muted', text: ' (지금 목록에 없음)' }) : null)));
+        };
+        paintPlugs([]);
+        const plugBtn = h('button', { class: 'btn', type: 'button', on: { click: async () => {
+            plugBtn.disabled = true;
+            plugHint.textContent = '불러오는 중...';
+            try {
+                const r = await api('/api/admin/bookoasis/plugins', { method: 'POST', json: { id: src.id, url: src.url, username: src.username, password: src.password,
+                    sessions: src.sessions, verify_ssl: src.verify_ssl !== false } });
+                paintPlugs(r.plugins || []);
+                plugHint.textContent = r.plugins && r.plugins.length ? `플러그인 화면 ${r.plugins.length}개` : '이 계정이 볼 수 있는 플러그인 화면이 없습니다.';
+            } catch (e) {
+                plugHint.textContent = `실패: ${e.message}`;
+            } finally {
+                plugBtn.disabled = false;
+            }
+        } } }, icon('puzzle-piece'), ' 플러그인 목록 불러오기');
         return [
             field('BookOasis 주소', bindInput(src, 'url', h('input', { class: 'input', value: src.url || '', placeholder: 'http://192.168.0.10:5050', spellcheck: false })),
                 '이 서버(YMPlayer)에서 닿는 주소. 같은 기기면 http://127.0.0.1:포트'),
@@ -1028,6 +1058,11 @@ export async function renderSettings(main, _params, query, ctx) {
             h('label', { class: 'check' }, bindInput(src, 'verify_ssl', h('input', { type: 'checkbox', checked: src.verify_ssl !== false }), 'checked'),
                 ' HTTPS 인증서 확인 (자체 서명 인증서면 끄기)'),
             h('div', { class: 'toolbar' }, testBtn, result),
+            h('div', { class: 'field' }, h('span', { class: 'field-label', text: '플러그인 뷰어' }), plugBox,
+                h('div', { class: 'toolbar' }, plugBtn, plugHint),
+                h('span', { class: 'field-hint', text: '고른 플러그인 화면만 이 소스의 라이브러리로 열립니다 (BookOasis 사이드바의 플러그인 화면과 같은 것). '
+                    + '플러그인 화면은 이 소스를 허락받은 YMPlayer 사용자 모두에게 보이고, 이 YMPlayer 주소 안에서 돌아가므로 믿을 수 있는 플러그인만 고르세요. '
+                    + 'BookOasis 화면에 기대는 기능(책 열기 등)은 안 될 수 있습니다.' })),
         ];
     }
 

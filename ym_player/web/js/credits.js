@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 286,
+        "version": "1.4.26",
+        "date": "2026-12-11",
+        "title": "BookOasis - 관리자가 고른 BookOasis 플러그인 화면(사이드바 플러그인 뷰어)을 소스의 라이브러리로 열기"
+    },
+    {
         "pr": 285,
         "version": "1.4.25",
         "date": "2026-12-11",
