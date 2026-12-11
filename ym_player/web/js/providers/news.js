@@ -112,7 +112,7 @@ export class NewsProvider {
             : [h('p', { class: 'muted', text: '피드에 본문이 없습니다. [원문]으로 기사를 열어 주세요.' })];
         return {
             title: it.title, kicker: it.origin, sub: it.origin,
-            meta: [it.author, when(it.date)].filter(Boolean).join(' · '),
+            meta: [it.author !== it.origin && it.author, when(it.date)].filter(Boolean).join(' · '),
             cover: it.image, nodes, url: it.link,
             notice: it.link && paras.join('').length < 400 ? '피드에는 앞부분만 있습니다.' : '',
             source: it.origin ? `출처: ${it.origin}` : '',
