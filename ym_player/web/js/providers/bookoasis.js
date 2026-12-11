@@ -165,7 +165,7 @@ export class BookOasisProvider {
     librarySearchHint() { return '이 라이브러리에서 찾기 (제목)'; }
 
     async getLibraryItems(libId, opts = {}) {
-        if (this._pluginOf(libId)) return { items: [], total: 0, shown: 0 };
+        if (String(libId).startsWith('plugin:')) return { items: [], total: 0, shown: 0 };   // (플러그인 뷰어는 목록이 없다)
         const [sess, lib] = String(libId).split(':');
         const { items, more } = await this._list(sess, lib || 'all', { ...opts, search: opts.q || opts.search || '' });
         const shown = (opts.start || 0) + items.length;
