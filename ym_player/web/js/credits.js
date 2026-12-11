@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 290,
+        "version": "1.4.30",
+        "date": "2026-12-11",
+        "title": "BookOasis 플러그인 뷰어 - 화면 높이로 자르지 않고 플러그인 내용 높이만큼 늘려 YMPlayer 화면이 스크롤"
+    },
+    {
         "pr": 289,
         "version": "1.4.29",
         "date": "2026-12-11",
