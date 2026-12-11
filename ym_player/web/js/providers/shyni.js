@@ -32,6 +32,7 @@ export class ShyniProvider {
         this.id = src.id;
         this.name = src.name;
         this.kind = 'shyni';
+        this.hero = src.hero !== false;   // 영화·TV 라이브러리 위쪽 배경 배너 (소스 설정)
         this.playMode = src.play_mode === 'hls' ? 'hls' : 'auto';
         this.base = `/api/shyni/${encodeURIComponent(src.id)}`;
         this._libs = null;

@@ -173,6 +173,8 @@ def _clean_source(raw, old):
     color = str(raw.get("color") or "").strip()
     if re.fullmatch(r"#[0-9a-fA-F]{6}", color):
         src["color"] = color.lower()
+    if stype in ("plex", "shyni"):   # 영화·TV 라이브러리 위쪽의 큰 배경 배너 (기본 켬)
+        src["hero"] = bool(raw.get("hero", True))
     if stype == "plex":
         src["url"] = str(raw.get("url") or "").strip().rstrip("/")
         if not src["url"]:

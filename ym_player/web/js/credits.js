@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 294,
+        "version": "1.4.34",
+        "date": "2026-12-11",
+        "title": "영화·TV 라이브러리 위쪽에 최근 추가 작품의 큰 배경 배너(넘겨 보기) - 소스 설정에서 켜고 끄기"
+    },
+    {
         "pr": 293,
         "version": "1.4.33",
         "date": "2026-12-11",
