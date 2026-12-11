@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 283,
+        "version": "1.4.23",
+        "date": "2026-12-11",
+        "title": "신문·RSS 소스 - 언론사 RSS를 언론사마다(분야 단추) 보고 [최신 뉴스]로 섞어 봄, 아무 RSS·Atom 주소를 넣는 RSS 메뉴 (신문의 직접 넣는 RSS도 사이드바 RSS 항목으로)"
+    },
+    {
         "pr": 282,
         "version": "1.4.22",
         "date": "2026-12-10",

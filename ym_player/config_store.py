@@ -28,7 +28,7 @@ import uuid
 DATA_DIR = os.environ.get("MP_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
 
-SOURCE_TYPES = ("plex", "iptv", "telegram", "radio", "podcast", "cctv", "brunch", "recipe", "bookoasis", "kradio", "shyni")
+SOURCE_TYPES = ("plex", "iptv", "telegram", "radio", "podcast", "cctv", "brunch", "recipe", "bookoasis", "kradio", "shyni", "news", "rss")
 _SECRET_FIELDS = ("token", "api_hash", "tmdb_key", "api_key", "password", "totp_secret", "session_token", "trust_cookies", "wavve_password")
 _lock = threading.Lock()
 
@@ -162,7 +162,8 @@ def _clean_source(raw, old):
         "id": str(raw.get("id") or secrets.token_hex(4)),
         "type": stype,
         "name": str(raw.get("name") or {"plex": "Plex", "iptv": "IPTV", "telegram": "Telegram", "radio": "라디오", "podcast": "팟캐스트", "cctv": "도로 CCTV",
-                                   "brunch": "브런치 연재", "recipe": "만개의레시피", "bookoasis": "BookOasis", "kradio": "공중파 라디오", "shyni": "Shyni"}[stype]).strip(),
+                                   "brunch": "브런치 연재", "recipe": "만개의레시피", "bookoasis": "BookOasis", "kradio": "공중파 라디오", "shyni": "Shyni",
+                                   "news": "신문", "rss": "RSS"}[stype]).strip(),
         "enabled": bool(raw.get("enabled", True)),
     }
     # 사이드바·화면 제목에 쓸 아이콘(Font Awesome 이름)과 색 (비우면 소스 종류의 기본 아이콘·글자색)
@@ -230,6 +231,12 @@ def _clean_source(raw, old):
     elif stype == "kradio":
         src["logos"] = clean_logos(raw.get("logos"))   # 관리자가 정한 채널 로고 (없으면 화면이 글자 로고를 그린다)
         src["names"] = clean_names(raw.get("names"))   # 관리자가 바꾼 채널 이름 (주파수를 붙이는 등)
+    elif stype in ("news", "rss"):
+        from .news import clean_settings as clean_news
+        try:
+            src.update(clean_news(stype, raw))
+        except ValueError as e:
+            raise ValueError(f"[{src['name']}] {e}")
     elif stype in ("brunch", "recipe"):
         pass   # 설정 칸 없음 (정해진 사이트의 공개 목록을 읽는다)
     elif stype == "podcast":
