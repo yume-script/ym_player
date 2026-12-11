@@ -1663,3 +1663,10 @@ body.nav-editing .nav-group.nav-single .nav-items { display: block; }
 .dvr-link { text-decoration: none; }
 .dvr-link .fa-circle-dot { color: var(--danger); }
 .dvr-count { margin-left: 0.35rem; font-size: 0.7rem; font-weight: 700; padding: 0 0.35rem; border-radius: 4px; background: var(--danger); color: #fff; }
+
+/* 신문 소스 설정: 언론사·분야 고르기 (줄바꿈되는 체크 칸) */
+.news-checks { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; padding: 0.2rem 0; }
+.news-checks .check { color: var(--text); }
+.news-groups { display: flex; flex-direction: column; gap: 0.5rem; }
+.news-group { border-left: 2px solid var(--border, rgba(127,127,127,.3)); padding-left: 0.6rem; }
+.news-group-name b { color: var(--text); }

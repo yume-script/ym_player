@@ -46,7 +46,7 @@ from urllib.parse import quote, urlencode, urljoin, urlparse
 from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, web
 from yarl import URL
 
-from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, dlna, dvr, epgmaker, folder_watch, iptv, kradio, livetv, mcp, media_cache, memtrim, mp4cache, netguard, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates, wavve
+from . import __version__, activity, auth, metasource, bookoasis, brunch, perf, cctv, chatfind, cloudplay, config_store, discord_feed, dlna, dvr, epgmaker, folder_watch, iptv, kradio, livetv, mcp, media_cache, memtrim, mp4cache, netguard, news, podcast, prefs, radio, recipe, selfupdate, shyni, subtitles, telegram_src, tg_posters, tmdb, transcode, udpcast, updates, wavve
 
 log = logging.getLogger("ym_player")
 
@@ -443,6 +443,9 @@ async def get_config(request):
                 item["chat_auto"] = bool(s.get("chat_host"))
             if s["type"] == "podcast" and allowed is not None:  # 팟캐스트는 프로그램(피드) id
                 item["feeds"] = [f for f in item.get("feeds") or [] if f["id"] in allowed]
+            if s["type"] in ("news", "rss"):   # 신문·RSS: 피드 주소는 관리자만, 라이브러리 id("f-피드 id")만
+                item["feeds"] = [{"id": f["id"], "title": f.get("title") or ""} for f in s.get("feeds") or []
+                                 if allowed is None or f"f-{f['id']}" in allowed]
             out.append(item)
         pub["sources"] = out
     return web.json_response(pub)
@@ -2737,6 +2740,161 @@ async def recipe_item(request):
     except recipe.RecipeError as e:
         return _json_error(502, str(e))
     return web.json_response({"success": True, "recipe": data})
+
+
+# ---------------------------------------------------------------------------
+# 신문·RSS (news.py) - 언론사 RSS와 직접 넣은 RSS·Atom 피드
+# ---------------------------------------------------------------------------
+NEWS_CACHE = web.AppKey("news_cache", dict)   # 피드 주소 -> {"at", "feed", "error"}
+NEWS_LOCKS = web.AppKey("news_locks", dict)
+
+
+async def _news_fetch(app, url):
+    cache = app[NEWS_CACHE]
+    lock = app[NEWS_LOCKS].setdefault(url, asyncio.Lock())
+    async with lock:
+        hit = cache.get(url)
+        if hit and time.time() - hit["at"] < news.FEED_TTL:   # (기다리는 동안 누가 받았다)
+            return hit
+        try:
+            data = await _podcast_get(app[HTTP], url)
+            hit = {"at": time.time(), "feed": await asyncio.to_thread(news.parse_feed, data), "error": ""}
+        except Exception as e:  # 네트워크·형식 오류 종류가 많아서 넓게
+            msg = str(e) if isinstance(e, (ValueError, podcast.FeedHTTPError)) else _fetch_error(e)
+            if isinstance(e, web.HTTPRequestEntityTooLarge):
+                msg = "피드가 너무 큽니다 (15MB 넘음)"
+            log.info("RSS %s 받기 실패: %s", _short_url(url), msg)
+            old = cache.get(url)
+            # 예전에 받은 것이 있으면 그대로 쓰고 잠깐(2분) 뒤에 다시
+            hit = {"at": time.time() - news.FEED_TTL + 120, "feed": (old or {}).get("feed"), "error": msg}
+        if len(cache) > 400:
+            for k in sorted(cache, key=lambda k: cache[k]["at"])[:100]:
+                cache.pop(k, None)
+        cache[url] = hit
+        return hit
+
+
+async def _news_feed(app, url):
+    hit = app[NEWS_CACHE].get(url)
+    if hit and time.time() - hit["at"] < news.FEED_TTL:
+        return hit
+    if hit and hit.get("feed"):   # 오래된 것은 바로 주고 뒤에서 새로
+        if not app[NEWS_LOCKS].get(url, asyncio.Lock()).locked():
+            asyncio.ensure_future(_news_fetch(app, url))
+        return hit
+    return await _news_fetch(app, url)
+
+
+def _news_scope(request):
+    """(소스, 범위) - 범위 "rss": 신문 소스의 직접 넣는 RSS (사이드바의 RSS 항목)"""
+    sid = request.match_info["sid"]
+    require_source(request, sid)
+    src = config_store.get_source(config_store.load(), sid)
+    if not src or src.get("type") not in ("news", "rss"):
+        raise web.HTTPNotFound(text="소스를 찾을 수 없습니다.")
+    scope = "rss" if src["type"] == "rss" or request.query.get("scope") == "rss" else "news"
+    return src, scope
+
+
+def _news_libs(src, scope, request=None):
+    """[{"id", "title", "kind": "latest"|"group"|"feed", "cats": [[단추, 이름]], "targets": {단추: [(이름, 주소)...]}}]
+    단추 "@all"은 그 라이브러리를 섞어 본 것. 사용자별 범위는 분류("g-분류")·피드("f-피드 id") id"""
+    libs = _news_libs_all(src, scope)
+    allowed = auth.allowed_libraries(request.get("user"), src["id"]) if request is not None else None
+    if allowed is not None:
+        libs = [x for x in libs if x["kind"] == "latest" or x["id"] in allowed]
+    # 최신: 보이는 라이브러리의 "@all"을 모두 섞어
+    libs[0]["targets"] = {"@all": [t for x in libs[1:] for t in x["targets"]["@all"]]}
+    return libs
+
+
+def _news_libs_all(src, scope):
+    latest = {"id": "@latest", "title": "최신 글" if scope == "rss" else "최신 뉴스", "kind": "latest", "cats": [], "targets": {}}
+    if scope == "rss":
+        return [latest] + [{"id": f"f-{f['id']}", "title": f.get("title") or _short_url(f["url"]), "kind": "feed", "cats": [],
+                            "targets": {"@all": [(f.get("title") or _short_url(f["url"]), f["url"])]}} for f in src.get("feeds") or []]
+    out = [latest]
+    for g in news.group_libs(src):
+        targets = {k: [v] for k, v in g["feeds"].items()}
+        targets["@all"] = [g["feeds"][oid] for oid in g["mix"]]
+        out.append({"id": g["id"], "title": g["title"], "kind": "group", "cats": g["cats"], "targets": targets})
+    return out
+
+
+async def _news_list(request, src, scope, lib_id, cat):
+    """고른 라이브러리·단추의 기사 [(기사, 나온 곳 이름)] (최신순)와 오류들"""
+    libs = _news_libs(src, scope, request)
+    lib = next((x for x in libs if x["id"] == lib_id), None)
+    if lib is None:
+        raise web.HTTPNotFound(text="이 라이브러리를 찾을 수 없습니다 (설정에서 뺐을 수 있습니다).")
+    targets = lib["targets"].get(cat) or lib["targets"]["@all"]
+    got = await asyncio.gather(*(_news_feed(request.app, url) for _, url in targets))
+    rows, errors, seen = [], [], set()
+    for (name, _url), e in zip(targets, got):
+        if e.get("error"):
+            errors.append(f"{name}: {e['error']}")
+        for it in (e.get("feed") or {}).get("items") or []:
+            key = it["link"] or it["id"]
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append((it, name))
+    rows.sort(key=lambda r: r[0]["date"], reverse=True)
+    return rows, errors
+
+
+async def news_libs(request):
+    """GET /api/news/{sid}/libs[?scope=rss] -> 라이브러리 (최신 + 언론사 또는 피드)"""
+    src, scope = _news_scope(request)
+    return web.json_response({"success": True, "libs": [{k: v for k, v in x.items() if k != "targets"} for x in _news_libs(src, scope, request)]})
+
+
+async def news_items(request):
+    """GET /api/news/{sid}/items?lib=&cat=&start=&size=[&scope=rss] -> 기사 목록 (요약만)"""
+    src, scope = _news_scope(request)
+    q = request.query
+    try:
+        start, size = max(0, int(q.get("start") or 0)), min(200, max(1, int(q.get("size") or 60)))
+    except ValueError:
+        return _json_error(400, "start·size는 숫자입니다.")
+    rows, errors = await _news_list(request, src, scope, q.get("lib", "@latest"), q.get("cat", "@all"))
+    return web.json_response({"success": True, "total": len(rows), "errors": errors,
+                              "items": [news.public_item(it, name) for it, name in rows[start:start + size]]})
+
+
+async def news_item(request):
+    """GET /api/news/{sid}/item?lib=&cat=&id=[&scope=rss] -> 기사 하나 (피드에 든 본문 글자) + 앞뒤 기사"""
+    src, scope = _news_scope(request)
+    q = request.query
+    rows, _errors = await _news_list(request, src, scope, q.get("lib", "@latest"), q.get("cat", "@all"))
+    i = next((n for n, (it, _) in enumerate(rows) if it["id"] == q.get("id")), -1)
+    if i < 0:
+        return _json_error(404, "기사를 찾을 수 없습니다 (피드에서 내려갔을 수 있습니다).")
+    side = lambda r: {"id": r[0]["id"], "title": r[0]["title"]}
+    return web.json_response({"success": True, "item": news.public_item(rows[i][0], rows[i][1], full=True),
+                              "newer": side(rows[i - 1]) if i > 0 else None,
+                              "older": side(rows[i + 1]) if i + 1 < len(rows) else None})
+
+
+@admin_only
+async def news_outlets(request):
+    """GET /api/admin/news/outlets -> 고를 수 있는 언론사·분야 (설정 화면)"""
+    return web.json_response({"success": True, "categories": news.CATEGORIES, "groups": news.GROUPS, "defaults": news.DEFAULT_OUTLETS,
+                              "outlets": [{"id": k, "name": o["name"], "group": o["group"], "cats": list(o["feeds"])} for k, o in news.OUTLETS.items()]})
+
+
+async def _check_news(request, src):
+    scopes = ["rss"] if src["type"] == "rss" else ["news"] + (["rss"] if src.get("feeds") else [])
+    targets = {url: name for scope in scopes for name, url in _news_libs(src, scope)[0]["targets"]["@all"]}
+    if not targets:
+        return False, "언론사·RSS 주소가 없습니다"
+    got = await asyncio.gather(*(_news_fetch(request.app, url) for url in targets))
+    total = sum(len((e.get("feed") or {}).get("items") or []) for e in got)
+    errors = [f"{name}: {e['error']}" for (url, name), e in zip(targets.items(), got) if e.get("error")]
+    note = f"피드 {len(targets)}개 · 기사 {total}개"
+    if errors:
+        note += f" · 받기 실패 {len(errors)}개 (" + "; ".join(errors[:3]) + ")"
+    return len(errors) < len(targets), note
 
 
 async def _check_brunch(request, src):
@@ -5398,6 +5556,8 @@ async def admin_status(request):
             coro = _check_brunch(request, src)
         elif src["type"] == "recipe":
             coro = _check_recipe(request, src)
+        elif src["type"] in ("news", "rss"):
+            coro = _check_news(request, src)
         elif src["type"] == "kradio":
             coro = _check_kradio(request, src)
         elif src["type"] == "bookoasis":
@@ -6128,6 +6288,8 @@ def create_app(require_auth=True):
     app[CCTV_CACHE] = {}
     app[BRUNCH] = brunch.Brunch(lambda: app[HTTP])
     app[RECIPES] = recipe.Recipes(lambda: app[HTTP])
+    app[NEWS_CACHE] = {}
+    app[NEWS_LOCKS] = {}
     app[CHAT_FINDER] = chatfind.ChatFinder()
     app[CCTV_LOCKS] = {}
     app[PLEX_FILES] = {}
@@ -6233,6 +6395,10 @@ def create_app(require_auth=True):
     app.router.add_get("/api/brunch/{sid}/list", brunch_list)
     app.router.add_get(r"/api/brunch/{sid}/article/{user:[A-Za-z0-9]{1,40}}/{no:\d{1,10}}", brunch_article)
     app.router.add_get("/api/recipe/{sid}/list", recipe_list)
+    app.router.add_get("/api/admin/news/outlets", news_outlets)
+    app.router.add_get("/api/news/{sid}/libs", news_libs)
+    app.router.add_get("/api/news/{sid}/items", news_items)
+    app.router.add_get("/api/news/{sid}/item", news_item)
     app.router.add_get(r"/api/recipe/{sid}/item/{rid:\d{1,12}}", recipe_item)
     app.router.add_get(r"/api/cctv/{sid}/live/{cid:[0-9a-f]{10}}", cctv_live)
     app.router.add_get("/api/podcast/{sid}/home", podcast_home)

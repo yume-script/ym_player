@@ -78,6 +78,13 @@ export async function renderSettings(main, _params, query, ctx) {
             h('button', { class: 'btn', on: { click: () => add({ type: 'recipe', name: '만개의레시피', enabled: true }) } },
                 icon('utensils'), ' 만개의레시피 추가')],
         '만개의레시피(10000recipe.com)의 인기 랭킹·분류·검색. 레시피를 누르면 재료와 만드는 순서를 한 페이지로 봅니다.'],
+        ['news', 'newspaper', '신문·RSS', () => [
+            h('button', { class: 'btn', on: { click: () => add({ type: 'news', name: '신문', feeds: [], enabled: true }) } },
+                icon('newspaper'), ' 신문 추가'),
+            h('button', { class: 'btn', on: { click: () => add({ type: 'rss', name: 'RSS', feeds: [], enabled: true }) } },
+                icon('rss'), ' RSS 추가')],
+        '신문은 고른 언론사의 RSS를 언론사마다 하나씩 보여 주고 [최신 뉴스]로 섞어 봅니다. RSS는 아무 블로그·사이트의 RSS·Atom 주소를 넣어 봅니다. '
+            + '피드는 서버가 10분마다 새로 받고, 기사를 누르면 피드에 든 본문을 읽은 뒤 [원문]으로 기사 페이지를 엽니다.'],
         ['bookoasis', 'book', 'BookOasis', () => [
             h('button', { class: 'btn', on: { click: () => add({ type: 'bookoasis', name: 'BookOasis', url: '', username: '', password: '',
                 sessions: ['general', 'audiobook', 'video'], verify_ssl: true, enabled: true }) } },
@@ -92,7 +99,7 @@ export async function renderSettings(main, _params, query, ctx) {
             + '보던 위치는 Shyni의 그 계정에 남습니다. Shyni에서 친구로 초대한 YMPlayer 전용 계정(2단계 인증 없이)을 권합니다 - 그 계정이 볼 수 있는 라이브러리만 나옵니다.'],
     ];
     // 설정에서 한 탭으로 묶는 종류 (공중파 라디오는 라디오 탭 안의 항목 탭으로)
-    const GROUP = { kradio: 'radio' };
+    const GROUP = { kradio: 'radio', rss: 'news' };
     const groupOf = (t) => GROUP[t] || t;
     const grp = (src) => (src.type === 'iptv' && src.vlc ? 'vlc' : groupOf(src.type));   // VLC: IPTV 소스지만 탭은 따로
     let srcType = groupOf(storeGet('yp_settings_srctype', ''));
@@ -800,7 +807,8 @@ export async function renderSettings(main, _params, query, ctx) {
             const isKr = src.type === 'kradio';
             const isBo = src.type === 'bookoasis';
             const isVlc = src.type === 'iptv' && !!src.vlc;
-            const fields = isVlc ? vlcFields(src) : src.type === 'shyni' ? shyniFields(src) : isBo ? bookoasisFields(src) : isKr ? [kradioLogos(src)] : isReading ? [h('p', { class: 'field-hint', text: src.type === 'brunch'
+            const isNews = src.type === 'news' || src.type === 'rss';
+            const fields = isNews ? newsFields(src) : isVlc ? vlcFields(src) : src.type === 'shyni' ? shyniFields(src) : isBo ? bookoasisFields(src) : isKr ? [kradioLogos(src)] : isReading ? [h('p', { class: 'field-hint', text: src.type === 'brunch'
                 ? '설정할 것이 없습니다. 브런치 연재 목록과 글은 서버가 brunch.co.kr에서 받아 보여 줍니다 (서버에서 인터넷 연결 필요).'
                 : '설정할 것이 없습니다. 레시피는 서버가 www.10000recipe.com에서 받아 보여 줍니다 (서버에서 인터넷 연결 필요).' })]
                 : isCctv ? [cctvEditor(src)] : isPod ? [feedEditor(src)] : isRadio ? [stationEditor(src)] : isTg ? [
@@ -862,8 +870,8 @@ export async function renderSettings(main, _params, query, ctx) {
             list.appendChild(h('div', { class: `src-card${src.enabled ? '' : ' disabled'}` },
                 h('div', { class: 'src-head' },
                     h('span', { class: `src-type ${src.type}` },
-                        icon(isVlc ? 'circle-play' : src.type === 'recipe' ? 'utensils' : src.type === 'brunch' ? 'mug-hot' : isKr ? 'tower-cell' : isBo ? 'book' : isCctv ? 'video' : isPod ? 'podcast' : isRadio ? 'radio' : isTg ? 'paper-plane' : isPlex ? 'server' : 'tower-broadcast'),
-                        isVlc ? ' VLC' : src.type === 'recipe' ? ' 레시피' : src.type === 'brunch' ? ' 브런치' : isKr ? ' 공중파 라디오' : isBo ? ' BookOasis' : isCctv ? ' CCTV' : isPod ? ' 팟캐스트' : isRadio ? ' 라디오' : isTg ? ' 텔레그램' : isPlex ? ' Plex' : ' IPTV'),
+                        icon(src.type === 'news' ? 'newspaper' : src.type === 'rss' ? 'rss' : isVlc ? 'circle-play' : src.type === 'recipe' ? 'utensils' : src.type === 'brunch' ? 'mug-hot' : isKr ? 'tower-cell' : isBo ? 'book' : isCctv ? 'video' : isPod ? 'podcast' : isRadio ? 'radio' : isTg ? 'paper-plane' : isPlex ? 'server' : 'tower-broadcast'),
+                        src.type === 'news' ? ' 신문' : src.type === 'rss' ? ' RSS' : isVlc ? ' VLC' : src.type === 'recipe' ? ' 레시피' : src.type === 'brunch' ? ' 브런치' : isKr ? ' 공중파 라디오' : isBo ? ' BookOasis' : isCctv ? ' CCTV' : isPod ? ' 팟캐스트' : isRadio ? ' 라디오' : isTg ? ' 텔레그램' : isPlex ? ' Plex' : ' IPTV'),
                     bindInput(src, 'name', h('input', { class: 'input src-name', value: src.name || '', placeholder: '이름', on: { input: () => setTimeout(drawItemTabs), change: () => setTimeout(drawItemTabs) } })),
                     sourceLook(src),
                     h('label', { class: 'check' }, bindInput(src, 'enabled', h('input', { type: 'checkbox', checked: !!src.enabled, on: { change: () => setTimeout(drawItemTabs) } }), 'checked'), ' 사용'),
@@ -875,6 +883,60 @@ export async function renderSettings(main, _params, query, ctx) {
                     }, icon('trash'))),
                 h('div', { class: 'src-fields' }, fields)));
         });
+    }
+
+    /** 신문: 언론사·분야 고르기 + 직접 넣는 RSS / RSS: 피드 주소 ("주소 | 이름" 한 줄에 하나) */
+    function newsFields(src) {
+        src.feeds = src.feeds || [];
+        const toText = (list) => (list || []).map((f) => (f.title ? `${f.url} | ${f.title}` : f.url)).join('\n');
+        const area = h('textarea', {
+            class: 'input url-list', rows: Math.min(12, Math.max(3, src.feeds.length + 1)), spellcheck: false, text: toText(src.feeds),
+            placeholder: 'https://example.com/rss | 이름 (한 줄에 하나, 이름은 선택)',
+        });
+        area.addEventListener('input', () => {
+            src.feeds = area.value.split('\n').map((line) => line.split('|').map((x) => x.trim()))
+                .filter(([url]) => /^https?:\/\/\S+$/.test(url || '')).map(([url, title]) => ({ url, title: title || '' }));
+            touch();
+        });
+        if (src.type === 'rss') {
+            return [field('RSS·Atom 주소', area, '블로그·사이트·언론사의 RSS 또는 Atom 주소. 이름을 비우면 주소로 보입니다. '
+                + '사이드바의 이 항목에서 [최신 글]은 모든 피드를 섞어 최신순으로, 피드마다 따로도 봅니다.')];
+        }
+        const outletsBox = h('div', { class: 'news-groups' }, h('span', { class: 'muted', text: '불러오는 중...' }));
+        const catsBox = h('div', { class: 'row-inline news-checks' });
+        api('/api/admin/news/outlets').then((d) => {
+            if (!Array.isArray(src.outlets)) src.outlets = d.defaults.slice();
+            if (!Array.isArray(src.cats)) src.cats = d.categories.map(([c]) => c);
+            const ids = d.outlets.map((o) => o.id);
+            const set = (oid, on) => { src.outlets = ids.filter((k) => (k === oid ? on : src.outlets.includes(k))); touch(); };
+            outletsBox.replaceChildren(...d.groups.map(([gid, gname]) => {
+                const mine = d.outlets.filter((o) => o.group === gid);
+                const boxes = mine.map((o) => h('input', { type: 'checkbox', checked: src.outlets.includes(o.id), on: { change: (e) => set(o.id, e.target.checked) } }));
+                // 분류 이름의 체크: 그 분류 언론사를 한꺼번에 켜고 끄기
+                const all = h('input', { type: 'checkbox', checked: mine.every((o) => src.outlets.includes(o.id)), on: { change: (e) => {
+                    mine.forEach((o, i) => { boxes[i].checked = e.target.checked; set(o.id, e.target.checked); });
+                } } });
+                boxes.forEach((b) => b.addEventListener('change', () => { all.checked = boxes.every((x) => x.checked); }));
+                return h('div', { class: 'news-group' },
+                    h('label', { class: 'check news-group-name' }, all, h('b', { text: ` ${gname}` })),
+                    h('div', { class: 'row-inline news-checks' }, mine.map((o, i) => h('label', { class: 'check' }, boxes[i],
+                        ` ${o.name}${o.cats.length > 1 ? ` (+${o.cats.length - 1} 분야)` : ''}`))));
+            }));
+            catsBox.replaceChildren(...d.categories.filter(([c]) => c !== 'all').map(([c, label]) => h('label', { class: 'check' },
+                h('input', { type: 'checkbox', checked: src.cats.includes(c), on: { change: (e) => {
+                    src.cats = d.categories.map(([k]) => k).filter((k) => k === 'all' || (k === c ? e.target.checked : src.cats.includes(k)));
+                    touch();
+                } } }), ` ${label}`)));
+        }).catch((e) => outletsBox.replaceChildren(h('span', { class: 'muted error', text: `언론사 목록을 받지 못했습니다: ${e.message}` })));
+        return [
+            h('div', { class: 'field' }, h('span', { class: 'field-label', text: '언론사' }), outletsBox,
+                h('span', { class: 'field-hint', text: '분류(통신사·종합일간지·경제지·방송사·인터넷·시사)마다 라이브러리 하나 - 그 화면 위쪽 단추로 언론사를 고릅니다. '
+                    + '[최신 뉴스]는 고른 언론사의 기사를 모두 섞어 최신순으로 보여 줍니다.' })),
+            h('div', { class: 'field' }, h('span', { class: 'field-label', text: '분야 피드' }), catsBox,
+                h('span', { class: 'field-hint', text: '분야 피드가 있는 언론사(연합뉴스 경제·산업·국제, SBS 정치·경제·사회·국제·스포츠·연예·주요, 매일경제 주요)는 '
+                    + '고른 분야를 "언론사 · 분야" 단추로 따로 보여 줍니다.' })),
+            field('직접 넣는 RSS (선택)', area, '다른 언론사·블로그의 RSS·Atom 주소. 사이드바에 "RSS" 항목으로 따로 나옵니다 (이 서버가 받아 보여 줌).'),
+        ];
     }
 
     /** 소스 아이콘·색 (사이드바·화면 제목) - 비우면 소스 종류의 기본 아이콘·글자색 */
@@ -1248,7 +1310,7 @@ function chatIdTag(id) {
     return el;
 }
 
-const TYPE_ICON = { plex: 'server', iptv: 'tower-broadcast', telegram: 'paper-plane', radio: 'radio', podcast: 'podcast', cctv: 'video', brunch: 'mug-hot', recipe: 'utensils', bookoasis: 'book', kradio: 'tower-cell', shyni: 'star' };
+const TYPE_ICON = { plex: 'server', iptv: 'tower-broadcast', telegram: 'paper-plane', radio: 'radio', podcast: 'podcast', cctv: 'video', brunch: 'mug-hot', recipe: 'utensils', bookoasis: 'book', kradio: 'tower-cell', shyni: 'star', news: 'newspaper', rss: 'rss' };
 
 function fmtUptime(sec) {
     const d = Math.floor(sec / 86400), hh = Math.floor((sec % 86400) / 3600), mm = Math.floor((sec % 3600) / 60);
@@ -2090,7 +2152,7 @@ function renderBackup(pane) {
 const SOURCE_ICONS = [
     ['server', '서버'], ['film', '영화'], ['tv', 'TV'], ['clapperboard', '클래퍼'], ['video', '비디오'], ['paper-plane', '텔레그램'],
     ['tower-broadcast', '방송'], ['satellite-dish', '위성'], ['radio', '라디오'], ['podcast', '팟캐스트'], ['music', '음악'],
-    ['headphones', '헤드폰'], ['microphone', '마이크'], ['book', '책'], ['book-open', '펼친 책'], ['newspaper', '신문'],
+    ['headphones', '헤드폰'], ['microphone', '마이크'], ['book', '책'], ['book-open', '펼친 책'], ['newspaper', '신문'], ['rss', 'RSS'],
     ['face-laugh', '예능'], ['masks-theater', '드라마'], ['dragon', '애니'], ['child', '어린이'], ['futbol', '축구'],
     ['baseball', '야구'], ['basketball', '농구'], ['gamepad', '게임'], ['earth-asia', '해외'], ['star', '별'], ['heart', '하트'],
     ['fire', '인기'], ['bolt', '번개'], ['crown', '왕관'], ['folder', '폴더'], ['box-archive', '보관함'], ['house', '집'],
