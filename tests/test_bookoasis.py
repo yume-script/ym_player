@@ -63,6 +63,11 @@ def test_plugin_rules():
         {"id": "a", "category_tab": {"title": "에이", "icon": "fa-solid fa-a"}}, {"plugin_id": "b", "title": "비"}, {"id": "../c"}, "x"]}) == [
         {"id": "a", "title": "에이", "icon": "fa-solid fa-a"}, {"id": "b", "title": "비", "icon": ""}]
     assert bookoasis.parse_category_plugins([{"id": "a", "name": "에이"}])[0]["title"] == "에이"
+    # BookOasis 실제 응답 (api/routes/plugin_routes.py get_category_plugins_api)
+    assert bookoasis.parse_category_plugins({"success": True, "category_plugins": [
+        {"id": "bookoasis_3d_plugin", "name": "3D", "category_id": "plugin_bookoasis_3d_plugin", "title": "3D 서재",
+         "icon": "fa-solid fa-building-columns", "order": 60, "group_id": None}]}) == [
+        {"id": "bookoasis_3d_plugin", "title": "3D 서재", "icon": "fa-solid fa-building-columns"}]
     assert bookoasis.parse_category_plugins(None) == [] and bookoasis.parse_category_plugins({"error": "x"}) == []
     page = bookoasis.plugin_frame_html("bo", "p</script>", "<제목>", "general")
     assert "</script>\"" not in page and "&lt;제목&gt;" in page and 'data-library-type="general"' in page and '"/api/bo/bo"' in page
@@ -158,7 +163,7 @@ def test_bookoasis_proxy(data):
         plugs = [{"id": "viewer_a", "category_tab": {"title": "뷰어 A", "icon": "fa-solid fa-star"}}]
         if t == "video":
             plugs.append({"id": "viewer_v", "title": "영상 뷰어"})
-        return web.json_response({"success": True, "plugins": plugs})
+        return web.json_response({"success": True, "category_plugins": plugs})
 
     async def plugin_ui(request):
         return web.json_response({"success": True, "bundle": {"css": "", "html": "<div id=x></div>", "js": "1"}})

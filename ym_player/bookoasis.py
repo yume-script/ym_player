@@ -70,7 +70,7 @@ def clean_plugins(raw):
 def parse_category_plugins(data):
     """/api/media/category-plugins 응답 -> [{id, title, icon}] (모양이 조금 달라도 받아 준다)"""
     if isinstance(data, dict):
-        for k in ("plugins", "tabs", "items", "categories", "data"):
+        for k in ("category_plugins", "plugins", "tabs", "items", "categories", "data"):   # (BookOasis는 category_plugins)
             if isinstance(data.get(k), list):
                 data = data[k]
                 break

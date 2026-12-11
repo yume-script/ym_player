@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 287,
+        "version": "1.4.27",
+        "date": "2026-12-11",
+        "title": "BookOasis - [플러그인 목록 불러오기]에 플러그인이 안 나오던 것 고침 (BookOasis 응답의 category_plugins를 읽음)"
+    },
+    {
         "pr": 286,
         "version": "1.4.26",
         "date": "2026-12-11",
