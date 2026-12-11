@@ -1,5 +1,6 @@
 """신문·RSS 소스 (news.py) - 피드 읽기(RSS 2.0·Atom·RDF), 설정 검사, 서버 API(라이브러리·목록·기사·사용자별 범위)."""
 import asyncio
+import os
 
 import pytest
 from aiohttp import web
@@ -90,7 +91,7 @@ def test_clean_settings():
     assert [(f["url"], f["title"]) for f in s["feeds"]] == [("https://a.example/rss", "에이")]
     with pytest.raises(ValueError):
         news.clean_settings("news", {"outlets": [], "feeds": []})
-    assert news.clean_settings("rss", {"feeds": []}) == {"feeds": []}   # RSS는 비워 두고 저장해도 된다
+    assert news.clean_settings("rss", {"feeds": []}) == {"feeds": [], "logos": []}   # RSS는 비워 두고 저장해도 된다
 
 
 def test_custom_feed_groups():
@@ -161,19 +162,29 @@ def test_news_api(data, monkeypatch):
         body = ATOM if name == "atom" else RSS.replace("테스트 일보", name).replace("/a/", f"/{name}/").replace("a-", f"{name}-")
         return web.Response(text=body, content_type="application/xml")
 
+    async def home(request):   # 언론사 홈페이지: apple-touch-icon이 있다
+        return web.Response(text='<html><head><link rel="apple-touch-icon" href="/touch.png"></head></html>', content_type="text/html")
+
+    async def touch(request):
+        hits["touch"] = hits.get("touch", 0) + 1
+        return web.Response(body=b"\x89PNG\r\n\x1a\n" + b"\x00" * 100, content_type="image/png")
+
     async def main():
         up = web.Application()
         up.router.add_get("/{name}.xml", feed)
+        up.router.add_get("/", home)
+        up.router.add_get("/touch.png", touch)
         upstream = TestServer(up)
         await upstream.start_server()
         base = f"http://127.0.0.1:{upstream.port}"
-        monkeypatch.setitem(news.OUTLETS, "yna", {"group": "general", "name": "연합뉴스", "feeds": {"all": f"{base}/yna.xml"}})
+        monkeypatch.setitem(news.OUTLETS, "yna", {"group": "general", "name": "연합뉴스", "site": f"{base}/", "feeds": {"all": f"{base}/yna.xml"}})
         monkeypatch.setitem(news.OUTLETS, "donga", {"group": "econ", "name": "동아일보", "feeds": {"all": f"{base}/donga.xml", "sports": f"{base}/dsports.xml"}})
         monkeypatch.setitem(news.OUTLETS, "hani", {"group": "econ", "name": "한겨레", "feeds": {"all": f"{base}/hani.xml"}})
         cfg = config_store.load()
         cfg["sources"] = [
             config_store._clean_source({"id": "np", "type": "news", "outlets": ["yna", "donga", "hani"], "cats": ["sports"],
-                                        "feeds": f"{base}/atom.xml | 블로그 | 내 블로그"}, None),
+                                        "feeds": f"{base}/atom.xml | 블로그 | 내 블로그",
+                                        "logos": "동아일보 | https://img.ex/donga.png\n없는 곳 | https://img.ex/x.png\n나쁨 | javascript:x"}, None),
             config_store._clean_source({"id": "rs", "type": "rss", "feeds": [f"{base}/atom.xml", f"{base}/broken.xml"]}, None),
             config_store._clean_source({"id": "fr", "type": "rss", "feeds": [f"{base}/fresh.xml"]}, None),
         ]
@@ -199,6 +210,25 @@ def test_news_api(data, monkeypatch):
             assert d["total"] == 1 and d["items"][0]["origin"] == "내 블로그"
             libs2 = (await (await c.get("/api/news/np/libs?scope=rss")).json())["libs"]
             assert [x["id"] for x in libs2] == [x["id"] for x in libs]
+            # 로고: 그림 없는 기사에는 그 언론사·RSS의 로고 주소 (설정에서 넣은 그림이 먼저)
+            d = await (await c.get("/api/news/np/items?lib=@latest")).json()
+            by = {x["origin"]: x for x in d["items"]}
+            assert by["연합뉴스"]["logo"].startswith("/api/news/np/logo/yna?v=") and by["동아일보"]["logo"].startswith("/api/news/np/logo/donga?v=")
+            assert by["내 블로그"]["logo"].startswith("/api/news/np/logo/f-")
+            r = await c.get(by["연합뉴스"]["logo"])
+            body = await r.text()
+            assert r.status == 200 and r.content_type == "image/svg+xml" and "data:image/png;base64," in body and "연합뉴스" in body
+            await c.get(by["연합뉴스"]["logo"])
+            assert hits["touch"] == 1                                          # 한 번 찾은 로고는 받아 둔다
+            assert os.path.exists(data / "news_logos.json")
+            r = await c.get(by["동아일보"]["logo"], allow_redirects=False)
+            assert r.status == 302 and r.headers["Location"] == "https://img.ex/donga.png"
+            r = await c.get(by["한겨레"]["logo"])
+            assert r.status == 200 and "한겨레" in await r.text()               # 로고를 못 찾으면 이름만
+            assert (await c.get("/api/news/np/logo/nope")).status == 404
+            assert (await c.get("/api/news/np/logo/..%2Fx")).status == 404
+            cfg_np = next(x for x in config_store.load()["sources"] if x["id"] == "np")
+            assert [x["name"] for x in cfg_np["logos"]] == ["동아일보", "없는 곳"]
             # 기사 하나: 본문 전체 + 앞뒤
             items = (await (await c.get("/api/news/np/items?lib=g-general")).json())["items"]
             it = await (await c.get(f"/api/news/np/item?lib=g-general&id={items[1]['id']}")).json()
@@ -275,3 +305,21 @@ def test_escaped_html_summary():
     assert it["summary"] == "본문 첫 줄 <인용>"
     assert it["image"] == "https://ex.com/p.jpg"
     assert news.to_text("a &lt; b") == "a < b"
+
+
+def test_logo_helpers():
+    assert news.clean_logos("연합뉴스 | https://a.ex/y.png\n연합 뉴스 | https://b.ex/y.png\n이름|만\n | https://c.ex/z.png") == \
+        [{"name": "연합뉴스", "url": "https://a.ex/y.png"}]
+    page = ('<link rel="icon" href="/f16.png" sizes="16x16"><link rel="apple-touch-icon" href="//cdn.ex/t.png">'
+            '<link rel="mask-icon" href="/m.svg"><meta property="og:image" content="/og.jpg">')
+    assert news.icon_candidates(page, "https://n.ex/a/") == ["https://cdn.ex/t.png", "https://n.ex/f16.png", "https://n.ex/favicon.ico", "https://n.ex/og.jpg"]
+    assert news.sniff_image(b"\x89PNG\r\n\x1a\n...") == "image/png" and news.sniff_image(b"<html>") == ""
+    svg = news.logo_svg('A&B "뉴스"', "yna", "data:image/png;base64,AAAA")
+    assert svg.startswith("<svg") and "A&amp;B &quot;뉴스&quot;" in svg and 'href="data:image/png;base64,AAAA"' in svg
+    assert "<image" not in news.logo_svg("한겨레", "hani")
+    src = {"type": "news", "outlets": ["yna"], "feeds": news.clean_feeds("https://blog.ex/rss | 블로그 | 내 블로그"),
+           "logos": news.clean_logos("내블로그 | https://img.ex/me.png\nyna | https://img.ex/y.png")}
+    fkey = "f-" + src["feeds"][0]["id"]
+    assert news.custom_logo(src, fkey) == "https://img.ex/me.png" and news.custom_logo(src, "yna") == "https://img.ex/y.png"
+    assert news.url_keys(src)["https://blog.ex/rss"] == fkey
+    assert news.logo_sources(src, {"https://blog.ex/rss": "https://blog.ex/home"})[fkey]["site"] == "https://blog.ex/home"

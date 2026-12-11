@@ -31,7 +31,9 @@ export async function renderHome(main, _params, _query, ctx) {
     let heroKey = '';
     const drawHero = () => {
         const pick = (list, label) => {
-            const withArt = list.filter((it) => it.wideThumb || it.thumb);
+            // (신문 로고처럼 그림 대신 그린 것은 진짜 그림이 없을 때만)
+            const arts = list.filter((it) => it.wideThumb || it.thumb);
+            const withArt = arts.some((it) => !it.logoArt) ? arts.filter((it) => !it.logoArt) : arts;
             const it = withArt.find((x) => x.shape === 'wide' || (x.wideThumb && x.wideThumb !== x.thumb)) || withArt[0];
             return it ? { ...it, heroLabel: label } : null;
         };

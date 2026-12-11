@@ -2911,7 +2911,7 @@ def _news_libs_all(src, scope):
 
 
 async def _news_list(request, src, scope, lib_id, cat):
-    """고른 라이브러리·단추의 기사 [(기사, 나온 곳 이름)] (최신순)와 오류들"""
+    """고른 라이브러리·단추의 기사 [(기사, 나온 곳 이름, 피드 주소)] (최신순)와 오류들"""
     libs = _news_libs(src, scope, request)
     lib = next((x for x in libs if x["id"] == lib_id), None)
     if lib is None:
@@ -2919,7 +2919,7 @@ async def _news_list(request, src, scope, lib_id, cat):
     targets = lib["targets"].get(cat) or lib["targets"]["@all"]
     got = await asyncio.gather(*(_news_feed(request.app, url) for _, url in targets))
     rows, errors, seen = [], [], set()
-    for (name, _url), e in zip(targets, got):
+    for (name, url), e in zip(targets, got):
         if e.get("error"):
             errors.append(f"{name}: {e['error']}")
         for it in (e.get("feed") or {}).get("items") or []:
@@ -2927,7 +2927,7 @@ async def _news_list(request, src, scope, lib_id, cat):
             if key in seen:
                 continue
             seen.add(key)
-            rows.append((it, name))
+            rows.append((it, name, url))
     rows.sort(key=lambda r: r[0]["date"], reverse=True)
     return rows, errors
 
@@ -2954,8 +2954,113 @@ async def news_items(request):
     if hours:
         since = time.time() - hours * 3600
         rows = [r for r in rows if r[0]["date"] >= since]
+    keys = news.url_keys(src)
     return web.json_response({"success": True, "total": len(rows), "errors": errors,
-                              "items": [news.public_item(it, name) for it, name in rows[start:start + size]]})
+                              "items": [_news_public(src, it, name, keys.get(url)) for it, name, url in rows[start:start + size]]})
+
+
+def _news_public(src, it, name, key, full=False):
+    """기사 + 그림이 없으면 "logo" (그 언론사·RSS의 로고 그림 주소 - /api/news/{소스}/logo/{key})"""
+    out = news.public_item(it, name, full=full)
+    if key and not it.get("image"):
+        ver = hashlib.sha1((news.custom_logo(src, key) or "auto").encode("utf-8")).hexdigest()[:8]   # (설정을 바꾸면 새 주소)
+        out["logo"] = f"/api/news/{quote(src['id'], safe='')}/logo/{key}?v={ver}"
+    return out
+
+
+NEWS_LOGOS = web.AppKey("news_logos", dict)   # 홈페이지 주소 -> {"data": 로고 data 주소 또는 "", "at"}
+NEWS_LOGO_FILE = "news_logos.json"
+NEWS_LOGO_OK_TTL = 30 * 86400
+NEWS_LOGO_FAIL_TTL = 86400
+
+
+async def _logo_get(session, url, max_bytes, accept="*/*"):
+    async with session.get(url, headers={"User-Agent": DEFAULT_UA, "Accept": accept, "Accept-Encoding": "gzip, deflate"},
+                           timeout=ClientTimeout(total=12)) as resp:
+        if resp.status >= 400:
+            raise ValueError(f"HTTP {resp.status}")
+        buf = bytearray()
+        async for chunk in resp.content.iter_chunked(64 * 1024):
+            buf.extend(chunk)
+            if len(buf) > max_bytes:
+                raise ValueError("너무 큽니다")
+        return bytes(buf), str(resp.url), (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+
+
+async def _find_logo(session, site):
+    """홈페이지 -> 로고 data 주소 ("" 못 찾음): 홈페이지의 apple-touch-icon·icon -> /favicon.ico -> og:image"""
+    import base64
+    from urllib.parse import urljoin
+    try:
+        page, final, _ = await _logo_get(session, site, 3 * 1024 * 1024, "text/html,application/xhtml+xml,*/*;q=0.8")
+        cands = news.icon_candidates(page[:600000].decode("utf-8", "replace"), final)
+    except Exception:  # 홈페이지가 안 열려도 /favicon.ico는 해 본다
+        cands = [urljoin(site, "/favicon.ico")]
+    for url in cands:
+        try:
+            data, _, ctype = await _logo_get(session, url, 300 * 1024)
+        except Exception:
+            continue
+        mime = news.sniff_image(data) or (ctype if ctype.startswith("image/") and ctype != "image/svg+xml" else "")
+        if mime and len(data) >= 64:
+            return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
+    return ""
+
+
+def _logo_file():
+    return os.path.join(config_store.DATA_DIR, NEWS_LOGO_FILE)
+
+
+async def _news_logo_data(app, site):
+    cache = app[NEWS_LOGOS]
+    if not cache.get("@loaded"):
+        try:
+            with open(_logo_file(), encoding="utf-8") as f:
+                cache.update(json.load(f))
+        except (OSError, ValueError):
+            pass
+        cache["@loaded"] = {"data": "", "at": 0}
+    lock = app[NEWS_LOCKS].setdefault("logo:" + site, asyncio.Lock())
+    async with lock:
+        hit = cache.get(site)
+        if hit and time.time() - hit["at"] < (NEWS_LOGO_OK_TTL if hit["data"] else NEWS_LOGO_FAIL_TTL):
+            return hit["data"]
+        data = await _find_logo(app[HTTP], site)
+        if not data and hit and hit["data"]:   # (잠깐 안 열리면 예전 로고를 그대로)
+            data = hit["data"]
+        cache[site] = {"data": data, "at": time.time()}
+        try:
+            body = json.dumps({k: v for k, v in cache.items() if k != "@loaded"})
+            await asyncio.to_thread(_write_text, _logo_file(), body)
+        except OSError as e:
+            log.info("신문 로고 저장 실패: %s", e)
+        return data
+
+
+def _write_text(path, body):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(body)
+    os.replace(tmp, path)
+
+
+async def news_logo(request):
+    """GET /api/news/{sid}/logo/{key} -> 그림 없는 기사의 카드 그림: 설정에서 넣은 그림(그 주소로) 또는 홈페이지 로고를 그린 SVG"""
+    src, _scope = _news_scope(request)
+    key = request.match_info["key"]
+    if not news.LOGO_KEY.match(key):
+        raise web.HTTPNotFound()
+    custom = news.custom_logo(src, key)
+    if custom:
+        raise web.HTTPFound(custom, headers={"Cache-Control": "private, max-age=3600"})
+    links = {u: ((e.get("feed") or {}).get("link") or "") for u, e in request.app[NEWS_CACHE].items()}
+    info = news.logo_sources(src, links).get(key)
+    if not info:
+        raise web.HTTPNotFound()
+    data = await _news_logo_data(request.app, info["site"]) if info["site"] else ""
+    return web.Response(text=news.logo_svg(info["name"], key, data), content_type="image/svg+xml",
+                        headers={"Cache-Control": "private, max-age=86400"})
 
 
 async def news_item(request):
@@ -2963,11 +3068,11 @@ async def news_item(request):
     src, scope = _news_scope(request)
     q = request.query
     rows, _errors = await _news_list(request, src, scope, q.get("lib", "@latest"), q.get("cat", "@all"))
-    i = next((n for n, (it, _) in enumerate(rows) if it["id"] == q.get("id")), -1)
+    i = next((n for n, r in enumerate(rows) if r[0]["id"] == q.get("id")), -1)
     if i < 0:
         return _json_error(404, "기사를 찾을 수 없습니다 (피드에서 내려갔을 수 있습니다).")
     side = lambda r: {"id": r[0]["id"], "title": r[0]["title"]}
-    return web.json_response({"success": True, "item": news.public_item(rows[i][0], rows[i][1], full=True),
+    return web.json_response({"success": True, "item": _news_public(src, rows[i][0], rows[i][1], news.url_keys(src).get(rows[i][2]), full=True),
                               "newer": side(rows[i - 1]) if i > 0 else None,
                               "older": side(rows[i + 1]) if i + 1 < len(rows) else None})
 
@@ -6386,6 +6491,7 @@ def create_app(require_auth=True):
     app[RECIPES] = recipe.Recipes(lambda: app[HTTP])
     app[NEWS_CACHE] = {}
     app[NEWS_LOCKS] = {}
+    app[NEWS_LOGOS] = {}
     app[CHAT_FINDER] = chatfind.ChatFinder()
     app[CCTV_LOCKS] = {}
     app[PLEX_FILES] = {}
@@ -6495,6 +6601,7 @@ def create_app(require_auth=True):
     app.router.add_get("/api/news/{sid}/libs", news_libs)
     app.router.add_get("/api/news/{sid}/items", news_items)
     app.router.add_get("/api/news/{sid}/item", news_item)
+    app.router.add_get("/api/news/{sid}/logo/{key}", news_logo)
     app.router.add_get(r"/api/recipe/{sid}/item/{rid:\d{1,12}}", recipe_item)
     app.router.add_get(r"/api/cctv/{sid}/live/{cid:[0-9a-f]{10}}", cctv_live)
     app.router.add_get("/api/podcast/{sid}/home", podcast_home)
