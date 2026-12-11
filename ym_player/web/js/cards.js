@@ -214,8 +214,8 @@ export function channelCard(item, playlist) {
 /** 홈 맨 위 큰 배너 (넷플릭스처럼): 그림 + 제목·부제·줄거리 + [재생]/[자세히]. actions: 덧붙일 단추들 */
 export function heroBanner(item, actions = []) {
     const provider = registry.byId(item.pid);
-    const src = item.wideThumb || item.thumb || '';
-    const wideArt = item.shape === 'wide' || (item.wideThumb && item.wideThumb !== item.thumb);
+    const src = item.heroArt || item.wideThumb || item.thumb || '';
+    const wideArt = !!item.heroArt || item.shape === 'wide' || (item.wideThumb && item.wideThumb !== item.thumb);
     const f = itemFacts(item);
     const canPlay = (PLAYABLE.has(item.type) || item.playable) && provider;
     const play = canPlay ? h('button', { class: 'btn hero-play', on: { click: () => player.playItem(provider, item.id) } },
@@ -234,6 +234,50 @@ export function heroBanner(item, actions = []) {
             f.summary ? h('p', { class: 'hero-summary', text: f.summary }) : null,
             bar ? h('div', { class: 'hero-progress' }, bar) : null,
             h('div', { class: 'hero-actions' }, play, more, ...actions)));
+    return box;
+}
+
+/** 큰 배너 여러 장을 넘겨 보기 (라이브러리 위쪽 - 영화·TV): 좌우 단추·점·"n / N", 8초마다 다음 (마우스를 올리면 멈춤) */
+export function heroCarousel(items, label = '') {
+    const slides = items.map((it) => heroBanner({ ...it, heroLabel: it.heroLabel || label }));
+    const n = slides.length;
+    let at = 0, timer = null;
+    const dots = h('div', { class: 'hero-dots' });
+    const count = h('span', { class: 'hero-count' });
+    const box = h('div', { class: 'hero-carousel' }, slides);
+    const show = (i) => {
+        at = (i + n) % n;
+        slides.forEach((s, k) => { s.classList.toggle('hero-on', k === at); s.setAttribute('aria-hidden', String(k !== at)); });
+        [...dots.children].forEach((d, k) => d.classList.toggle('active', k === at));
+        count.textContent = `${at + 1} / ${n}`;
+    };
+    const stop = () => { clearInterval(timer); timer = null; };
+    const run = () => {
+        stop();
+        if (n < 2) return;
+        timer = setInterval(() => {
+            if (!box.isConnected) { stop(); return; }   // (다른 화면으로 가면 멈춤)
+            if (!document.hidden && !box.matches(':hover')) show(at + 1);
+        }, 8000);
+    };
+    if (n > 1) {
+        for (let k = 0; k < n; k++) dots.appendChild(h('button', { class: 'hero-dot', type: 'button', title: `${k + 1}번째`, on: { click: () => { show(k); run(); } } }));
+        box.append(
+            h('button', { class: 'hero-nav left', type: 'button', title: '이전', on: { click: () => { show(at - 1); run(); } } }, icon('chevron-left')),
+            h('button', { class: 'hero-nav right', type: 'button', title: '다음', on: { click: () => { show(at + 1); run(); } } }, icon('chevron-right')),
+            h('div', { class: 'hero-pager' }, dots, count));
+        // 휴대폰: 옆으로 밀어 넘기기
+        let x0 = null;
+        box.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+        box.addEventListener('touchend', (e) => {
+            if (x0 == null) return;
+            const dx = e.changedTouches[0].clientX - x0;
+            x0 = null;
+            if (Math.abs(dx) > 50) { show(at + (dx < 0 ? 1 : -1)); run(); }
+        }, { passive: true });
+    }
+    show(0);
+    run();
     return box;
 }
 

@@ -260,11 +260,32 @@ body.lib-route .view-modes { display: block; border-bottom: 1px solid var(--bord
 .hero-play { background: var(--text); color: var(--bg); border-color: transparent; }
 .hero-play:hover { filter: brightness(0.9); }
 .hero-more { background: rgba(var(--fg-rgb), 0.18); color: var(--text); border-color: transparent; backdrop-filter: blur(6px); }
+/* 라이브러리 위쪽 배너 (영화·TV): 여러 장을 넘겨 보기 - 한 장씩 겹쳐 두고 보이는 것만 */
+.lib-hero:empty, .lib-hero[hidden] { display: none; }
+.hero-carousel { position: relative; display: grid; margin: -0.25rem -2rem 1.5rem; }
+.hero-carousel > .hero { grid-area: 1 / 1; margin: 0; opacity: 0; visibility: hidden; transition: opacity 0.6s ease, visibility 0.6s; }
+.hero-carousel > .hero.hero-on { opacity: 1; visibility: visible; }
+.hero-carousel > .hero .hero-body { padding-left: 3.5rem; }
+.hero-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 40px; height: 64px; border: 0; border-radius: 8px;
+    background: rgba(var(--bg-rgb), 0.35); color: var(--text); cursor: pointer; opacity: 0; transition: opacity 0.2s; display: grid; place-items: center; }
+.hero-nav.left { left: 0.6rem; }
+.hero-nav.right { right: 0.6rem; }
+.hero-carousel:hover .hero-nav, .hero-nav:focus-visible { opacity: 1; }
+.hero-nav:hover { background: rgba(var(--bg-rgb), 0.6); }
+.hero-pager { position: absolute; right: 2rem; bottom: 1.4rem; z-index: 2; display: flex; align-items: center; gap: 0.7rem; }
+.hero-dots { display: flex; gap: 0.35rem; }
+.hero-dot { width: 7px; height: 7px; padding: 0; border: 0; border-radius: 999px; background: rgba(var(--fg-rgb), 0.35); cursor: pointer; transition: width 0.25s, background 0.25s; }
+.hero-dot.active { width: 22px; background: var(--text); }
+.hero-count { font-size: 0.8rem; font-weight: 700; color: var(--text-soft, var(--muted)); font-variant-numeric: tabular-nums; }
 @media (max-width: 900px) {
     .hero { margin: -1rem -1rem 1.25rem; min-height: 300px; }
     .hero-body { max-width: 100%; padding: 1.25rem 1rem 1.5rem; }
     .hero-poster { display: none; }
     .hero-shade { background: linear-gradient(0deg, rgba(var(--bg-rgb), 1) 10%, rgba(var(--bg-rgb), 0.35) 70%); }
+    .hero-carousel { margin: -0.25rem -1rem 1.25rem; }
+    .hero-carousel > .hero .hero-body { padding-left: 1rem; padding-bottom: 2.6rem; }
+    .hero-nav { display: none; }
+    .hero-pager { right: 1rem; bottom: 0.9rem; }
 }
 .card-time { font-size: 0.75rem; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 0.1rem; }
 /* 줄 제목 옆 단추 (이어보기의 [랜덤 재생]) */

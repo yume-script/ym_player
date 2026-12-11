@@ -2,7 +2,7 @@
 import { h, icon, clear, storeGet, storeSet } from '../util.js';
 import { registry } from '../providers/index.js';
 import { player } from '../player.js';
-import { hubRow, posterCard, channelCard, listItem, playlistOf, emptyState, loading } from '../cards.js';
+import { hubRow, heroCarousel, posterCard, channelCard, listItem, playlistOf, emptyState, loading } from '../cards.js';
 import { getViewMode } from '../viewmode.js';
 
 const PAGE = 60;
@@ -169,7 +169,27 @@ export async function renderLibrary(main, [pid, libId], query, ctx) {
             }
             sortSel.dispatchEvent(new Event('change'));
         }, () => (sortDirs.has(sortSel.value) ? (sortDir === 'asc' ? 'caret-up' : 'caret-down') : 'caret-down')) : null;
-    body.append(...[kindChips].filter(Boolean),
+    // 영화·TV 라이브러리 위쪽: 최근 추가된 작품을 큰 배경 그림으로 넘겨 보기 (소스 설정 "배경 그림 배너"로 끔 - Plex·Shyni)
+    const heroSlot = h('div', { class: 'lib-hero' });
+    const recentSort = p.hero && (lib.type === 'movie' || lib.type === 'show') ? sortOpts.find((o) => o[0] === 'addedAt' || o[0] === 'added') : null;
+    if (recentSort) {
+        p.getLibraryItems(libId, { start: 0, size: 24, sort: recentSort[2] ? `${recentSort[0]}:${recentSort[2]}` : recentSort[0], kind: kindSel ? kindSel.value : '' })
+            .then((res) => {
+                if (!ctx.alive()) return;
+                // 배경 그림(넓은 그림)이 있는 것을 먼저 - 셋도 안 되면 포스터만 있는 것도 (흐린 배경 + 포스터로 그려짐)
+                const arts = res.items.filter((it) => it.heroArt || (it.wideThumb && it.wideThumb !== it.thumb));
+                const pick = (arts.length >= 3 ? arts : res.items.filter((it) => it.wideThumb || it.thumb)).slice(0, 6);
+                if (pick.length) heroSlot.appendChild(heroCarousel(pick, '새로 올라옴'));
+            })
+            .catch(() => { /* 배너는 없어도 된다 */ });
+        // 찾는 중에는 배너를 접는다 (찾은 것이 바로 보이게)
+        if (searchBox) {
+            const fold = () => { heroSlot.hidden = !!searchBox.value.trim(); };
+            searchBox.addEventListener('input', fold);
+            fold();
+        }
+    }
+    body.append(heroSlot, ...[kindChips].filter(Boolean),
         h('div', { class: 'toolbar lib-toolbar' },
             h('div', { class: 'lib-filters' }, kindMenu, watchMenu, sortMenu, countEl),
             searchBox,

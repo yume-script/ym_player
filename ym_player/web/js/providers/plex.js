@@ -139,6 +139,7 @@ export class PlexProvider {
         this.id = src.id;
         this.name = src.name;
         this.kind = 'plex';
+        this.hero = src.hero !== false;   // 영화·TV 라이브러리 위쪽 배경 배너 (소스 설정)
         // 설정에서 체크를 끈(가져오지 않을) 라이브러리 섹션 key
         this.hidden = new Set((src.hidden_libraries || []).map(String));
         // 기기마다 다른 Plex 클라이언트 ID - 모두 같은 ID면 Plex는 한 기기로 보고, 다른 곳에서 트랜스코드를
@@ -205,6 +206,8 @@ export class PlexProvider {
             subtitle,
             thumb: this.img(thumb, square ? 300 : 240, square ? 300 : 360),
             wideThumb: this.img(t === 'episode' ? (m.thumb || m.art) : (m.art || m.grandparentArt || m.thumb), 400, 225),
+            // 큰 배너(홈·라이브러리 위쪽)의 배경 - 배경 그림(art)이 있을 때만 크게
+            heroArt: t !== 'episode' && (m.art || m.grandparentArt) ? this.img(m.art || m.grandparentArt, 1600, 900) : '',
             shape: square ? 'square' : 'poster',
             progress: m.viewOffset && m.duration ? m.viewOffset / m.duration : 0,
             watched: PLAYABLE.has(t) && m.viewCount > 0,

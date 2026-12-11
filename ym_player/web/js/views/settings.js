@@ -831,6 +831,8 @@ export async function renderSettings(main, _params, query, ctx) {
                 }))),
                 h('label', { class: 'check' }, bindInput(src, 'verify_ssl', h('input', { type: 'checkbox', checked: src.verify_ssl !== false }), 'checked'),
                     ' HTTPS 인증서 확인 (자체 서명 인증서면 끄기)'),
+                h('label', { class: 'check' }, bindInput(src, 'hero', h('input', { type: 'checkbox', checked: src.hero !== false }), 'checked'),
+                    ' 영화·TV 라이브러리 위쪽에 배경 그림 배너 (최근 추가된 작품을 넘겨 보기)'),
                 libraryPicker(src),
             ] : [
                 m3uUrlField(src),
@@ -1216,6 +1218,8 @@ export async function renderSettings(main, _params, query, ctx) {
             field('재생 방식', mode, '원본은 서버 부담이 없고 화질 그대로, 변환은 Shyni가 소리를 바꿔(영상은 그대로) 브라우저가 못 여는 파일도 재생합니다.'),
             h('label', { class: 'check' }, bindInput(src, 'verify_ssl', h('input', { type: 'checkbox', checked: src.verify_ssl !== false }), 'checked'),
                 ' HTTPS 인증서 확인 (자체 서명 인증서면 끄기)'),
+            h('label', { class: 'check' }, bindInput(src, 'hero', h('input', { type: 'checkbox', checked: src.hero !== false }), 'checked'),
+                ' 영화·TV 라이브러리 위쪽에 배경 그림 배너 (최근 추가된 작품을 넘겨 보기)'),
             h('details', { class: 'shyni-2fa', open: src.has_totp_secret ? true : null },
                 h('summary', {}, '2단계 인증 (선택)'),
                 h('p', { class: 'field-hint', text: '2단계 인증을 쓰는 계정이면 [연결 확인] 때 인증 앱의 6자리 코드를 한 번 넣으세요 - "이 기기 신뢰"로 로그인하고 '
