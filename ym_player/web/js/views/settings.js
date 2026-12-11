@@ -81,7 +81,7 @@ export async function renderSettings(main, _params, query, ctx) {
         ['news', 'newspaper', '신문·RSS', () => [
             h('button', { class: 'btn', on: { click: () => add({ type: 'news', name: '신문', feeds: [], enabled: true }) } },
                 icon('newspaper'), ' 신문 추가')],
-        '고른 언론사의 RSS를 분류(통신사·종합일간지·경제지·방송사·인터넷·시사)별로 보고 [최신 뉴스]로 섞어 봅니다. 다른 언론사·블로그는 아래 "직접 넣는 RSS"에 분류와 함께 적습니다. '
+        '고른 언론사의 RSS를 분류(종합·경제·방송·통신·인터넷·IT·과학·해외·영문)별로 보고 [최신 뉴스]로 섞어 봅니다. 다른 언론사·블로그는 아래 "직접 넣는 RSS"에 분류와 함께 적습니다. '
             + '피드는 서버가 10분마다 새로 받고, 기사를 누르면 피드에 든 본문을 읽은 뒤 [원문]으로 기사 페이지를 엽니다.'],
         ['bookoasis', 'book', 'BookOasis', () => [
             h('button', { class: 'btn', on: { click: () => add({ type: 'bookoasis', name: 'BookOasis', url: '', username: '', password: '',
@@ -891,7 +891,7 @@ export async function renderSettings(main, _params, query, ctx) {
         const area = h('textarea', {
             class: 'input url-list', rows: Math.min(12, Math.max(3, src.feeds.length + 1)), spellcheck: false, text: toText(src.feeds),
             placeholder: src.type === 'rss' ? 'https://example.com/rss | 이름 (한 줄에 하나, 이름은 선택)'
-                : 'http://www.ddanzi.com/rss/s/news | 인터넷·시사 | 딴지일보\nhttps://blog.example.com/rss | 블로그 | 내 블로그',
+                : 'http://www.ddanzi.com/rss/s/news | 통신·인터넷 | 딴지일보\nhttps://blog.example.com/rss | 블로그 | 내 블로그',
         });
         area.addEventListener('input', () => {
             src.feeds = area.value.split('\n').map((line) => line.split('|').map((x) => x.trim()))
@@ -931,12 +931,12 @@ export async function renderSettings(main, _params, query, ctx) {
         }).catch((e) => outletsBox.replaceChildren(h('span', { class: 'muted error', text: `언론사 목록을 받지 못했습니다: ${e.message}` })));
         return [
             h('div', { class: 'field' }, h('span', { class: 'field-label', text: '언론사' }), outletsBox,
-                h('span', { class: 'field-hint', text: '분류(통신사·종합일간지·경제지·방송사·인터넷·시사)마다 라이브러리 하나 - 그 화면 위쪽 단추로 언론사를 고릅니다. '
+                h('span', { class: 'field-hint', text: '분류(종합·경제·방송·통신·인터넷·IT·과학·해외·영문)마다 라이브러리 하나 - 그 화면 위쪽 단추로 언론사를 고릅니다. '
                     + '[최신 뉴스]는 고른 언론사의 기사를 모두 섞어 최신순으로 보여 줍니다.' })),
             h('div', { class: 'field' }, h('span', { class: 'field-label', text: '분야 피드' }), catsBox,
-                h('span', { class: 'field-hint', text: '분야 피드가 있는 언론사(연합뉴스 경제·산업·국제, SBS 정치·경제·사회·국제·스포츠·연예·주요, 매일경제 주요)는 '
+                h('span', { class: 'field-hint', text: '분야 피드가 있는 언론사(조선·동아·한겨레·경향 정치·경제·사회·국제·문화·스포츠·오피니언, 국민일보·세계일보 일부)는 '
                     + '고른 분야를 "언론사 · 분야" 단추로 따로 보여 줍니다.' })),
-            field('직접 넣는 RSS (선택)', area, '한 줄에 하나 "주소 | 분류 | 이름". 분류가 위의 분류(통신사·종합일간지·경제지·방송사·인터넷·시사)면 그 안에 언론사처럼 들어가고, '
+            field('직접 넣는 RSS (선택)', area, '한 줄에 하나 "주소 | 분류 | 이름". 분류가 위의 분류(종합·경제·방송·통신·인터넷·IT·과학·해외·영문)면 그 안에 언론사처럼 들어가고, '
                 + '없던 이름이면 그 이름의 분류가 새로 생깁니다. 분류를 비우거나 "주소 | 이름"만 적으면 "기타" 분류로 갑니다.'),
         ];
     }

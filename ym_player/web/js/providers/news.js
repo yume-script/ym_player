@@ -1,5 +1,5 @@
 // 신문·RSS (news.py). 목록·기사는 서버(/api/news/{id})가 피드를 받아 넘긴다.
-//   신문 소스: [최신 뉴스] + 분류(통신사·종합일간지·경제지·방송사·인터넷·시사)마다 라이브러리
+//   신문 소스: [최신 뉴스] + 분류(종합·경제·방송·통신·인터넷·IT·과학·해외·영문)마다 라이브러리
 //              (분류 화면 위쪽 단추: [전체] · 언론사 · "언론사 · 분야")
 //   RSS 소스:  [최신 글] + 피드마다 라이브러리
 //   신문 소스의 "직접 넣는 RSS"("주소 | 분류 | 이름")는 적은 분류 안에 언론사처럼 (없던 분류면 새 분류 라이브러리)
@@ -9,7 +9,7 @@ import { api, h } from '../util.js';
 const openArticle = (...a) => import('../article.js').then((m) => m.openArticle(...a));
 
 const HOME_MAX = 12;
-const GROUP_ICON = { 'g-wire': 'tower-cell', 'g-daily': 'newspaper', 'g-econ': 'chart-line', 'g-broadcast': 'tv', 'g-online': 'globe' };
+const GROUP_ICON = { 'g-general': 'newspaper', 'g-econ': 'chart-line', 'g-broadcast': 'tv', 'g-online': 'globe', 'g-it': 'microchip', 'g-intl': 'earth-asia' };
 
 function ago(sec) {
     if (!sec) return '';
@@ -49,7 +49,8 @@ export class NewsProvider {
 
     _lib(libId) { return (this._libs || []).find((l) => l.id === libId) || null; }
 
-    librarySorts() { return [['date', '최신순']]; }
+    /** 정렬 메뉴 = 작성 시간대 (최신순은 그대로, 최근 N시간 안의 기사만) */
+    librarySorts() { return [['date', '최신순 (전체)'], ['1', '최근 1시간'], ['3', '최근 3시간'], ['6', '최근 6시간'], ['24', '최근 24시간']]; }
 
     /** 분류 화면 위쪽 단추: [전체] · 언론사 · "언론사 · 분야" (언론사가 하나뿐인 분류·최신·RSS는 없음) */
     libraryKinds(libId) {
@@ -74,10 +75,11 @@ export class NewsProvider {
         };
     }
 
-    async getLibraryItems(libId, { start = 0, size = 60, kind = '' } = {}) {
+    async getLibraryItems(libId, { start = 0, size = 60, kind = '', sort = 'date' } = {}) {
         if (!this._libs) await this.getLibraries();
         const cat = this.libraryKinds(libId) ? (kind || '@all') : '@all';
-        const d = await api(`${this.base}/items?${this._qs({ lib: libId, cat, start, size })}`);
+        const hours = /^\d+$/.test(String(sort)) ? sort : '';
+        const d = await api(`${this.base}/items?${this._qs({ lib: libId, cat, start, size, ...(hours ? { hours } : {}) })}`);
         const items = d.items.map((it) => this.toItem(it, libId, cat));
         return { items, total: d.total };
     }

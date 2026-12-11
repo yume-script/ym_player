@@ -2852,7 +2852,7 @@ async def news_libs(request):
 
 
 async def news_items(request):
-    """GET /api/news/{sid}/items?lib=&cat=&start=&size=[&scope=rss] -> 기사 목록 (요약만)"""
+    """GET /api/news/{sid}/items?lib=&cat=&start=&size=[&hours=] -> 기사 목록 (요약만, hours: 최근 N시간 안의 것만)"""
     src, scope = _news_scope(request)
     q = request.query
     try:
@@ -2860,6 +2860,13 @@ async def news_items(request):
     except ValueError:
         return _json_error(400, "start·size는 숫자입니다.")
     rows, errors = await _news_list(request, src, scope, q.get("lib", "@latest"), q.get("cat", "@all"))
+    try:   # 작성 시간대: 최근 N시간 안의 기사만 (0이면 전체)
+        hours = max(0.0, min(24 * 30.0, float(q.get("hours") or 0)))
+    except ValueError:
+        return _json_error(400, "hours는 숫자입니다.")
+    if hours:
+        since = time.time() - hours * 3600
+        rows = [r for r in rows if r[0]["date"] >= since]
     return web.json_response({"success": True, "total": len(rows), "errors": errors,
                               "items": [news.public_item(it, name) for it, name in rows[start:start + size]]})
 
