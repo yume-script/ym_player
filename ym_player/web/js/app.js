@@ -108,6 +108,10 @@ function highlightNav() {
         a.classList.toggle('active', on);
         if (on && a.closest('.nav-group')) activeGroup = a.closest('.nav-group');
     });
+    // 소스 아래 따로 둔 줄(BookOasis 플러그인 뷰어)이 켜졌으면 그 소스 줄은 끈다
+    nav.querySelectorAll('a.nav-sub-link.active').forEach((a) => {
+        a.closest('.nav-group').querySelectorAll('a[data-src]').forEach((s) => s.classList.remove('active'));
+    });
     // 다른 화면에서 그 소스의 메뉴로 들어오면(홈 카드 클릭 등) 그 소스를 펼쳐 준다
     if (activeGroup) openGroup(activeGroup.dataset.pid);
     const pid = currentItemPid(here);
@@ -256,9 +260,20 @@ async function buildNav() {
         }
         const spinner = h('div', { class: 'nav-loading' }, icon('circle-notch', 'fa-spin'));
         items.appendChild(spinner);
-        p.getLibraries().then((libs) => {
+        p.getLibraries().then((all) => {
             spinner.remove();
-            if (!libs.length) items.appendChild(h('div', { class: 'nav-note', text: '라이브러리 없음' }));
+            // navSeparate(BookOasis 플러그인 뷰어 등): 소스의 라이브러리에 섞지 않고 소스 줄 바로 아래에 한 줄씩
+            const libs = all.filter((l) => !l.navSeparate);
+            const extra = all.filter((l) => l.navSeparate);
+            if (extra.length) {
+                group.appendChild(h('div', { class: 'nav-sub-links' }, extra.map((l) => {
+                    const a = navLink(`#/library/${p.id}/${l.id}`, l.icon || 'puzzle-piece', l.title);
+                    a.classList.add('nav-sub-link');
+                    a.title = `${l.title} (${p.name})`;
+                    return a;
+                })));
+            }
+            if (!libs.length && !extra.length) items.appendChild(h('div', { class: 'nav-note', text: '라이브러리 없음' }));
             ordered(libs, (l) => l.id, libOrder[p.id]).forEach((l) => {
                 const a = navLink(`#/library/${p.id}/${l.id}`, l.icon, l.title);
                 a.dataset.lib = l.id;

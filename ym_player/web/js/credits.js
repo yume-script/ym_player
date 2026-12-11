@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 293,
+        "version": "1.4.33",
+        "date": "2026-12-11",
+        "title": "BookOasis 플러그인 뷰어 - 서재 칩에 섞지 않고 사이드바의 BookOasis 아래에 플러그인마다 한 줄씩"
+    },
+    {
         "pr": 292,
         "version": "1.4.32",
         "date": "2026-12-11",

@@ -35,11 +35,13 @@ export async function renderLibrary(main, [pid, libId], query, ctx) {
     });
     const body = h('div', { class: 'lib-body' });
     // 같은 소스의 다른 라이브러리(텔레그램 채널 등)는 위쪽 칩으로 - 사이드바에는 소스만 (메뉴 순서 바꾸기의 순서대로)
-    storeSet(`yp_last_lib_${pid}`, libId);
+    // (사이드바에 따로 줄이 있는 라이브러리 - BookOasis 플러그인 뷰어 - 는 칩에 넣지 않고, 소스 줄의 "마지막으로 연 곳"도 되지 않게)
+    if (!lib.navSeparate) storeSet(`yp_last_lib_${pid}`, libId);
+    const chipLibs = lib.navSeparate ? [] : libs.filter((l) => !l.navSeparate);
     const libOrder = ((registry.prefs && registry.prefs.nav_order) || {}).libs || {};
     const rank = new Map((libOrder[pid] || []).map((k, i) => [String(k), i]));
-    const chips = libs.length > 1 ? h('nav', { class: 'lib-chips', 'aria-label': `${p.name} 라이브러리` },
-        libs.map((l, i) => [l, rank.has(String(l.id)) ? rank.get(String(l.id)) : 1e6 + i]).sort((a, b) => a[1] - b[1]).map(([l]) => h('a', {
+    const chips = chipLibs.length > 1 ? h('nav', { class: 'lib-chips', 'aria-label': `${p.name} 라이브러리` },
+        chipLibs.map((l, i) => [l, rank.has(String(l.id)) ? rank.get(String(l.id)) : 1e6 + i]).sort((a, b) => a[1] - b[1]).map(([l]) => h('a', {
             class: `lib-chip${l.id === libId ? ' active' : ''}`, href: `#/library/${pid}/${l.id}`, title: l.title,
         }, icon(l.icon || 'film'), h('span', { text: l.title })))) : null;
     const chipBar = chips ? chipScroller(chips) : null;
@@ -48,7 +50,7 @@ export async function renderLibrary(main, [pid, libId], query, ctx) {
         h('div', { class: 'page-head' },
             // 소스 › 라이브러리 (이름이 같으면 한 번만 - 만개의레시피 등 라이브러리가 하나인 소스)
             h('h1', { style: p.color ? `--src-color: ${p.color}` : null, class: p.color ? 'has-src-color' : null },
-                icon(libs.length > 1 ? lib.icon || 'film' : p.icon || lib.icon || 'film'),
+                icon(libs.length > 1 || lib.navSeparate ? lib.icon || 'film' : p.icon || lib.icon || 'film'),
                 p.name && p.name !== lib.title ? [h('span', { class: 'crumb-src', text: p.name }), h('span', { class: 'crumb-sep', text: '›' })] : null,
                 h('span', { class: 'crumb-title', text: lib.title })),
             p.getLibraryHubs ? h('div', { class: 'tabs' }, tabLink('recommended', '추천'), tabLink('library', '라이브러리')) : null),
