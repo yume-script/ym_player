@@ -2561,6 +2561,19 @@ async def admin_bookoasis_plugins(request):
                 r.release()
             for p in bookoasis.parse_category_plugins(data):
                 found.setdefault(p["id"], {**p, "sessions": []})["sessions"].append(sess)
+        # 플러그인 허브에 합친 플러그인은 사이드바 목록에서 빠진다 -> 플러그인 관리 목록(BookOasis 관리자 계정일 때)에서 더 찾는다
+        r = await client.request("GET", "api/media/metadata/plugins/manage")
+        try:
+            data = await r.json(content_type=None) if r.status == 200 else None
+        except Exception:  # noqa: BLE001
+            data = None
+        finally:
+            r.release()
+        for p in bookoasis.parse_manage_plugins(data):
+            sessions = [x for x in p["sessions"] if x in src["sessions"]]
+            if p["id"] in found or not sessions:
+                continue
+            found[p["id"]] = {**p, "sessions": sessions, "hidden": True}
         return web.json_response({"success": True, "plugins": list(found.values())})
     except bookoasis.LoginError as e:
         return _json_error(400, f"로그인 실패: {e}")

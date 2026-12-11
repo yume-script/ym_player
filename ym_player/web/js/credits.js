@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 288,
+        "version": "1.4.28",
+        "date": "2026-12-11",
+        "title": "BookOasis - 플러그인 허브에 합쳐 사이드바에 없는 플러그인 화면도 [플러그인 목록 불러오기]에 나오게"
+    },
+    {
         "pr": 287,
         "version": "1.4.27",
         "date": "2026-12-11",
