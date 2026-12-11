@@ -126,6 +126,12 @@ export const REPO = 'https://github.com/yume-script/ym_player';
 
 export const CHANGELOG = [
     {
+        "pr": 284,
+        "version": "1.4.24",
+        "date": "2026-12-11",
+        "title": "신문·RSS - 날짜가 없거나 읽을 수 없거나 미래인 기사는 받은 시각으로 (다시 받아도 그 시각 그대로)"
+    },
+    {
         "pr": 283,
         "version": "1.4.23",
         "date": "2026-12-11",

@@ -58,7 +58,7 @@ RDF = """<?xml version="1.0"?>
 
 
 def test_parse_rss():
-    f = news.parse_feed(RSS.encode())
+    f = news.parse_feed(RSS.encode(), 1797000000)
     assert f["title"] == "테스트 일보"
     a, b, c = f["items"]                       # 최신순
     assert a["title"] == "둘째 기사" and a["image"] == "https://img.example/2.jpg" and a["summary"] == "본문"
@@ -69,11 +69,11 @@ def test_parse_rss():
 
 
 def test_parse_atom_and_rdf():
-    f = news.parse_feed(ATOM.encode())
+    f = news.parse_feed(ATOM.encode(), 1797000000)
     it = f["items"][0]
     assert f["title"] == "내 블로그" and it["link"] == "https://blog.example/p/1" and it["author"] == "글쓴이"
     assert it["summary"] == "안녕" and it["date"] == 1796983200
-    f = news.parse_feed(RDF.encode())
+    f = news.parse_feed(RDF.encode(), 1797000000)
     assert f["items"][0]["title"] == "RDF 글" and f["items"][0]["link"] == "https://rdf.example/1"
     with pytest.raises(ValueError):
         news.parse_feed(b"<html><body>nope</body></html>")
@@ -205,3 +205,24 @@ def test_news_api(data, monkeypatch):
             await upstream.close()
 
     asyncio.run(main())
+
+
+def test_missing_or_future_date_uses_fetch_time():
+    now = 1796950000                                    # 2026-12-11 09:46 KST
+    body = """<rss version="2.0"><channel><title>t</title>
+      <item><title>정상</title><guid>ok</guid><pubDate><![CDATA[ 11 Dec 2026 00:07:08 GMT ]]></pubDate></item>
+      <item><title>미래</title><guid>future</guid><pubDate> 11 Dec 2026 13:58:00 GMT </pubDate></item>
+      <item><title>날짜 없음</title><guid>none</guid></item>
+      <item><title>엉터리</title><guid>bad</guid><pubDate>어제쯤</pubDate></item>
+      <item><title>조금 미래</title><guid>soon</guid><pubDate>11 Dec 2026 00:51:00 GMT</pubDate></item>
+    </channel></rss>""".encode()
+    f = news.parse_feed(body, now)
+    by = {it["title"]: it for it in f["items"]}
+    assert by["정상"]["date"] == 1796947628 and not by["정상"]["guessed"]
+    assert by["조금 미래"]["date"] == 1796950260 and not by["조금 미래"]["guessed"]   # 10분 안쪽은 시계 차이로 보고 그대로
+    for t in ("미래", "날짜 없음", "엉터리"):
+        assert by[t]["date"] == now and by[t]["guessed"]
+    # 다시 받을 때: 짐작한 기사는 처음 정한 시각 그대로 (맨 위로 다시 올라오지 않게)
+    seen = {it["id"]: it["date"] for it in f["items"] if it["guessed"]}
+    f2 = news.parse_feed(body, now + 600, seen)
+    assert {it["title"]: it["date"] for it in f2["items"]}["미래"] == now
