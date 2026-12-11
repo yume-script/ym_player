@@ -73,20 +73,36 @@ export class BookOasisProvider {
             body.appendChild(bar);
         }
         body.appendChild(frame);
+        // 높이: 처음엔 화면을 채우고(바깥 화면에 스크롤이 생기지 않게), 플러그인 내용이 더 길면 그만큼 늘린다 - 잘리는 곳 없이 YMPlayer 화면이 스크롤
+        let minH = 420, contentH = 0, grows = [], frozen = false;
+        const apply = () => { frame.style.height = `${Math.max(minH, contentH)}px`; };
         const fit = () => {
             if (!frame.isConnected) { window.removeEventListener('resize', fit); window.removeEventListener('message', onMsg); return; }
-            const top = frame.getBoundingClientRect().top;
+            const top = frame.getBoundingClientRect().top + (frame.closest('.main') || document.scrollingElement).scrollTop;
             const want = Math.max(420, window.innerHeight - Math.max(0, top) - 16);
             frame.style.height = `${want}px`;
-            // 바깥 화면(main)에는 스크롤이 생기지 않게 - 아래 여백만큼 넘치면 그만큼 줄인다 (스크롤은 플러그인 화면 안에서만)
             const sc = frame.closest('.main') || document.scrollingElement;
-            const over = sc ? sc.scrollHeight - sc.clientHeight : 0;
-            if (over > 0) frame.style.height = `${Math.max(420, want - over)}px`;
+            const over = sc && !contentH ? sc.scrollHeight - sc.clientHeight : 0;
+            minH = over > 0 ? Math.max(420, want - over) : want;
+            apply();
         };
-        // 플러그인이 띄운 알림(showToast)은 YMPlayer 알림으로
         const onMsg = (e) => {
-            if (e.origin === location.origin && e.source === frame.contentWindow && e.data && typeof e.data.boToast === 'string') toast(e.data.boToast);
+            if (e.origin !== location.origin || e.source !== frame.contentWindow || !e.data) return;
+            // 플러그인이 띄운 알림(showToast)은 YMPlayer 알림으로
+            if (typeof e.data.boToast === 'string') toast(e.data.boToast);
+            if (typeof e.data.boHeight === 'number' && e.data.boHeight > 0 && !frozen) {
+                const hgt = Math.min(200000, Math.ceil(e.data.boHeight));
+                // 화면 높이(100vh)에 맞춰 커지는 플러그인은 늘릴 때마다 또 커진다 - 짧은 사이에 계속 커지면 거기서 멈춘다
+                if (hgt > Math.max(minH, contentH)) {
+                    const now = Date.now();
+                    grows = grows.filter((t) => now - t < 2000).concat(now);
+                    if (grows.length > 8) { frozen = true; return; }
+                }
+                contentH = hgt;
+                apply();
+            }
         };
+        frame.addEventListener('load', () => { contentH = 0; grows = []; frozen = false; fit(); });
         window.addEventListener('resize', fit);
         window.addEventListener('message', onMsg);
         load();

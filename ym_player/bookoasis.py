@@ -321,7 +321,7 @@ def plugin_frame_html(sid, pid, title, sess):
 <style>
 :root {{ color-scheme: dark; --bg-color: #111318; --text-color: #e8e8ea; --card-bg: #1b1e25; --border-color: #2c313b; --primary-color: #e5a00d; }}
 html, body {{ margin: 0; background: var(--bg-color); color: var(--text-color); font-family: 'Noto Sans KR', system-ui, sans-serif; }}
-#bo-plugin-root {{ padding: 12px; min-height: 100vh; box-sizing: border-box; }}
+#bo-plugin-root {{ padding: 12px; box-sizing: border-box; display: flow-root; }}
 #bo-plugin-status {{ padding: 24px; color: #aaa; }}
 /* 스크롤바는 감춘다 (휠·터치·키보드로는 그대로 스크롤) - YMPlayer 화면 안에서 회색 막대가 튀어 보이지 않게 */
 html, body, * {{ scrollbar-width: none; }}
@@ -403,7 +403,20 @@ html, body, * {{ scrollbar-width: none; }}
       var b = d.bundle;
       root.innerHTML = (b.css ? '<style>' + b.css + '</style>' : '') + (b.html || '');
       status.remove();
+      // 내용 높이를 YMPlayer 화면에 알려 iframe을 그만큼 늘린다 (플러그인 화면이 잘리지 않게 - 스크롤은 YMPlayer 화면이)
+      var last = 0;
+      function report() {{
+        var hgt = Math.ceil(Math.max(root.offsetTop + root.scrollHeight, document.body.scrollHeight));
+        if (Math.abs(hgt - last) < 2) return;
+        last = hgt;
+        try {{ parent.postMessage({{ boHeight: hgt }}, location.origin); }} catch (e) {{ /* 무시 */ }}
+      }}
+      if (window.ResizeObserver) {{ var ro = new ResizeObserver(report); ro.observe(root); ro.observe(document.body); }}
+      new MutationObserver(report).observe(root, {{ childList: true, subtree: true }});
+      window.addEventListener('load', report);
+      setInterval(report, 1500);
       if (b.js) new Function('pluginId', 'container', b.js)(PID, root);
+      report();
     }})
     .catch(function (e) {{ status.className = 'error'; status.textContent = '플러그인 화면을 열지 못했습니다: ' + (e.message || e); }});
 }})();
