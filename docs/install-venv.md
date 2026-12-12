@@ -3,7 +3,7 @@
 > 이 문서만 따라 하면 설치가 끝나도록 썼습니다. 리눅스(Ubuntu 22.04/24.04, Debian 12) 서버를 기준으로 합니다.
 > 도커로 설치하려면 → [install-docker.md](install-docker.md) · 설치한 뒤 화면 설정 → [setup-guide.md](setup-guide.md)
 
-> ⚠️ **파이썬 3.12 필수.** 이 배포본은 컴파일된 코드(`.pyc`)로 되어 있어 **반드시 파이썬 3.12**로 설치·실행해야 합니다. 3.11·3.13 등 다른 버전에서는 실행되지 않습니다(import 오류). 아래 명령은 모두 `python3.12`를 씁니다.
+> ⚠️ **파이썬 3.10 ~ 3.13.** 이 배포본은 컴파일된 코드(`.pyc`)로 되어 있으며, **파이썬 3.10·3.11·3.12·3.13** 어느 버전에서나 돌아갑니다(버전에 맞는 코드가 함께 들어 있어 자동으로 선택됩니다). 3.9 이하나 3.14 이상은 지원하지 않습니다. 아래 명령은 시스템 기본 `python3`를 쓰며, Ubuntu 22.04는 3.10, 24.04는 3.12가 기본이라 그대로 따라 하면 됩니다.
 
 **권장 방식입니다.** 도커보다 막히는 곳(경로 맞추기, 파일 권한, 업데이트할 때마다 이미지 다시 만들기)이 적습니다.
 
@@ -28,16 +28,16 @@
 
 ```bash
 sudo apt update
-sudo apt install -y git python3.12 python3.12-venv python3-pip ffmpeg fonts-nanum
+sudo apt install -y git python3 python3-venv python3-pip ffmpeg fonts-nanum
 ```
 
 | 패키지 | 왜 필요한가 | 없으면 |
 |---|---|---|
 | `git` | 내려받기·업데이트 | 설치 불가 |
-| `python3.12`, `python3.12-venv` | 프로그램 실행, 가상환경 (**3.12 고정** - .pyc 배포) | 설치 불가 |
+| `python3`, `python3-venv` | 프로그램 실행, 가상환경 (**3.10 ~ 3.13** 지원) | 설치 불가 |
 | `ffmpeg` | 텔레그램의 mkv·HEVC·AC-3 영상 서버 변환, MP4로 바꾸기 | 그 기능만 안 됨 |
 
-파이썬 버전 확인: `python3.12 --version` → `Python 3.12.x` 여야 합니다. (3.12가 없으면: Ubuntu 24.04는 기본 포함, 22.04는 `sudo add-apt-repository ppa:deadsnakes/ppa && sudo apt update` 후 위 설치)
+파이썬 버전 확인: `python3 --version` → `Python 3.10.x` ~ `3.13.x` 사이여야 합니다. (Ubuntu 22.04는 3.10, 24.04는 3.12가 기본으로 들어 있습니다. 3.9 이하라면 더 최신 우분투를 쓰거나 3.10~3.13 파이썬을 따로 설치하세요.)
 
 (선택) 클라우드 직접 재생(구글 드라이브에서 바로 재생)을 쓰려면 rclone도: `sudo -v ; curl https://rclone.org/install.sh | sudo bash`
 
@@ -58,7 +58,7 @@ cd /opt/ym_player
 
 ```bash
 cd /opt/ym_player
-sudo python3.12 -m venv .venv
+sudo python3 -m venv .venv
 sudo .venv/bin/pip install --upgrade pip
 sudo .venv/bin/pip install -r requirements.txt
 ```
@@ -185,7 +185,8 @@ ymp.내도메인.com {
 | 증상 | 해결 |
 |---|---|
 | `error: externally-managed-environment` | `pip` 대신 `.venv/bin/pip`를 쓰세요 (3단계) |
-| `python3 -m venv` 실패 (`ensurepip is not available`) | `sudo apt install python3-venv` (버전이 붙은 `python3.12-venv`일 수도) |
+| `python3 -m venv` 실패 (`ensurepip is not available`) | `sudo apt install python3-venv` |
+| `ImportError: ... 맞는 YMPlayer 빌드가 없습니다` | 파이썬이 3.10~3.13 범위를 벗어났습니다. `python3 --version`으로 확인하고 그 범위의 파이썬으로 `.venv`를 다시 만드세요 |
 | 다른 기기에서 접속 안 됨 | `/etc/ym_player.env`의 `MP_HOST=0.0.0.0` 확인 → `sudo systemctl restart ym_player`, 방화벽 `sudo ufw allow 8899/tcp` |
 | `status`가 `failed` | `journalctl -u ym_player -n 50`으로 마지막 오류 확인. 경로(5-2)가 맞는지, `.venv`가 있는지 |
 | 포트가 이미 쓰임 (`address already in use`) | `MP_PORT`를 다른 값(예: 8898)으로 |
