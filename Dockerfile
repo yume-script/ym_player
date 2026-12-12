@@ -17,4 +17,7 @@ ENV MP_DATA_DIR=/data MP_HOST=0.0.0.0 MP_PORT=8899 PYTHONUNBUFFERED=1 TZ=Asia/Se
 VOLUME ["/data"]
 EXPOSE 8899
 STOPSIGNAL SIGTERM
+# 상태 점검: /healthz가 200을 주면 정상 (curl은 빌드 뒤 지워서 파이썬으로)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["python", "-c", "import os,urllib.request;urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('MP_PORT','8899')+'/healthz',timeout=4).read()"]
 CMD ["python", "-m", "ym_player"]
