@@ -3,6 +3,8 @@
 > 이 문서만 따라 하면 설치가 끝나도록 썼습니다. 리눅스(Ubuntu 22.04/24.04, Debian 12) 서버를 기준으로 합니다.
 > 도커로 설치하려면 → [install-docker.md](install-docker.md) · 설치한 뒤 화면 설정 → [setup-guide.md](setup-guide.md)
 
+> ⚠️ **파이썬 3.12 필수.** 이 배포본은 컴파일된 코드(`.pyc`)로 되어 있어 **반드시 파이썬 3.12**로 설치·실행해야 합니다. 3.11·3.13 등 다른 버전에서는 실행되지 않습니다(import 오류). 아래 명령은 모두 `python3.12`를 씁니다.
+
 **권장 방식입니다.** 도커보다 막히는 곳(경로 맞추기, 파일 권한, 업데이트할 때마다 이미지 다시 만들기)이 적습니다.
 
 ---
@@ -26,16 +28,16 @@
 
 ```bash
 sudo apt update
-sudo apt install -y git python3 python3-venv python3-pip ffmpeg fonts-nanum
+sudo apt install -y git python3.12 python3.12-venv python3-pip ffmpeg fonts-nanum
 ```
 
 | 패키지 | 왜 필요한가 | 없으면 |
 |---|---|---|
 | `git` | 내려받기·업데이트 | 설치 불가 |
-| `python3` (3.10 이상), `python3-venv` | 프로그램 실행, 가상환경 | 설치 불가 |
+| `python3.12`, `python3.12-venv` | 프로그램 실행, 가상환경 (**3.12 고정** - .pyc 배포) | 설치 불가 |
 | `ffmpeg` | 텔레그램의 mkv·HEVC·AC-3 영상 서버 변환, MP4로 바꾸기 | 그 기능만 안 됨 |
 
-파이썬 버전 확인: `python3 --version` → `Python 3.10` 이상이면 됩니다.
+파이썬 버전 확인: `python3.12 --version` → `Python 3.12.x` 여야 합니다. (3.12가 없으면: Ubuntu 24.04는 기본 포함, 22.04는 `sudo add-apt-repository ppa:deadsnakes/ppa && sudo apt update` 후 위 설치)
 
 (선택) 클라우드 직접 재생(구글 드라이브에서 바로 재생)을 쓰려면 rclone도: `sudo -v ; curl https://rclone.org/install.sh | sudo bash`
 
@@ -56,7 +58,7 @@ cd /opt/ym_player
 
 ```bash
 cd /opt/ym_player
-sudo python3 -m venv .venv
+sudo python3.12 -m venv .venv
 sudo .venv/bin/pip install --upgrade pip
 sudo .venv/bin/pip install -r requirements.txt
 ```

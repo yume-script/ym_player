@@ -17,7 +17,7 @@ Plex 서버, IPTV(M3U + XMLTV 편성표), **텔레그램 채널 동영상**을 *
 ```bash
 git clone https://github.com/yume-script/ym_player
 cd ym_player
-python3 -m venv .venv                 # Ubuntu/Debian은 시스템 pip 설치를 막아서 venv를 쓴다
+python3.12 -m venv .venv              # 이 배포본은 .pyc라 파이썬 3.12 필수 (다른 버전은 실행 안 됨)
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m ym_player         # http://127.0.0.1:8899
 ```
