@@ -22,6 +22,17 @@ python3 -m venv .venv                 # 이 배포본은 .pyc라 파이썬 3.10~
 .venv/bin/python -m ym_player         # http://127.0.0.1:8899
 ```
 
+첫 관리자·포트 같은 설정(`MP_USER`·`MP_PASSWORD`·`MP_PORT`·`MP_HOST` …)은 환경변수로 줍니다.
+직접 띄울 때는 **설치 폴더에 `ym_player.env`(또는 `.env`) 파일**을 두면 자동으로 읽습니다
+(`/etc/ym_player.env`, 또는 `MP_ENV_FILE`로 지정한 파일도 됩니다). 예시는 `deploy/ym_player.env.example`.
+이미 셸이나 systemd로 넣은 환경변수가 있으면 그 값이 우선합니다.
+
+```bash
+cp deploy/ym_player.env.example ym_player.env
+nano ym_player.env                    # MP_USER / MP_PASSWORD 바꾸기
+.venv/bin/python -m ym_player
+```
+
 `python3 -m venv`가 안 되면 먼저 `sudo apt install python3-venv`.
 텔레그램의 mkv·HEVC·AC-3 영상까지 보려면 **ffmpeg**도 깔아 두세요: `sudo apt install ffmpeg` (없어도 나머지는 그대로 돕니다).
 테스트: `.venv/bin/pip install pytest && .venv/bin/python -m pytest -q`
