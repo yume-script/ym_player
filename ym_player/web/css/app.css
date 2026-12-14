@@ -857,6 +857,28 @@ body.player-open { overflow: hidden; }
     .vol-range, .engine-badge { display: none; }
     .osd { bottom: 6.5rem; left: 0.75rem; right: 0.75rem; }
     .mini { right: 0.75rem; bottom: 0.75rem; width: 280px; }
+    /* 편성표(guide) 조밀화: 세로 공간 확보 -> 한 화면에 더 많은 채널 */
+    .page.live .page-head { margin-bottom: 0.6rem; }
+    .page.live .page-head h1 { font-size: 1.2rem; }
+    .page.live .toolbar { gap: 0.4rem 0.5rem; }
+    .guide-row { height: 50px; }
+    .guide-ch { gap: 0.4rem; padding: 0 0.35rem 0 0.5rem; }
+    .guide-ch .ch-logo { flex-basis: 34px; height: 24px; }
+    .guide-prog { top: 3px; bottom: 3px; padding: 0.2rem 0.5rem; }
+    .guide-prog b { font-size: 0.8rem; }
+    .guide-prog span { font-size: 0.68rem; }
+}
+
+/* 아주 좁은 화면(폰): 편성표 더 조밀 - 채널 열·로고 줄이고 보조 버튼은 아이콘만 */
+@media (max-width: 600px) {
+    :root { --guide-ch-w: 116px; }
+    .page.live .page-head { margin-bottom: 0.45rem; }
+    .page.live .page-head h1 { font-size: 1.05rem; }
+    .page.live .toolbar .btn-label { display: none; }
+    .guide-row { height: 46px; }
+    .guide-ch .ch-logo { display: none; }
+    .guide-ch-name b { font-size: 0.8rem; }
+    .guide-ch-name .muted, .guide-ch .guide-via { font-size: 0.66rem; }
 }
 
 /* ---------- 자막 ---------- */
