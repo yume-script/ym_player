@@ -1,0 +1,58 @@
+/* BookOasis 플러그인 뷰어(iframe) 안의 모양 - 플러그인을 YMPlayer 테마에 맞춘다 (bookoasis.plugin_frame_html).
+   색은 바깥 화면(app.css)의 값을 iframe의 스크립트가 <html>에 그대로 옮겨 준다 - 아래 값은 못 받았을 때의 기본.
+   플러그인 자체 CSS에 박힌 색은 서버가 이 변수로 바꿔서 준다 (bookoasis.recolor_css). */
+:root {
+    --bg: #141517; --bg-elev: #1d1f22; --bg-elev2: #282b2f; --bg-hover: #33373c;
+    --text: #ececec; --text-soft: #c9cdd2; --muted: #9aa0a6; --border: rgba(255, 255, 255, 0.08);
+    --accent: #e5a00d; --accent-hover: #f3b42a; --accent-ink: #141517; --danger: #e5484d; --radius: 6px;
+
+    /* BookOasis 화면이 플러그인에 주는 이름 -> YMPlayer 색 */
+    --app-bg-main: var(--bg); --app-bg-sidebar: var(--bg-elev); --app-bg-card: var(--bg-elev); --app-bg-card-hover: var(--bg-hover);
+    --app-text-primary: var(--text); --app-text-secondary: var(--text-soft); --app-text-muted: var(--muted);
+    --app-accent: var(--accent); --app-accent-hover: var(--accent-hover); --app-accent-contrast: var(--accent-ink);
+    --app-accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+    --app-border: var(--border); --app-border-light: var(--border); --app-input-bg: var(--bg-elev2);
+    --app-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); --app-shadow-elevated: 0 14px 34px rgba(0, 0, 0, 0.45); --app-blur: none;
+    --app-font-sans: 'Noto Sans KR', system-ui, sans-serif;
+    --app-fs-2xs: 0.72rem; --app-fs-xs: 0.8rem; --app-fs-sm: 0.875rem; --app-fs-md: 1rem; --app-fs-lg: 1.125rem; --app-fs-xl: 1.5rem; --app-fs-2xl: 2rem;
+    --app-fw-regular: 400; --app-fw-medium: 500; --app-fw-semibold: 600; --app-fw-bold: 700; --app-lh-tight: 1.3; --app-lh-normal: 1.5;
+    --app-space-1: 0.25rem; --app-space-1-5: 0.375rem; --app-space-2: 0.5rem; --app-space-3: 0.75rem; --app-space-4: 1rem;
+    --app-space-5: 1.25rem; --app-space-6: 1.5rem; --app-space-8: 2rem; --app-space-12: 3rem;
+    /* 예전 이름 */
+    --bg-color: var(--bg); --text-color: var(--text); --card-bg: var(--bg-elev); --border-color: var(--border); --primary-color: var(--accent);
+}
+html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--app-font-sans); }
+#bo-plugin-root { box-sizing: border-box; display: flow-root; }
+#bo-plugin-status { padding: 24px; color: var(--muted); }
+#bo-plugin-status.error { color: var(--danger); }
+/* 스크롤바는 감춘다 (휠·터치·키보드로는 그대로 스크롤) - YMPlayer 화면 안에서 회색 막대가 튀어 보이지 않게 */
+html, body, * { scrollbar-width: none; }
+::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
+/* BookOasis 화면이 깔아 주던 기본 (플러그인 자체 CSS가 늘 이기게 :where) */
+:where(button, input, select, textarea) { font: inherit; color: inherit; }
+:where(a) { color: var(--accent); }
+option, optgroup { background: var(--bg-elev); color: var(--text); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* 바깥 화면이 이미 여백을 주므로 플러그인 맨 바깥 여백은 뺀다 */
+#bo-plugin-root > .mdx-plugin, #bo-plugin-root > .av-plugin, #bo-plugin-root > .pr-plugin-container { padding: 0; max-width: none; }
+
+/* ── 만화 · 웹툰 뷰어 ── */
+#bo-plugin-root > .mdx-plugin { min-height: 0; }   /* (80vh는 iframe 높이를 따라가 줄어들지 않는다) */
+.mdx-plugin .mdx-button-primary, .mdx-plugin .mv-section-button.is-active { color: var(--accent-ink); font-weight: 600; }
+.mdx-plugin .mdx-button-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: transparent; }
+.mdx-plugin .mv-source-nav, .mdx-plugin .mdx-search-form { border-radius: 10px; }
+.mdx-plugin .mv-search-form { display: flex; }   /* 분류 칸이 생기면 [검색]이 다음 줄로 밀려 한 줄을 다 차지하던 것 */
+.mdx-plugin .mv-search-form > .mdx-button { flex: 0 0 auto; width: auto; min-height: 2.35rem; }
+.mdx-plugin .mdx-card-body { min-height: 0; }
+.mdx-plugin .mdx-card-subtext { margin: 0; color: var(--muted); font-size: 0.76rem; line-height: 1.45; }
+.mdx-plugin .mv-favorite-badge { background: rgba(0, 0, 0, 0.65); }
+#bo-plugin-root .mv-detail-actions [data-action="remove-favorite"][data-is-favorite] { background: var(--bg-elev2); border-color: var(--border); color: var(--text); }
+#bo-plugin-root .mv-detail-actions [data-action="remove-favorite"][data-is-favorite="true"] { color: var(--danger); }
+/* 읽기 화면은 테마와 상관없이 늘 어둡게 (YMPlayer의 재생기·웹툰 보기와 같이) */
+#bo-plugin-root [data-role="reader-view"] {
+    background: #0b0b0c !important;
+    --bg-elev: #1d1f22; --bg-elev2: #282b2f; --bg-hover: #33373c; --text: #ececec; --text-soft: #c9cdd2; --muted: #9aa0a6;
+    --border: rgba(255, 255, 255, 0.08); color: var(--text); color-scheme: dark; border: 0; outline: 0;
+}
