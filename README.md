@@ -313,6 +313,7 @@ ym_player/                       저장소 루트
 | `GET/PUT /api/config` | 소스 목록. Plex 토큰은 내려주지 않고 `has_token`만. 토큰 칸이 비면 기존 토큰 유지 |
 | `GET /api/iptv/{id}/channels` | M3U를 받아 채널 JSON으로 (10분 캐시, `?refresh=1`) |
 | `GET /api/iptv/{id}/epg` | XMLTV를 받아 **지금 −3시간 ~ +24시간**만 JSON으로 (30분 캐시) |
+| `GET /share/iptv/{키}/playlist.m3u` · `epg.xml` | 외부공유용 M3U·편성표 (로그인 없이, 설정 > 소스 > IPTV에서 주소 만들기·바꾸기·끄기) |
 | `GET /api/stream?url=&ua=&ref=` | CORS·혼합콘텐츠로 막힌 스트림 중계. `.m3u8`이면 안의 주소(세그먼트·키·하위 목록)도 전부 중계 주소로 바꿈. 관리자가 아닌 사용자와 외부 앱 재생 토큰은 공인 주소만 (서버 안쪽·집 안 주소는 소스로 넣은 호스트:포트와 `MP_STREAM_ALLOW`만, 리다이렉트도 단계마다 검사) |
 | `GET /api/dvr` · `POST /api/dvr/recs` · `POST /api/dvr/rules` | 녹화 목록·예약(`now: true`면 지금 녹화)·매회 녹화 규칙 (걸기·지우기·설정은 관리자) |
 | `GET /api/dvr/recs/{id}/index.m3u8` · `download` | 녹화 재생(녹화 중이면 받은 데까지, 타임시프트) · 이어 붙인 `.ts` 받기 |

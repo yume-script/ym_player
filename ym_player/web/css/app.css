@@ -1731,3 +1731,7 @@ body.nav-editing .nav-group.nav-single .nav-items { display: block; }
 .bo-plugin-frame.full { position: fixed; inset: 0; z-index: 150; width: 100vw; height: 100dvh !important; min-height: 0; background: #000; }
 body:has(.bo-plugin-frame.full) .main { z-index: 150; }   /* (.main 안에 있어 그대로면 위쪽 바·메뉴에 가린다) */
 .bo-plugin-sess { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 10px; }
+/* 설정: 외부공유용 M3U·편성표 */
+.iptv-share { display: grid; gap: 0.6rem; }
+.iptv-share-row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.iptv-share-row .input { flex: 1; min-width: 0; }
