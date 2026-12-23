@@ -1563,6 +1563,11 @@ body.nav-editing .nav-group.nav-single .nav-items { display: block; }
 .lib-chips-arrow.left { left: 0.9rem; } .lib-chips-arrow.right { right: 0.9rem; }
 .lib-chips-wrap.can-left .lib-chips-arrow.left, .lib-chips-wrap.can-right .lib-chips-arrow.right { display: inline-flex; }
 @media (max-width: 900px) { .lib-chips-wrap { margin: -0.25rem -1rem 1rem; } }
+/* 두 줄 칩 (대분류 / 소분류) */
+.lib-chip-count { font-size: 0.75rem; opacity: 0.6; }
+.lib-chips-wrap:has(> .lib-groups) { margin-bottom: 0.5rem; }
+.lib-subs .lib-chip { padding: 0.35rem 0.8rem; font-size: 0.82rem; }
+@media (min-width: 901px) { .lib-subs { flex-wrap: wrap; } }
 /* 아이패드 등 중간 폭: 사이드바를 아이콘 줄로 접는다 (☰ 누르면 펼침) */
 @media (min-width: 901px) and (max-width: 1366px) {
     :root { --sidebar-w: 76px; }
