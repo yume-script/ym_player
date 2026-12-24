@@ -701,7 +701,7 @@ Plex·rclone 드라이브의 새 동영상을 텔레그램 채널로 올리는 �
   예: `curl -H "X-Activity-Token: $MP_ACTIVITY_TOKEN" http://서버:8899/api/activity`
 - 재생으로 세는 요청: live `/api/stream`(IPTV·라디오 중계), telegram `/api/tg/{id}/stream/…`·`/transcode/…`·`/api/tg-hls/…`,
   plex `/api/plex/{id}/…/library/parts/…`·`/video/:/transcode/…`, podcast `/api/podcast/{id}/audio/…`(팟캐스트 에피소드). shyni `/api/shyni/{id}/stream/…`·`/transcode/hls/…`,
-  bookoasis `/api/bo/{id}/…`의 오디오북·영상 스트림, 책 본문과 쪽 넘김, 고른 플러그인 화면의 요청(책·플러그인은 5분 동안 보는 중으로).
+  bookoasis `/api/bo/{id}/…`의 오디오북·영상 스트림, 책 본문, 고른 플러그인에서 쪽 그림·영상을 여는 요청(목록·표지·새로고침은 세지 않고, 책 뷰어를 닫으면 바로 뺍니다).
   재생기와 플러그인 화면은 재생하는 동안 10초마다 직접 알리기도 해서, 서버를 거치지 않는 재생도 셉니다.
   썸네일(`photo/:/transcode` 포함)·목록·편성표, 텔레그램 책 보기(PDF/EPUB)의 파일 받기,
   Plex 변환 멈춤 알림은 세지 않습니다.
