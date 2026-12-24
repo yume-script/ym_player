@@ -688,7 +688,7 @@ Plex·rclone 드라이브의 새 동영상을 텔레그램 채널로 올리는 �
 
 ## 재생 현황 API (부하 조절 봇용)
 
-`GET /api/activity` → `{"success": true, "playing": 2, "by": {"plex": 1, "telegram": 1, "live": 0, "podcast": 0}, "stalls": {"plex": 0, "telegram": 3, "live": 1, "podcast": 0}, "retries": {"plex": 0, "telegram": 0, "live": 2, "podcast": 0}, "window": 300}`.
+`GET /api/activity` → `{"success": true, "playing": 2, "by": {"plex": 1, "telegram": 1, "live": 0, "podcast": 0, "shyni": 0, "bookoasis": 0}, "stalls": {"plex": 0, "telegram": 3, "live": 1, "podcast": 0}, "retries": {"plex": 0, "telegram": 0, "live": 2, "podcast": 0}, "window": 300}`.
 숫자만 내보내고 제목·사용자 이름·채널명은 넣지 않습니다.
 
 - **버벅임** (`stalls`·`retries`, 최근 `window`초 = 5분 동안의 횟수): 서버는 버벅임을 볼 수 없어서 브라우저 재생기가 `POST /api/activity/report`
@@ -700,7 +700,10 @@ Plex·rclone 드라이브의 새 동영상을 텔레그램 채널로 올리는 �
   (`hmac.compare_digest`로 비교, 이 토큰으로 다른 API는 열리지 않음). 관리자로 로그인해도 볼 수 있습니다.
   예: `curl -H "X-Activity-Token: $MP_ACTIVITY_TOKEN" http://서버:8899/api/activity`
 - 재생으로 세는 요청: live `/api/stream`(IPTV·라디오 중계), telegram `/api/tg/{id}/stream/…`·`/transcode/…`·`/api/tg-hls/…`,
-  plex `/api/plex/{id}/…/library/parts/…`·`/video/:/transcode/…`, podcast `/api/podcast/{id}/audio/…`(팟캐스트 에피소드). 썸네일(`photo/:/transcode` 포함)·목록·편성표, 책 보기(PDF/EPUB)의 파일 받기,
+  plex `/api/plex/{id}/…/library/parts/…`·`/video/:/transcode/…`, podcast `/api/podcast/{id}/audio/…`(팟캐스트 에피소드). shyni `/api/shyni/{id}/stream/…`·`/transcode/hls/…`,
+  bookoasis `/api/bo/{id}/…`의 오디오북·영상 스트림, 책 본문과 쪽 넘김, 고른 플러그인 화면의 요청(책·플러그인은 5분 동안 보는 중으로).
+  재생기와 플러그인 화면은 재생하는 동안 10초마다 직접 알리기도 해서, 서버를 거치지 않는 재생도 셉니다.
+  썸네일(`photo/:/transcode` 포함)·목록·편성표, 텔레그램 책 보기(PDF/EPUB)의 파일 받기,
   Plex 변환 멈춤 알림은 세지 않습니다.
 - 스트림 하나 = (종류, 사용자, 영상) - 같은 영상의 Range·HLS 조각 요청은 하나로 셉니다(라이브는 사용자마다 하나).
   끝나지 않는 긴 연결(mpegts 등)은 열려 있는 동안, 조각으로 받는 재생(HLS·조각 받기)은 마지막 요청 뒤 45초 동안 재생 중으로 봅니다.
