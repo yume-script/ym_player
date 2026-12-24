@@ -770,7 +770,7 @@ Claude 같은 AI 앱에 YMPlayer를 [MCP](https://modelcontextprotocol.io) 서�
   **MP4 우선**(기본 켬, [테마] 창에서 끔): 그릇만 다른 파일(MKV·TS·AVI 안의 H.264, 소리가 AC-3/DTS여도)은 HLS 변환 대신 서버가 **다시 압축하지 않고
   MP4 파일로 바꿔 두고**(`data/mp4cache/`, 소리만 필요하면 AAC로, 아이폰·아이패드 Safari는 HEVC도 `hvc1`로 그대로) 원본처럼 Range로 틉니다 -
   아이패드 Safari에서 HLS가 끊기던 문제를 피하고 탐색도 빠릅니다. 처음 한 번은 바꾸는 동안 기다리고(재생 화면에 진행률), 같은 영상은 다음부터 바로.
-  캐시는 다 합쳐 `MP_MP4_CACHE_GB`(기본 20GB)를 넘으면 오래 안 쓴 것부터 지우고, `MP_MP4_MAX_GB`(기본 12GB)보다 큰 원본은 MP4로 만들지 않습니다.
+  캐시는 다 합쳐 `MP_MP4_CACHE_GB`(기본 20GB)를 넘으면 오래 안 쓴 것부터 지우고, `MP_MP4_MAX_GB`(기본 12GB)보다 큰 원본은 MP4로 만들지 않습니다. 동시에 `MP_MP4_JOBS`개(기본 2)까지만 만들고 나머지는 차례를 기다립니다.
   영상을 다시 압축해야 하는 것(VP9·MPEG-4 등, Safari가 아닌 브라우저의 HEVC)과 자막을 영상에 입히거나 음성·화질을 바꿀 때는
   Plex 트랜스코더 **HLS**(`/video/:/transcode/universal/start.m3u8`, 자막은 영상에 입힘)로 받습니다.
   30초 넘게 보다 만 항목은 그 위치부터 이어보고, 10초마다 `/:/timeline`으로 진행 위치를 Plex에 알려서
