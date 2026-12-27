@@ -278,6 +278,7 @@ ym_player/                       저장소 루트
     ├── news.py                  신문·RSS 소스 (언론사 RSS 분류, RSS·Atom 읽기)
     ├── folder_watch.py          rclone 도우미 (rclone mount 목록·설정 파일 - 클라우드 직접 재생)
     ├── activity.py              재생 현황 (/api/activity - 지금 재생 중인 스트림 수만)
+    ├── guide.py                 편성표에서 채널·제목·시각으로 고르기 (MCP iptv_guide)
     ├── mcp.py                   MCP 서버: AI 앱용 토큰 저장소와 JSON-RPC (도구가 하는 일은 server.py)
     ├── auth.py                  사용자(users.json)·비밀번호 해시·로그인 쿠키·실패 제한·볼 수 있는 범위
     ├── prefs.py                 사용자별 작은 설정(prefs.json) - IPTV 즐겨찾기
@@ -727,7 +728,7 @@ Plex·rclone 드라이브의 새 동영상을 텔레그램 채널로 올리는 �
 ## MCP 서버 (AI 앱 연결)
 
 Claude 같은 AI 앱에 YMPlayer를 [MCP](https://modelcontextprotocol.io) 서버로 연결하면 "호프 찾아서 링크 줘", "이어볼 거 뭐 있어?",
-"재즈 라디오 지금 무슨 곡이야?"처럼 물어볼 수 있습니다. 결과마다 YMPlayer 화면에서 바로 열리는 주소가 붙습니다.
+"재즈 라디오 지금 무슨 곡이야?", "지금 MBC 뭐 해?"처럼 물어볼 수 있습니다. 결과마다 YMPlayer 화면에서 바로 열리는 주소가 붙습니다.
 
 - **설정 > MCP**에서 이름과 사용자를 골라 **[토큰 만들기]** → 토큰과 연결 방법(Claude Code 명령, 주소)이 한 번만 보입니다.
   서버에는 토큰의 해시만 남습니다(`data/mcp_tokens.json`). 토큰은 그 사용자의 권한으로 동작해서 **그 사용자가 볼 수 있는 소스·라이브러리만** 보입니다.
@@ -736,7 +737,8 @@ Claude 같은 AI 앱에 YMPlayer를 [MCP](https://modelcontextprotocol.io) 서�
 - **Claude 앱 (claude.ai 사용자 지정 커넥터) / 헤더를 못 넣는 앱**: `https://내주소/mcp/ymp_…` (주소에 토큰이 들어감 - 서버 접속 기록에는 `/mcp/***`로 가려서 남김).
   claude.ai 커넥터는 Anthropic 서버에서 접속하므로 인터넷에서 열리는 **https** 주소여야 합니다.
 - 도구(모두 읽기만): `get_status`(버전·새 버전·소스), `list_libraries`, `search`(Plex·텔레그램 영상/웹툰·라디오 방송국),
-  `continue_watching`(Plex 이어보기 + 텔레그램), `recently_added`, `radio_now_playing`. 재생 기록이나 설정은 바꾸지 않습니다.
+  `continue_watching`(Plex 이어보기 + 텔레그램), `recently_added`, `radio_now_playing`,
+  `iptv_guide`(편성표: "지금 MBC 뭐 해?", "무한도전 언제 해?", "오늘 밤 9시 영화"), `now_watching`(관리자 토큰만). 재생 기록이나 설정은 바꾸지 않습니다.
 - 방식: MCP Streamable HTTP(요청마다 JSON 응답, SSE·세션 없음). 리버스 프록시 뒤면 `X-Forwarded-Proto/Host`로 결과 주소를 만듭니다.
 
 ## 동영상 캐시
