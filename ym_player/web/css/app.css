@@ -957,6 +957,8 @@ body[data-cue-size="l"] .player video::cue { font-size: 2.2rem; }
 .tg-ch-name:disabled { opacity: 0.45; }
 .tg-ch-hide { white-space: nowrap; font-size: 0.85rem; }
 .tg-ch-hide:has(input:disabled) { opacity: 0.45; }
+.plex-lib-row { flex-wrap: nowrap; }
+.plex-lib-row > .lib-check { flex: 1 1 0; }
 .muted.error, .feed-status.error { color: var(--danger); }
 .feed-status { display: block; }
 .feed-status:empty { display: none; }
